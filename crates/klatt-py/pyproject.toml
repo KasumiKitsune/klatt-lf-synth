@@ -1,0 +1,52 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "klatt-lf-synth"
+dynamic = ["version"]
+description = "Zero-dependency physical vocal-tract speech & singing synthesizer (Fant LF + Klatt + Universal Tonal IPA + SVS)"
+readme = "../../README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+    { name = "KasumiKitsune & T·Grid Contributors" },
+]
+keywords = [
+    "speech-synthesis",
+    "singing-synthesis",
+    "svs",
+    "klatt",
+    "fant-lf",
+    "formant-synthesis",
+    "ipa",
+    "mandarin",
+    "japanese",
+    "english",
+    "dsp",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Rust",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Topic :: Multimedia :: Sound/Audio :: Sound Synthesis",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/KasumiKitsune/klatt-lf-synth"
+Repository = "https://github.com/KasumiKitsune/klatt-lf-synth"
+Issues = "https://github.com/KasumiKitsune/klatt-lf-synth/issues"
+
+[tool.maturin]
+bindings = "pyo3"
+module-name = "klatt_lf_synth"
+strip = true

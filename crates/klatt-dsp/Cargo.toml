@@ -1,0 +1,12 @@
+[package]
+name = "klatt-dsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+klatt-types.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

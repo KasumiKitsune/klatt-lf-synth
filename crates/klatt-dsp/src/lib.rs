@@ -1,0 +1,1560 @@
+//! Unified Klatt-LF Source-Tract Physical DSP Synthesis Kernel (`crates/klatt-dsp`).
+
+pub mod consonants;
+pub mod glottal_lf;
+pub mod mastering;
+pub mod resonators;
+pub mod studio_voiceprints_data;
+pub mod trajectory;
+pub mod voice_print;
+
+use std::borrow::Cow;
+
+use klatt_types::{
+    create_prng, resolve_voice_profile, PhoneticsPrinciples, SynthesisCurves, SynthesisKnot,
+    SynthesisOutput, SynthesisPlan, SynthesizePlanOptions, VoiceGender, VoicePrint,
+    VoicePrintSetting,
+};
+
+pub use consonants::{rms_normalize_slice, synthesize_consonant_track, ParallelTractTracks};
+pub use glottal_lf::{
+    design_lowpass_sinc_fir, generate_glottal_source, get_lf_lut, solve_lf_cycle_params,
+    GlottalSourceOutput, GlottalSourceParams, LfCycleParams, LfLut, LpNoiseSource,
+};
+pub use mastering::{
+    apply_all_pass_phase_rotator, apply_causal_cavity_fir64_in_place, apply_frame_rms_leveling,
+    apply_lookahead_limiter, build_closure_mask, generate_studio_ambient_noise,
+    run_mastering_chain, MasteringChainParams,
+};
+pub use resonators::{
+    biquad_coeffs_allpass, biquad_coeffs_bpf, biquad_coeffs_high_shelf, biquad_coeffs_hpf,
+    biquad_coeffs_low_shelf, biquad_coeffs_lpf, biquad_coeffs_notch, biquad_coeffs_peak_eq, clamp,
+    run_bandpass, run_bandpass_in_place, run_bandpass_into, run_biquad, run_biquad_in_place,
+    run_biquad_into, run_klatt_output_lp_filter, run_klatt_output_lp_filter_in_place,
+    run_klatt_parallel_resonator, run_klatt_tilt_filter, run_klatt_tilt_filter_in_place,
+    run_normal_form_resonator, run_normal_form_resonator_in_place, run_pole_zero_branch,
+    run_pole_zero_branch_in_place, run_weighted_pole_zero_in_place, BiquadCoeffs, ParamTrack,
+    TWO_PI,
+};
+pub use trajectory::{
+    box_blur_pass, build_landmark_mask, eval_dual_scale_track, gaussian_smooth_3_pass,
+    make_dual_scale_track, pchip_eval, pchip_eval_into, smooth_3_pass_into, TrajectoryMode,
+};
+pub use voice_print::{
+    adapt_cavity_fir_to_sample_rate, adapt_voice_print_compile_overrides, extract_voice_print,
+    get_studio_voice_print, get_studio_voice_print_ref, resolve_voice_print, studio_voice_prints,
+    AdaptedCompileOverrides, VOICE_PRINT_BASE_SR, VOICE_PRINT_FIR_TAPS, VOICE_PRINT_GCI_PHASE,
+    VOICE_PRINT_RESIDUAL_LEN,
+};
+
+pub const DEFAULT_PRINCIPLES: PhoneticsPrinciples = PhoneticsPrinciples {
+    open_phase_breath: true,
+    fast_landmarks: true,
+    piriform_notch: true,
+    unvoiced_post_mix: false,
+    eddy_flutter: true,
+    all_pass_phase: false,
+    studio_voice_print: true,
+};
+
+pub const MAX_SYNTH_DURATION_SEC: f64 = 25.0;
+
+const DSP_FASTPATH_BLOCK: usize = 4096;
+
+#[inline]
+fn valid_num(v: Option<f64>, fallback: f64) -> f64 {
+    match v {
+        Some(x) if x.is_finite() => x,
+        _ => fallback,
+    }
+}
+
+/// Synthesize a complete mono speech or singing waveform from a `SynthesisPlan`.
+pub fn synthesize_from_plan(
+    plan: &SynthesisPlan,
+    options: Option<&SynthesizePlanOptions>,
+) -> SynthesisOutput {
+    let raw_sr = options.and_then(|o| o.sample_rate).unwrap_or(44100) as f64;
+    let sr = clamp(raw_sr, 16000.0, 96000.0).round() as u32;
+    let sr_f = sr as f64;
+
+    let raw_os = options.and_then(|o| o.oversample).unwrap_or(4) as f64;
+    let oversample = clamp(raw_os, 2.0, 8.0).round() as u32;
+
+    let principles = DEFAULT_PRINCIPLES.apply_patch(options.and_then(|o| o.principles.as_ref()));
+
+    let max_dur = match options.and_then(|o| o.max_duration_sec) {
+        Some(m) if m.is_finite() && m > 0.05 => clamp(m, 0.1, 900.0),
+        _ => MAX_SYNTH_DURATION_SEC,
+    };
+    let duration = clamp(
+        if plan.duration.is_finite() {
+            plan.duration
+        } else {
+            0.5
+        },
+        0.05,
+        max_dur,
+    );
+    let n = ((duration * sr_f).round() as usize).max(64);
+
+    let noise_floor_linear = match plan.noise_floor_db {
+        Some(nf) if nf.is_finite() => 10.0_f64.powf(clamp(nf, -66.0, -20.0) / 20.0),
+        _ => 0.0,
+    };
+    let allow_silent_fast_path = !(noise_floor_linear > 0.0);
+
+    let profile = resolve_voice_profile(plan.voice);
+    let voice = profile.gender;
+
+    let active_voice_print: Option<Cow<'_, VoicePrint>> =
+        if let Some(vp_opt) = options.and_then(|o| o.voice_print.as_ref()) {
+            match vp_opt {
+                VoicePrintSetting::Disabled(_) => None,
+                VoicePrintSetting::Custom(vp) => Some(Cow::Borrowed(vp)),
+            }
+        } else if let Some(sl) = options.and_then(|o| o.voice_slice.as_ref()) {
+            Some(Cow::Owned(extract_voice_print(&sl.pcm, sl.sample_rate, None)))
+        } else if let Some(vp_plan) = plan.voice_print.as_ref() {
+            match vp_plan {
+                VoicePrintSetting::Disabled(_) => None,
+                VoicePrintSetting::Custom(vp) => Some(Cow::Borrowed(vp)),
+            }
+        } else if let Some(sl) = plan.voice_slice.as_ref() {
+            Some(Cow::Owned(extract_voice_print(&sl.pcm, sl.sample_rate, None)))
+        } else if principles.studio_voice_print {
+            Some(Cow::Borrowed(get_studio_voice_print_ref(profile.id)))
+        } else {
+            None
+        };
+
+    let is_singing = options
+        .and_then(|o| o.is_singing)
+        .or(plan.is_singing)
+        .unwrap_or_else(|| plan.disable_larynx_coupling.unwrap_or(false));
+
+    let vt_scale_raw = if plan.vt_scale.is_finite() && plan.vt_scale != 0.0 {
+        plan.vt_scale
+    } else {
+        1.0
+    };
+    let vt_scale = clamp(vt_scale_raw, 0.75, 1.3);
+    let inv_vt = 1.0 / vt_scale;
+    let hf_scale = clamp(profile.high_formant_scale, 0.85, 1.18);
+    let high_inv_vt = inv_vt * hf_scale;
+    let chest_mul = clamp(profile.chest_body_mul, 0.78, 1.32);
+    let pres_offset_db = clamp(profile.presence_db_offset, -2.5, 2.5);
+    let larynx_coupling = clamp(profile.larynx_coupling, 0.0, 0.035);
+
+    let default_f0_ref = (if voice == VoiceGender::Male {
+        128.0
+    } else {
+        220.0
+    }) * profile.f0_scale;
+    let f0_ref = if plan.f0_ref.is_finite() && plan.f0_ref > 0.0 {
+        clamp(plan.f0_ref, 48.0, 1180.0)
+    } else {
+        default_f0_ref
+    };
+    let seed = plan.seed;
+
+    let def_modal_rd = clamp(
+        (if voice == VoiceGender::Male {
+            0.88
+        } else {
+            0.95
+        }) + profile.rd_offset,
+        0.5,
+        2.5,
+    );
+    let def_f1 = (if voice == VoiceGender::Male {
+        450.0
+    } else {
+        500.0
+    }) * profile.formant_scale[0]
+        * inv_vt;
+    let def_f2 = (if voice == VoiceGender::Male {
+        1350.0
+    } else {
+        1500.0
+    }) * profile.formant_scale[1]
+        * inv_vt;
+    let def_f3 = (if voice == VoiceGender::Male {
+        2420.0
+    } else {
+        2600.0
+    }) * profile.formant_scale[2]
+        * inv_vt;
+    let def_f4 = (if voice == VoiceGender::Male {
+        3450.0
+    } else {
+        3800.0
+    }) * profile.formant_scale[3]
+        * inv_vt;
+    let def_nas_z = (if voice == VoiceGender::Male {
+        1180.0
+    } else {
+        1380.0
+    }) * inv_vt
+        * profile.formant_scale[1];
+    let def_bw1 = (if voice == VoiceGender::Male {
+        76.0
+    } else {
+        84.0
+    }) * profile.bw_scale[0];
+    let def_bw2 = (if voice == VoiceGender::Male {
+        95.0
+    } else {
+        105.0
+    }) * profile.bw_scale[1];
+    let def_bw3 = (if voice == VoiceGender::Male {
+        130.0
+    } else {
+        144.0
+    }) * profile.bw_scale[2];
+    let def_bw4 = (if voice == VoiceGender::Male {
+        190.0
+    } else {
+        212.0
+    }) * profile.bw_scale[3];
+
+    let fallback_knot = SynthesisKnot {
+        t: 0.0,
+        f0: Some(f0_ref),
+        av: Some(0.0),
+        rd: Some(def_modal_rd),
+        ah: Some(0.0),
+        tilt_db: Some(0.0),
+        w_nas: Some(0.0),
+        nas_zero_hz: Some(def_nas_z),
+        w_lat: Some(0.0),
+        voiced_stop: Some(0.0),
+        creak: Some(0.0),
+        f1: Some(def_f1),
+        f2: Some(def_f2),
+        f3: Some(def_f3),
+        f4: Some(def_f4),
+        bw1: Some(def_bw1),
+        bw2: Some(def_bw2),
+        bw3: Some(def_bw3),
+        bw4: Some(def_bw4),
+    };
+
+    let mut raw_knots: Vec<&SynthesisKnot> = if plan.knots.is_empty() {
+        vec![&fallback_knot]
+    } else {
+        let mut refs: Vec<&SynthesisKnot> = plan.knots.iter().collect();
+        refs.sort_by(|a, b| {
+            let ta = if a.t.is_finite() { a.t } else { 0.0 };
+            let tb = if b.t.is_finite() { b.t } else { 0.0 };
+            ta.total_cmp(&tb)
+        });
+        refs
+    };
+
+    let mut knots: Vec<&SynthesisKnot> = Vec::with_capacity(raw_knots.len());
+    for k in raw_knots.drain(..) {
+        let kt = if k.t.is_finite() { k.t } else { 0.0 };
+        if let Some(last) = knots.last_mut() {
+            let last_t = if last.t.is_finite() { last.t } else { 0.0 };
+            if kt - last_t < 1e-5 {
+                *last = k;
+                continue;
+            }
+        }
+        knots.push(k);
+    }
+
+    let m = knots.len();
+    let mut ts = vec![0.0; m];
+    let mut k_f0 = vec![0.0; m];
+    let mut k_av = vec![0.0; m];
+    let mut k_rd = vec![0.0; m];
+    let mut k_ah = vec![0.0; m];
+    let mut k_tilt_db = vec![0.0; m];
+    let mut k_w_nas = vec![0.0; m];
+    let mut k_nas_z = vec![0.0; m];
+    let mut k_w_lat = vec![0.0; m];
+    let mut k_v_stop = vec![0.0; m];
+    let mut k_creak = vec![0.0; m];
+    let mut k_f1 = vec![0.0; m];
+    let mut k_f2 = vec![0.0; m];
+    let mut k_f3 = vec![0.0; m];
+    let mut k_f4 = vec![0.0; m];
+    let mut k_bw1 = vec![0.0; m];
+    let mut k_bw2 = vec![0.0; m];
+    let mut k_bw3 = vec![0.0; m];
+    let mut k_bw4 = vec![0.0; m];
+
+    let mut has_tilt_db = false;
+    let mut has_w_nas = false;
+    let mut has_w_lat = false;
+    let mut has_creak = false;
+
+    for (i, k) in knots.iter().enumerate() {
+        ts[i] = if k.t.is_finite() { k.t } else { 0.0 };
+        k_f0[i] = valid_num(k.f0, f0_ref);
+        k_av[i] = clamp(valid_num(k.av, 0.0), 0.0, 1.2);
+        k_rd[i] = clamp(valid_num(k.rd, def_modal_rd), 0.5, 2.5);
+        k_ah[i] = clamp(valid_num(k.ah, 0.0), 0.0, 1.2);
+        k_tilt_db[i] = clamp(valid_num(k.tilt_db, 0.0), -12.0, 20.0);
+        if k_tilt_db[i].abs() > 1e-6 {
+            has_tilt_db = true;
+        }
+        k_w_nas[i] = clamp(valid_num(k.w_nas, 0.0), 0.0, 1.0);
+        if k_w_nas[i] > 1e-6 {
+            has_w_nas = true;
+        }
+        k_nas_z[i] = valid_num(k.nas_zero_hz, def_nas_z);
+        k_w_lat[i] = clamp(valid_num(k.w_lat, 0.0), 0.0, 1.0);
+        if k_w_lat[i] > 1e-6 {
+            has_w_lat = true;
+        }
+        k_v_stop[i] = clamp(valid_num(k.voiced_stop, 0.0), 0.0, 1.0);
+        k_creak[i] = clamp(valid_num(k.creak, 0.0), 0.0, 1.0);
+        if k_creak[i] > 1e-6 {
+            has_creak = true;
+        }
+        k_f1[i] = valid_num(k.f1, def_f1);
+        k_f2[i] = valid_num(k.f2, def_f2);
+        k_f3[i] = valid_num(k.f3, def_f3);
+        k_f4[i] = valid_num(k.f4, def_f4);
+        k_bw1[i] = valid_num(k.bw1, def_bw1);
+        k_bw2[i] = valid_num(k.bw2, def_bw2);
+        k_bw3[i] = valid_num(k.bw3, def_bw3) * 1.02;
+        k_bw4[i] = valid_num(k.bw4, def_bw4) * 1.04;
+    }
+
+    // 2. Multi-Scale Articulatory Trajectories
+    let mut scratch_a = vec![0.0; n];
+    let mut scratch_b = vec![0.0; n];
+    let mut raw_work = vec![0.0; n];
+    let mut fast_work = vec![0.0; n];
+    let mut pchip_h = vec![0.0; m.saturating_sub(1).max(1)];
+    let mut pchip_delta = vec![0.0; m.saturating_sub(1).max(1)];
+    let mut pchip_d = vec![0.0; m.max(1)];
+
+    let lm_mask = if principles.fast_landmarks {
+        Some(build_landmark_mask(&plan.landmarks, n, sr_f, 0.014))
+    } else {
+        None
+    };
+    let lm_formant_mask = if principles.fast_landmarks {
+        Some(build_landmark_mask(&plan.landmarks, n, sr_f, 0.0085))
+    } else {
+        None
+    };
+
+    let f0_arr = if let Some(ps_sec) = plan.pitch_smooth_sec.filter(|v| v.is_finite()) {
+        pchip_eval_into(
+            &ts,
+            &k_f0,
+            n,
+            sr_f,
+            &mut raw_work,
+            &mut pchip_h,
+            &mut pchip_delta,
+            &mut pchip_d,
+        );
+        let mut out_f0 = vec![0.0; n];
+        smooth_3_pass_into(
+            &raw_work,
+            clamp(ps_sec, 0.0008, 0.05) * sr_f,
+            &mut scratch_a,
+            &mut scratch_b,
+            &mut out_f0,
+        );
+        out_f0
+    } else {
+        eval_dual_scale_track(
+            &ts,
+            &k_f0,
+            n,
+            sr_f,
+            lm_mask.as_deref(),
+            false,
+            &mut raw_work,
+            &mut fast_work,
+            &mut scratch_a,
+            &mut scratch_b,
+            &mut pchip_h,
+            &mut pchip_delta,
+            &mut pchip_d,
+            TrajectoryMode::Pitch,
+        )
+    };
+
+    let mut av_arr = eval_dual_scale_track(
+        &ts,
+        &k_av,
+        n,
+        sr_f,
+        lm_mask.as_deref(),
+        principles.fast_landmarks,
+        &mut raw_work,
+        &mut fast_work,
+        &mut scratch_a,
+        &mut scratch_b,
+        &mut pchip_h,
+        &mut pchip_delta,
+        &mut pchip_d,
+        TrajectoryMode::Source,
+    );
+    let rd_arr = eval_dual_scale_track(
+        &ts,
+        &k_rd,
+        n,
+        sr_f,
+        lm_mask.as_deref(),
+        principles.fast_landmarks,
+        &mut raw_work,
+        &mut fast_work,
+        &mut scratch_a,
+        &mut scratch_b,
+        &mut pchip_h,
+        &mut pchip_delta,
+        &mut pchip_d,
+        TrajectoryMode::Source,
+    );
+    let mut ah_arr = eval_dual_scale_track(
+        &ts,
+        &k_ah,
+        n,
+        sr_f,
+        lm_mask.as_deref(),
+        principles.fast_landmarks,
+        &mut raw_work,
+        &mut fast_work,
+        &mut scratch_a,
+        &mut scratch_b,
+        &mut pchip_h,
+        &mut pchip_delta,
+        &mut pchip_d,
+        TrajectoryMode::Fast,
+    );
+    let knot_tilt_arr = if has_tilt_db {
+        Some(eval_dual_scale_track(
+            &ts,
+            &k_tilt_db,
+            n,
+            sr_f,
+            lm_mask.as_deref(),
+            false,
+            &mut raw_work,
+            &mut fast_work,
+            &mut scratch_a,
+            &mut scratch_b,
+            &mut pchip_h,
+            &mut pchip_delta,
+            &mut pchip_d,
+            TrajectoryMode::Source,
+        ))
+    } else {
+        None
+    };
+    let mut w_nas_arr = if has_w_nas {
+        Some(eval_dual_scale_track(
+            &ts,
+            &k_w_nas,
+            n,
+            sr_f,
+            lm_formant_mask.as_deref(),
+            principles.fast_landmarks,
+            &mut raw_work,
+            &mut fast_work,
+            &mut scratch_a,
+            &mut scratch_b,
+            &mut pchip_h,
+            &mut pchip_delta,
+            &mut pchip_d,
+            TrajectoryMode::Formant,
+        ))
+    } else {
+        None
+    };
+    let nas_z_arr = if has_w_nas {
+        Some(eval_dual_scale_track(
+            &ts,
+            &k_nas_z,
+            n,
+            sr_f,
+            lm_formant_mask.as_deref(),
+            principles.fast_landmarks,
+            &mut raw_work,
+            &mut fast_work,
+            &mut scratch_a,
+            &mut scratch_b,
+            &mut pchip_h,
+            &mut pchip_delta,
+            &mut pchip_d,
+            TrajectoryMode::Formant,
+        ))
+    } else {
+        None
+    };
+    let mut w_lat_arr = if has_w_lat {
+        Some(eval_dual_scale_track(
+            &ts,
+            &k_w_lat,
+            n,
+            sr_f,
+            lm_formant_mask.as_deref(),
+            principles.fast_landmarks,
+            &mut raw_work,
+            &mut fast_work,
+            &mut scratch_a,
+            &mut scratch_b,
+            &mut pchip_h,
+            &mut pchip_delta,
+            &mut pchip_d,
+            TrajectoryMode::Formant,
+        ))
+    } else {
+        None
+    };
+    let v_stop_arr = eval_dual_scale_track(
+        &ts,
+        &k_v_stop,
+        n,
+        sr_f,
+        lm_mask.as_deref(),
+        principles.fast_landmarks,
+        &mut raw_work,
+        &mut fast_work,
+        &mut scratch_a,
+        &mut scratch_b,
+        &mut pchip_h,
+        &mut pchip_delta,
+        &mut pchip_d,
+        TrajectoryMode::Fast,
+    );
+    let creak_arr = if has_creak {
+        Some(eval_dual_scale_track(
+            &ts,
+            &k_creak,
+            n,
+            sr_f,
+            lm_mask.as_deref(),
+            false,
+            &mut raw_work,
+            &mut fast_work,
+            &mut scratch_a,
+            &mut scratch_b,
+            &mut pchip_h,
+            &mut pchip_delta,
+            &mut pchip_d,
+            TrajectoryMode::Pitch,
+        ))
+    } else {
+        None
+    };
+
+    let mut f1_arr = eval_dual_scale_track(
+        &ts,
+        &k_f1,
+        n,
+        sr_f,
+        lm_formant_mask.as_deref(),
+        principles.fast_landmarks,
+        &mut raw_work,
+        &mut fast_work,
+        &mut scratch_a,
+        &mut scratch_b,
+        &mut pchip_h,
+        &mut pchip_delta,
+        &mut pchip_d,
+        TrajectoryMode::Formant,
+    );
+    let mut f2_arr = eval_dual_scale_track(
+        &ts,
+        &k_f2,
+        n,
+        sr_f,
+        lm_formant_mask.as_deref(),
+        principles.fast_landmarks,
+        &mut raw_work,
+        &mut fast_work,
+        &mut scratch_a,
+        &mut scratch_b,
+        &mut pchip_h,
+        &mut pchip_delta,
+        &mut pchip_d,
+        TrajectoryMode::Formant,
+    );
+    let mut f3_arr = eval_dual_scale_track(
+        &ts,
+        &k_f3,
+        n,
+        sr_f,
+        lm_formant_mask.as_deref(),
+        principles.fast_landmarks,
+        &mut raw_work,
+        &mut fast_work,
+        &mut scratch_a,
+        &mut scratch_b,
+        &mut pchip_h,
+        &mut pchip_delta,
+        &mut pchip_d,
+        TrajectoryMode::Formant,
+    );
+    let mut f4_arr = eval_dual_scale_track(
+        &ts,
+        &k_f4,
+        n,
+        sr_f,
+        lm_formant_mask.as_deref(),
+        principles.fast_landmarks,
+        &mut raw_work,
+        &mut fast_work,
+        &mut scratch_a,
+        &mut scratch_b,
+        &mut pchip_h,
+        &mut pchip_delta,
+        &mut pchip_d,
+        TrajectoryMode::Formant,
+    );
+    let mut bw1_arr = eval_dual_scale_track(
+        &ts,
+        &k_bw1,
+        n,
+        sr_f,
+        lm_formant_mask.as_deref(),
+        principles.fast_landmarks,
+        &mut raw_work,
+        &mut fast_work,
+        &mut scratch_a,
+        &mut scratch_b,
+        &mut pchip_h,
+        &mut pchip_delta,
+        &mut pchip_d,
+        TrajectoryMode::Formant,
+    );
+    let mut bw2_arr = eval_dual_scale_track(
+        &ts,
+        &k_bw2,
+        n,
+        sr_f,
+        lm_formant_mask.as_deref(),
+        principles.fast_landmarks,
+        &mut raw_work,
+        &mut fast_work,
+        &mut scratch_a,
+        &mut scratch_b,
+        &mut pchip_h,
+        &mut pchip_delta,
+        &mut pchip_d,
+        TrajectoryMode::Formant,
+    );
+    let mut bw3_arr = eval_dual_scale_track(
+        &ts,
+        &k_bw3,
+        n,
+        sr_f,
+        lm_formant_mask.as_deref(),
+        principles.fast_landmarks,
+        &mut raw_work,
+        &mut fast_work,
+        &mut scratch_a,
+        &mut scratch_b,
+        &mut pchip_h,
+        &mut pchip_delta,
+        &mut pchip_d,
+        TrajectoryMode::Formant,
+    );
+    let mut bw4_arr = eval_dual_scale_track(
+        &ts,
+        &k_bw4,
+        n,
+        sr_f,
+        lm_formant_mask.as_deref(),
+        principles.fast_landmarks,
+        &mut raw_work,
+        &mut fast_work,
+        &mut scratch_a,
+        &mut scratch_b,
+        &mut pchip_h,
+        &mut pchip_delta,
+        &mut pchip_d,
+        TrajectoryMode::Formant,
+    );
+
+    let mut f1_tract_arr = lm_mask.unwrap_or_else(|| vec![0.0; n]);
+    let mut f5_arr = lm_formant_mask.unwrap_or_else(|| vec![0.0; n]);
+    let mut f6_arr = raw_work;
+    let mut bw5_arr = fast_work;
+
+    // 2b. Biomechanical Larynx-Height F0 <-> Vocal-Tract Coupling
+    if larynx_coupling > 1e-5 && !plan.disable_larynx_coupling.unwrap_or(false) {
+        let inv_ln2 = 1.0 / std::f64::consts::LN_2;
+        for i in 0..n {
+            let av_gate = clamp((av_arr[i] - 0.04) / 0.18, 0.0, 1.0);
+            if av_gate > 0.0 {
+                let f0_safe = clamp(f0_arr[i], 48.0, 1180.0);
+                let d_oct = clamp((f0_safe / f0_ref).ln() * inv_ln2, -0.6, 0.6);
+                scratch_a[i] = d_oct * av_gate;
+            } else {
+                scratch_a[i] = 0.0;
+            }
+        }
+        run_biquad_into(
+            &scratch_a,
+            biquad_coeffs_lpf(12.0, sr_f, std::f64::consts::FRAC_1_SQRT_2),
+            &mut scratch_b,
+        );
+        for i in 0..n {
+            let d_oct = scratch_b[i];
+            if d_oct.abs() > 1e-6 {
+                let shift_f1 = clamp(1.2 * larynx_coupling * d_oct, -0.0215, 0.0215);
+                let shift_upper = clamp(0.8 * larynx_coupling * d_oct, -0.0215, 0.0215);
+                f1_arr[i] *= 1.0 + shift_f1;
+                f2_arr[i] *= 1.0 + shift_upper;
+                f3_arr[i] *= 1.0 + shift_upper;
+                f4_arr[i] *= 1.0 + shift_upper;
+            }
+        }
+    }
+
+    // 2c. Live Coarticulated Upper Formants (F5, F6) & Fant (1997) Open-Glottis B1/B2 Damping
+    let mut bw6_arr = vec![0.0; n];
+
+    let f5_base = (if voice == VoiceGender::Male {
+        4460.0
+    } else {
+        5080.0
+    }) * high_inv_vt;
+    let f6_base = (if voice == VoiceGender::Male {
+        5620.0
+    } else {
+        6380.0
+    }) * high_inv_vt;
+    let f4_ref = (if voice == VoiceGender::Male {
+        3480.0
+    } else {
+        3960.0
+    }) * high_inv_vt;
+    let bw5_base = if voice == VoiceGender::Male {
+        295.0
+    } else {
+        335.0
+    };
+    let bw6_base = if voice == VoiceGender::Male {
+        430.0
+    } else {
+        480.0
+    };
+
+    let tr_f1_floor = (if voice == VoiceGender::Male {
+        435.0
+    } else {
+        495.0
+    }) * inv_vt
+        * profile.formant_scale[0];
+    let boxy_f1_center = (if voice == VoiceGender::Male {
+        515.0
+    } else {
+        560.0
+    }) * inv_vt;
+    let boxy_f1_inv_width = 1.0
+        / ((if voice == VoiceGender::Male {
+            260.0
+        } else {
+            265.0
+        }) * inv_vt);
+    let open_jaw_thr = (if voice == VoiceGender::Male {
+        610.0
+    } else {
+        695.0
+    }) * inv_vt
+        * profile.formant_scale[0];
+    let wall_box_damp = if voice == VoiceGender::Male {
+        112.0 * chest_mul.powf(1.8)
+    } else if chest_mul > 1.06 {
+        124.0
+    } else {
+        156.0
+    };
+
+    let num_blocks = (n + DSP_FASTPATH_BLOCK - 1) / DSP_FASTPATH_BLOCK;
+    let mut block_max_av = vec![0.0_f32; num_blocks];
+    let mut block_max_ah = vec![0.0_f32; num_blocks];
+
+    for i in 0..n {
+        let ah = if ah_arr[i] > 0.0 { ah_arr[i] } else { 0.0 };
+        ah_arr[i] = ah;
+        let w_nas = w_nas_arr.as_ref().map_or(0.0, |a| clamp(a[i], 0.0, 1.0));
+        let w_lat = w_lat_arr.as_ref().map_or(0.0, |a| clamp(a[i], 0.0, 1.0));
+        let av = clamp(av_arr[i], 0.0, 1.2);
+        av_arr[i] = av;
+        if let Some(ref mut wn) = w_nas_arr {
+            wn[i] = w_nas;
+        }
+        if let Some(ref mut wl) = w_lat_arr {
+            wl[i] = w_lat;
+        }
+
+        let b_idx = i / DSP_FASTPATH_BLOCK;
+        if (av as f32) > block_max_av[b_idx] {
+            block_max_av[b_idx] = av as f32;
+        }
+        if (ah as f32) > block_max_ah[b_idx] {
+            block_max_ah[b_idx] = ah as f32;
+        }
+
+        let unvoiced_w = clamp(1.0 - av * 1.8, 0.0, 1.0);
+        let open_pull = clamp(ah * 1.15, 0.0, 0.85) * unvoiced_w;
+        let f1_target = f1_arr[i].max(tr_f1_floor);
+        let f1_eff = f1_arr[i] + open_pull * (f1_target - f1_arr[i]);
+        f1_tract_arr[i] = f1_eff;
+
+        let df4 = f4_arr[i] - f4_ref;
+        f5_arr[i] = clamp(f5_base + 0.52 * df4, 3500.0, 0.442 * sr_f);
+        f6_arr[i] = clamp(f6_base + 0.42 * (f5_arr[i] - f5_base), 4300.0, 0.448 * sr_f);
+
+        let boxy_dist = (f1_arr[i] - boxy_f1_center) * boxy_f1_inv_width;
+        let wall_loss = (-boxy_dist * boxy_dist).exp();
+        let open_rad_loss = (f1_arr[i] - open_jaw_thr).max(0.0) * 0.28;
+        let soft_effort_bw =
+            18.0 * clamp((0.78 - av) / 0.42, 0.0, 1.0) * clamp(av * 4.0, 0.0, 1.0);
+
+        let delta_b1_ah = (if voice == VoiceGender::Male {
+            235.0
+        } else {
+            265.0
+        }) * clamp(ah, 0.0, 1.15);
+        let delta_b2_ah = delta_b1_ah * clamp(f1_eff / (2.0 * f2_arr[i]).max(400.0), 0.12, 0.5);
+
+        let pal_rad_loss = (if voice == VoiceGender::Male {
+            0.09
+        } else {
+            0.27
+        }) * (f2_arr[i]
+            - if voice == VoiceGender::Male {
+                2350.0
+            } else {
+                1860.0
+            })
+        .max(0.0);
+
+        bw1_arr[i] += wall_box_damp * wall_loss
+            + open_rad_loss
+            + soft_effort_bw
+            + 92.0 * w_nas
+            + delta_b1_ah;
+        bw2_arr[i] += 15.0 * wall_loss
+            + 0.65 * open_rad_loss
+            + pal_rad_loss
+            + 0.55 * soft_effort_bw
+            + 56.0 * w_nas
+            + delta_b2_ah;
+        bw3_arr[i] += 0.45 * pal_rad_loss + 42.0 * w_nas + 0.46 * delta_b1_ah;
+        bw4_arr[i] += 36.0 * w_nas + 0.58 * delta_b1_ah;
+        bw5_arr[i] = bw5_base + 0.52 * delta_b1_ah;
+        bw6_arr[i] = bw6_base + 0.62 * delta_b1_ah;
+    }
+
+    // 3. Streaming-Block 4x Oversampled GCI-Locked Hybrid Fant LF Glottal Source
+    let GlottalSourceOutput {
+        glottal: mut glottal_or_murmur,
+        open_env,
+        period_boundary,
+        glottal_mod50,
+    } = generate_glottal_source(GlottalSourceParams {
+        f0_arr: &f0_arr,
+        av_arr: &av_arr,
+        rd_arr: &rd_arr,
+        creak_arr: creak_arr.as_deref(),
+        f0_ref,
+        sr,
+        oversample,
+        seed,
+        voice_print: active_voice_print.as_deref(),
+        is_singing,
+    });
+    drop(creak_arr);
+
+    // 4. Physical Glottal Source Shaping
+    let mut glot_act_sq = 0.0;
+    let mut glot_act_cnt = 0usize;
+    for i in 0..n {
+        if av_arr[i] > 0.25 {
+            let g = glottal_or_murmur[i];
+            glot_act_sq += g * g;
+            glot_act_cnt += 1;
+        }
+    }
+    let glot_ref_rms = if glot_act_cnt > 0 {
+        (glot_act_sq / (glot_act_cnt as f64)).sqrt()
+    } else {
+        0.22
+    };
+
+    run_biquad_into(
+        &glottal_or_murmur,
+        biquad_coeffs_lpf(
+            if voice == VoiceGender::Male {
+                255.0
+            } else {
+                265.0
+            },
+            sr_f,
+            std::f64::consts::FRAC_1_SQRT_2,
+        ),
+        &mut scratch_a,
+    );
+    let chest_weight = if voice == VoiceGender::Male {
+        0.93
+    } else {
+        0.81
+    };
+    let chest_sub_gain = clamp(
+        (chest_mul
+            - if voice == VoiceGender::Male {
+                0.98
+            } else {
+                0.86
+            })
+            * if voice == VoiceGender::Male {
+                2.4
+            } else {
+                1.38
+            },
+        -0.08,
+        if voice == VoiceGender::Male {
+            0.55
+        } else {
+            0.30
+        },
+    );
+
+    let z_dir = ((-TWO_PI * 255.0) / sr_f).exp();
+    let dir_base = (if voice == VoiceGender::Male {
+        3.25
+    } else {
+        2.72
+    }) * (sr_f / 24000.0).powf(0.85);
+
+    let mut prev_glot = 0.0;
+    for i in 0..n {
+        let g = glottal_or_murmur[i];
+        let g_dir = g - z_dir * prev_glot;
+        prev_glot = g;
+
+        let non_oral = w_nas_arr
+            .as_ref()
+            .map_or(0.0, |a| a[i])
+            .max(w_lat_arr.as_ref().map_or(0.0, |a| 0.8 * a[i]))
+            .max(v_stop_arr[i]);
+        let oral_w = clamp(1.0 - 1.15 * non_oral, 0.0, 1.0);
+        scratch_b[i] = g * chest_weight + chest_sub_gain * scratch_a[i] + oral_w * dir_base * g_dir;
+    }
+
+    let ug_decay = ((-TWO_PI * 113.2) / sr_f).exp();
+    let mut ug_state = 0.0_f64;
+    for slot in glottal_or_murmur.iter_mut() {
+        let g = *slot;
+        if g == 0.0 && ug_state.abs() < 1e-12 {
+            ug_state = 0.0;
+            *slot = 0.0;
+        } else {
+            ug_state = g + ug_decay * ug_state;
+            *slot = ug_state;
+        }
+    }
+    let mur_scale = clamp(profile.f0_scale, 0.8, 1.16);
+    if voice == VoiceGender::Male {
+        run_bandpass_in_place(
+            &mut glottal_or_murmur,
+            70.0 * mur_scale,
+            235.0 * mur_scale,
+            sr_f,
+            1,
+            1,
+        );
+    } else {
+        run_bandpass_in_place(
+            &mut glottal_or_murmur,
+            128.0 * mur_scale,
+            390.0 * mur_scale,
+            sr_f,
+            1,
+            1,
+        );
+    }
+    let murmur_bp = glottal_or_murmur;
+
+    run_biquad_into(
+        &av_arr,
+        biquad_coeffs_lpf(2.6, sr_f, std::f64::consts::FRAC_1_SQRT_2),
+        &mut scratch_a,
+    );
+    let base_tilt_db = (if voice == VoiceGender::Male {
+        1.15
+    } else {
+        1.56
+    }) - 0.85 * pres_offset_db;
+    for i in 0..n {
+        let av = av_arr[i];
+        let decresc = clamp((scratch_a[i] - av - 0.01) / 0.14, 0.0, 1.0);
+        let effort_brighten = if av > 0.82 {
+            -1.15 * clamp((av - 0.82) / 0.15, 0.0, 1.0)
+        } else {
+            0.0
+        };
+        let low_effort_soft = 2.25 * clamp((0.68 - av) / 0.34, 0.0, 1.0) + 1.35 * decresc;
+        let rd_tilt = 1.45 * clamp(rd_arr[i] - def_modal_rd, -0.25, 0.85);
+        let knot_tilt = knot_tilt_arr.as_ref().map_or(0.0, |kt| 0.40 * kt[i]);
+        scratch_a[i] = clamp(
+            base_tilt_db + effort_brighten + low_effort_soft + rd_tilt + knot_tilt,
+            0.1,
+            16.0,
+        );
+    }
+    drop(knot_tilt_arr);
+
+    let mut sig = vec![0.0; n];
+    run_klatt_tilt_filter(
+        &scratch_b,
+        ParamTrack::Slice(&scratch_a),
+        sr_f,
+        &mut sig,
+        Some(&period_boundary),
+    );
+
+    let mut vt_act_sq = 0.0;
+    let mut vt_act_cnt = 0usize;
+    for i in 0..n {
+        if av_arr[i] > 0.25 {
+            vt_act_sq += sig[i] * sig[i];
+            vt_act_cnt += 1;
+        }
+    }
+    let src_ref_rms = if vt_act_cnt > 0 {
+        (vt_act_sq / (vt_act_cnt as f64)).sqrt()
+    } else {
+        glot_ref_rms * 1.8
+    };
+
+    let breath_air_trim = if active_voice_print.is_some() {
+        0.82
+    } else {
+        1.0
+    };
+    let open_breath_gain = (if principles.open_phase_breath {
+        if voice == VoiceGender::Male {
+            0.0056
+        } else {
+            0.0063
+        }
+    } else {
+        0.0009
+    }) * breath_air_trim;
+
+    let br_norm: f64;
+    {
+        let mut br_rand = create_prng(seed ^ 0x510e_527f);
+        let hp_c = biquad_coeffs_hpf(clamp(2300.0, 15.0, 0.445 * sr_f), sr_f, 0.7071);
+        let lp_c = biquad_coeffs_lpf(
+            clamp(7600.0_f64.min(0.465 * sr_f), 2340.0, 0.482 * sr_f),
+            sr_f,
+            0.7071,
+        );
+        let mut h1z1 = 0.0;
+        let mut h1z2 = 0.0;
+        let mut h2z1 = 0.0;
+        let mut h2z2 = 0.0;
+        let mut lpz1 = 0.0;
+        let mut lpz2 = 0.0;
+        let mut br_sq = 0.0;
+        let mut br_cnt = 0usize;
+
+        for b in 0..num_blocks {
+            let b_start = b * DSP_FASTPATH_BLOCK;
+            let b_end = (b_start + DSP_FASTPATH_BLOCK).min(n);
+            let need_block = !allow_silent_fast_path
+                || block_max_av[b] > 1e-3
+                || (b + 1 < num_blocks && block_max_av[b + 1] > 1e-3);
+
+            if !need_block {
+                h1z1 = 0.0;
+                h1z2 = 0.0;
+                h2z1 = 0.0;
+                h2z2 = 0.0;
+                lpz1 = 0.0;
+                lpz2 = 0.0;
+                scratch_a[b_start..b_end].fill(0.0);
+                continue;
+            }
+
+            let mut i = b_start;
+            while i < b_end {
+                let u1 = br_rand.next_f64().max(1e-12);
+                let u2 = br_rand.next_f64();
+                let mag = (-2.0 * u1.ln()).sqrt();
+                let ang = TWO_PI * u2;
+                let x0 = mag * ang.cos();
+                let y10 = hp_c.b0 * x0 + h1z1;
+                h1z1 = hp_c.b1 * x0 - hp_c.a1 * y10 + h1z2;
+                h1z2 = hp_c.b2 * x0 - hp_c.a2 * y10;
+                let y20 = hp_c.b0 * y10 + h2z1;
+                h2z1 = hp_c.b1 * y10 - hp_c.a1 * y20 + h2z2;
+                h2z2 = hp_c.b2 * y10 - hp_c.a2 * y20;
+                let y30 = lp_c.b0 * y20 + lpz1;
+                lpz1 = lp_c.b1 * y20 - lp_c.a1 * y30 + lpz2;
+                lpz2 = lp_c.b2 * y20 - lp_c.a2 * y30;
+                scratch_a[i] = y30;
+                br_sq += y30 * y30;
+                br_cnt += 1;
+
+                if i + 1 < b_end {
+                    let x1 = mag * ang.sin();
+                    let y11 = hp_c.b0 * x1 + h1z1;
+                    h1z1 = hp_c.b1 * x1 - hp_c.a1 * y11 + h1z2;
+                    h1z2 = hp_c.b2 * x1 - hp_c.a2 * y11;
+                    let y21 = hp_c.b0 * y11 + h2z1;
+                    h2z1 = hp_c.b1 * y11 - hp_c.a1 * y21 + h2z2;
+                    h2z2 = hp_c.b2 * y11 - hp_c.a2 * y21;
+                    let y31 = lp_c.b0 * y21 + lpz1;
+                    lpz1 = lp_c.b1 * y21 - lp_c.a1 * y31 + lpz2;
+                    lpz2 = lp_c.b2 * y21 - lp_c.a2 * y31;
+                    scratch_a[i + 1] = y31;
+                    br_sq += y31 * y31;
+                    br_cnt += 1;
+                }
+                i += 2;
+            }
+        }
+        br_norm = if br_cnt > 0 && br_sq > 1e-12 {
+            1.0 / (br_sq / (br_cnt as f64)).sqrt()
+        } else {
+            0.0
+        };
+    }
+
+    let asp_norm: f64;
+    {
+        let mut asp_lp_source = LpNoiseSource::new(sr_f, seed ^ 0x6a09_e667);
+        let asp_lpf_c = biquad_coeffs_lpf(
+            7600.0_f64.min(0.46 * sr_f),
+            sr_f,
+            std::f64::consts::FRAC_1_SQRT_2,
+        );
+        let mut ax_prev = 0.0;
+        let mut az1 = 0.0;
+        let mut az2 = 0.0;
+        let mut asp_sq = 0.0;
+        let mut asp_cnt = 0usize;
+
+        for b in 0..num_blocks {
+            let b_start = b * DSP_FASTPATH_BLOCK;
+            let b_end = (b_start + DSP_FASTPATH_BLOCK).min(n);
+            let need_block = !allow_silent_fast_path
+                || block_max_ah[b] > 1e-4
+                || (b + 1 < num_blocks && block_max_ah[b + 1] > 1e-4);
+
+            if !need_block {
+                asp_lp_source.reset_state();
+                ax_prev = 0.0;
+                az1 = 0.0;
+                az2 = 0.0;
+                scratch_b[b_start..b_end].fill(0.0);
+                continue;
+            }
+
+            for slot in &mut scratch_b[b_start..b_end] {
+                let ax = asp_lp_source.next_sample();
+                let x_diff = ax + 0.85 * dir_base * (ax - z_dir * ax_prev);
+                ax_prev = ax;
+                let yi = asp_lpf_c.b0 * x_diff + az1;
+                az1 = asp_lpf_c.b1 * x_diff - asp_lpf_c.a1 * yi + az2;
+                az2 = asp_lpf_c.b2 * x_diff - asp_lpf_c.a2 * yi;
+                *slot = yi;
+                asp_sq += yi * yi;
+                asp_cnt += 1;
+            }
+        }
+        asp_norm = if asp_cnt > 0 && asp_sq > 1e-12 {
+            1.0 / (asp_sq / (asp_cnt as f64)).sqrt()
+        } else {
+            0.0
+        };
+    }
+
+    let f1_ref_cascade = (if voice == VoiceGender::Male {
+        480.0
+    } else {
+        545.0
+    }) * inv_vt
+        * profile.formant_scale[0];
+    for b in 0..num_blocks {
+        let b_start = b * DSP_FASTPATH_BLOCK;
+        let b_end = (b_start + DSP_FASTPATH_BLOCK).min(n);
+
+        if allow_silent_fast_path && block_max_av[b] <= 1e-6 && block_max_ah[b] <= 1e-6 {
+            let residual = sig[b_start..b_end].iter().any(|&v| v.abs() >= 1e-11);
+            if !residual {
+                sig[b_start..b_end].fill(0.0);
+                continue;
+            }
+        }
+
+        for i in b_start..b_end {
+            let av = av_arr[i];
+            let ah = ah_arr[i];
+            let mut excitation = sig[i];
+            if av <= 1e-6 && ah <= 1e-6 && excitation.abs() < 1e-11 {
+                sig[i] = 0.0;
+                continue;
+            }
+            let wide_open_atten = if f1_tract_arr[i] > 800.0 {
+                1.0 / (1.0 + 0.0028 * (f1_tract_arr[i] - 800.0))
+            } else {
+                1.0
+            };
+            let f1_scale_comp = clamp(
+                f1_ref_cascade / f1_tract_arr[i].max(210.0),
+                0.56,
+                1.85,
+            )
+            .powf(0.08)
+                * wide_open_atten;
+            excitation *= f1_scale_comp;
+
+            if av > 1e-3 && open_env[i] > 0.0 {
+                let o_pulse = open_env[i].powf(1.38);
+                let rd_scale = 1.0 + 0.14 * clamp(rd_arr[i] - 1.06, 0.0, 0.6);
+                excitation += o_pulse
+                    * av
+                    * open_breath_gain
+                    * src_ref_rms
+                    * rd_scale
+                    * f1_scale_comp
+                    * scratch_a[i]
+                    * br_norm;
+            }
+
+            if ah > 1e-4 {
+                let adduct_frac = clamp((av - 0.24) / 0.38, 0.0, 1.0);
+                let rd_abduct = clamp((rd_arr[i] - 1.32) / 0.60, 0.0, 0.16);
+                let adduct_gate = 1.0 - (0.985 - rd_abduct) * adduct_frac;
+                let ah_scale = ah * 0.42 * src_ref_rms * adduct_gate * f1_scale_comp * glottal_mod50[i];
+                excitation += ah_scale * scratch_b[i] * asp_norm;
+            }
+
+            sig[i] = excitation;
+        }
+    }
+    drop(rd_arr);
+    drop(ah_arr);
+
+    // 5. State-Continuous Pitch-Synchronous Cascade Vocal Tract (in-place on `sig`)
+    if let (Some(ref wn), Some(ref nz)) = (&w_nas_arr, &nas_z_arr) {
+        let nas_scale = inv_vt * profile.formant_scale[0];
+        let nas_anchor_f = (if voice == VoiceGender::Male {
+            460.0
+        } else {
+            500.0
+        }) * nas_scale;
+        let nas_anchor_bw = if voice == VoiceGender::Male {
+            122.0
+        } else {
+            132.0
+        };
+        let nas_pole_f = (if voice == VoiceGender::Male {
+            255.0
+        } else {
+            290.0
+        }) * nas_scale;
+        let nas_pole_bw = if voice == VoiceGender::Male {
+            114.0
+        } else {
+            124.0
+        };
+        let nas_zero_bw = if voice == VoiceGender::Male {
+            136.0
+        } else {
+            148.0
+        };
+        run_weighted_pole_zero_in_place(
+            &mut sig,
+            wn,
+            nas_anchor_f,
+            nas_anchor_bw,
+            nas_pole_f,
+            nas_pole_bw,
+            ParamTrack::Slice(nz),
+            nas_zero_bw,
+            0.18,
+            sr_f,
+            Some(&period_boundary),
+        );
+    }
+    drop(nas_z_arr);
+
+    if let Some(ref wl) = w_lat_arr {
+        let lat_scale = inv_vt * profile.formant_scale[2];
+        let lat_anchor_f = (if voice == VoiceGender::Male {
+            2350.0
+        } else {
+            2680.0
+        }) * lat_scale;
+        let lat_anchor_bw = if voice == VoiceGender::Male {
+            150.0
+        } else {
+            170.0
+        };
+        let lat_pole_f = (if voice == VoiceGender::Male {
+            2680.0
+        } else {
+            3080.0
+        }) * lat_scale;
+        let lat_pole_bw = if voice == VoiceGender::Male {
+            124.0
+        } else {
+            140.0
+        };
+        let lat_zero_f = (if voice == VoiceGender::Male {
+            2040.0
+        } else {
+            2260.0
+        }) * lat_scale;
+        let lat_zero_bw = if voice == VoiceGender::Male {
+            126.0
+        } else {
+            142.0
+        };
+        run_weighted_pole_zero_in_place(
+            &mut sig,
+            wl,
+            lat_anchor_f,
+            lat_anchor_bw,
+            lat_pole_f,
+            lat_pole_bw,
+            ParamTrack::Const(lat_zero_f),
+            lat_zero_bw,
+            0.14,
+            sr_f,
+            Some(&period_boundary),
+        );
+    }
+
+    let delta_bw1 = if principles.open_phase_breath { 32.0 } else { 0.0 };
+    let delta_bw2 = if principles.open_phase_breath { 24.0 } else { 0.0 };
+    let delta_bw3 = if principles.open_phase_breath { 10.0 } else { 0.0 };
+
+    run_normal_form_resonator_in_place(
+        &mut sig,
+        ParamTrack::Slice(&f1_tract_arr),
+        ParamTrack::Slice(&bw1_arr),
+        sr_f,
+        Some(&open_env),
+        Some(&av_arr),
+        delta_bw1,
+        Some(&period_boundary),
+    );
+    drop(f1_tract_arr);
+    drop(bw1_arr);
+
+    run_normal_form_resonator_in_place(
+        &mut sig,
+        ParamTrack::Slice(&f2_arr),
+        ParamTrack::Slice(&bw2_arr),
+        sr_f,
+        Some(&open_env),
+        Some(&av_arr),
+        delta_bw2,
+        Some(&period_boundary),
+    );
+    run_normal_form_resonator_in_place(
+        &mut sig,
+        ParamTrack::Slice(&f3_arr),
+        ParamTrack::Slice(&bw3_arr),
+        sr_f,
+        Some(&open_env),
+        Some(&av_arr),
+        delta_bw3,
+        Some(&period_boundary),
+    );
+    run_normal_form_resonator_in_place(
+        &mut sig,
+        ParamTrack::Slice(&f4_arr),
+        ParamTrack::Slice(&bw4_arr),
+        sr_f,
+        None,
+        None,
+        0.0,
+        Some(&period_boundary),
+    );
+
+    if f5_base < 0.435 * sr_f {
+        run_normal_form_resonator_in_place(
+            &mut sig,
+            ParamTrack::Slice(&f5_arr),
+            ParamTrack::Slice(&bw5_arr),
+            sr_f,
+            None,
+            None,
+            0.0,
+            Some(&period_boundary),
+        );
+    }
+
+    if f6_base < 0.442 * sr_f {
+        run_normal_form_resonator_in_place(
+            &mut sig,
+            ParamTrack::Slice(&f6_arr),
+            ParamTrack::Slice(&bw6_arr),
+            sr_f,
+            None,
+            None,
+            0.0,
+            Some(&period_boundary),
+        );
+    }
+
+    if principles.piriform_notch {
+        let pir_zero_f = (if voice == VoiceGender::Male {
+            4360.0
+        } else {
+            4860.0
+        }) * high_inv_vt;
+        if pir_zero_f < 0.425 * sr_f {
+            let pir_pole_f = pir_zero_f * 0.90;
+            run_pole_zero_branch_in_place(
+                &mut sig,
+                ParamTrack::Const(pir_pole_f),
+                ParamTrack::Const(if voice == VoiceGender::Male {
+                    340.0
+                } else {
+                    380.0
+                }),
+                ParamTrack::Const(pir_zero_f),
+                ParamTrack::Const(if voice == VoiceGender::Male {
+                    390.0
+                } else {
+                    430.0
+                }),
+                sr_f,
+                None,
+                Some(&period_boundary),
+            );
+        }
+    }
+
+    // 6. Transglottal Neck-Wall Murmur & Smooth dB-Domain Oral Stop-Closure Attenuation (-48 dB)
+    let mut tract_sq = 0.0;
+    let mut mur_sq = 0.0;
+    for i in 0..n {
+        tract_sq += sig[i] * sig[i];
+        mur_sq += murmur_bp[i] * murmur_bp[i];
+    }
+    let murmur_scale = if mur_sq > 1e-12 && tract_sq > 1e-12 {
+        ((tract_sq / (n as f64)).sqrt() / (mur_sq / (n as f64)).sqrt()) * 0.031 * chest_mul.sqrt()
+    } else {
+        0.0
+    };
+
+    let raw_closure_mask = build_closure_mask(&plan.stop_closures, n, sr);
+    for i in 0..n {
+        let cm = raw_closure_mask[i];
+        let vs = v_stop_arr[i];
+        let w_nas = w_nas_arr.as_ref().map_or(0.0, |a| a[i]);
+        let w_lat = w_lat_arr.as_ref().map_or(0.0, |a| a[i]);
+        let oral_closure_gain = if cm > 0.0 {
+            10.0_f64.powf((-48.0 * cm) / 20.0)
+        } else {
+            1.0
+        };
+        let occ_boost = 5.5 * w_nas + 1.95 * w_lat + 3.6 * vs;
+        sig[i] = sig[i] * oral_closure_gain
+            + if occ_boost > 1e-3 {
+                murmur_bp[i] * murmur_scale * occ_boost
+            } else {
+                0.0
+            };
+    }
+    drop(murmur_bp);
+    drop(w_nas_arr);
+    drop(w_lat_arr);
+
+    // 7. Zero-Latency 64-Tap Causal Cavity FIR, Klatt Output Reconstruction & Utterance RMS Normalization
+    {
+        let tract_tracks = ParallelTractTracks {
+            f2_arr: &f2_arr,
+            f3_arr: &f3_arr,
+            f4_arr: &f4_arr,
+            f5_arr: &f5_arr,
+            f6_arr: &f6_arr,
+            bw2_arr: &bw2_arr,
+            bw3_arr: &bw3_arr,
+            bw4_arr: &bw4_arr,
+            bw5_arr: &bw5_arr,
+            bw6_arr: &bw6_arr,
+            period_boundary: &period_boundary,
+            glottal_mod50: &glottal_mod50,
+            av_arr: &av_arr,
+        };
+        run_mastering_chain(
+            MasteringChainParams {
+                voiced_body: &mut sig,
+                closure_mask: &raw_closure_mask,
+                av_arr: &av_arr,
+                v_stop_arr: &v_stop_arr,
+                open_env: &open_env,
+                scratch_a: &mut scratch_a,
+                scratch_b: &mut scratch_b,
+                voice,
+                sr,
+                seed,
+                noise_floor_db: plan.noise_floor_db,
+                stop_closures: &plan.stop_closures,
+                consonants: &plan.consonants,
+                principles,
+                tract_tracks: Some(&tract_tracks),
+                voice_print: active_voice_print.as_deref(),
+                is_singing,
+            },
+            Some(profile),
+        );
+    }
+
+    let mut pcm = vec![0.0_f32; n];
+    for i in 0..n {
+        let v = sig[i];
+        pcm[i] = if v.is_finite() { v as f32 } else { 0.0 };
+    }
+
+    let step_sec = 0.005;
+    let num_pts = ((duration / step_sec).floor() as usize + 1).max(2);
+    let mut times = Vec::with_capacity(num_pts);
+    let mut f0_curve = Vec::with_capacity(num_pts);
+    let mut f1_curve = Vec::with_capacity(num_pts);
+    let mut f2_curve = Vec::with_capacity(num_pts);
+    let mut f3_curve = Vec::with_capacity(num_pts);
+
+    for k in 0..num_pts {
+        let t = duration.min((k as f64) * step_sec);
+        let idx = ((t * sr_f).round() as usize).min(n - 1);
+        times.push((t * 10000.0).round() / 10000.0);
+        f0_curve.push(if av_arr[idx] > 0.08 {
+            (f0_arr[idx] * 100.0).round() / 100.0
+        } else {
+            0.0
+        });
+        f1_curve.push((f1_arr[idx] * 10.0).round() / 10.0);
+        f2_curve.push((f2_arr[idx] * 10.0).round() / 10.0);
+        f3_curve.push((f3_arr[idx] * 10.0).round() / 10.0);
+    }
+
+    SynthesisOutput {
+        pcm,
+        sample_rate: sr,
+        duration: (n as f64) / sr_f,
+        curves: SynthesisCurves {
+            times,
+            f0: f0_curve,
+            f1: f1_curve,
+            f2: f2_curve,
+            f3: f3_curve,
+        },
+    }
+}

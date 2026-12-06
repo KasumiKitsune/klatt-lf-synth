@@ -1,0 +1,2692 @@
+{
+  "bpm": 154,
+  "lang": "ja",
+  "voice": "female_bright",
+  "style": "pop",
+  "leadSilenceSec": 0,
+  "tailSilenceSec": 0,
+  "seed": 20261205,
+  "notes": [
+    {
+      "pitch": null,
+      "beats": 79.5,
+      "lyric": "R"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "br",
+      "breath": true
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "だ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "い"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.75,
+      "lyric": "た"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "ん"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "ふ"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "て"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "き"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "に"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "ハ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "イ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.75,
+      "lyric": "カ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "ラ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "か"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "く"
+    },
+    {
+      "pitch": "A3",
+      "beats": 0.5,
+      "lyric": "め"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "い"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "ら"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "い"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.75,
+      "lyric": "ら"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "い"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "ら"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "く"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "ら"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "く"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "はん"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.3333333333,
+      "lyric": "せん"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.3333333334,
+      "lyric": "-"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.3333333333,
+      "lyric": "-"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "こっ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "か"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "br",
+      "breath": true
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "ひ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.75,
+      "lyric": "ま"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "る"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "じ"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "る"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "し"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "に"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "り"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.75,
+      "lyric": "ん"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "しゃ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "ろ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "が"
+    },
+    {
+      "pitch": "A3",
+      "beats": 0.5,
+      "lyric": "し"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "あ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "く"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.75,
+      "lyric": "りょ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "ー"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "た"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "い"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "さ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "ん"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "ア"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "イ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.3333333333,
+      "lyric": "シ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.3333333334,
+      "lyric": "ー"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.3333333333,
+      "lyric": "ー"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "ビー"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.35,
+      "lyric": "エ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.25,
+      "lyric": "ム"
+    },
+    {
+      "pitch": null,
+      "beats": 0.4,
+      "lyric": "br",
+      "breath": true
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "かん"
+    },
+    {
+      "pitch": "E4",
+      "beats": 1,
+      "lyric": "じょう"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1,
+      "lyric": "せん"
+    },
+    {
+      "pitch": "C4",
+      "beats": 1,
+      "lyric": "お"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "は"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "し"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.25,
+      "lyric": "り"
+    },
+    {
+      "pitch": "A3",
+      "beats": 0.5,
+      "lyric": "ぬ"
+    },
+    {
+      "pitch": "G3",
+      "beats": 0.5,
+      "lyric": "け"
+    },
+    {
+      "pitch": "A3",
+      "beats": 1.5,
+      "lyric": "て"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "br",
+      "breath": true
+    },
+    {
+      "pitch": "A3",
+      "beats": 0.5,
+      "lyric": "と"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "ー"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1,
+      "lyric": "ほん"
+    },
+    {
+      "pitch": "G4",
+      "beats": 1,
+      "lyric": "せい"
+    },
+    {
+      "pitch": "E4",
+      "beats": 1,
+      "lyric": "そう"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "なん"
+    },
+    {
+      "pitch": "E4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "そ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "br",
+      "breath": true
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "しょう"
+    },
+    {
+      "pitch": "E4",
+      "beats": 1,
+      "lyric": "ねん"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1,
+      "lyric": "しょう"
+    },
+    {
+      "pitch": "C4",
+      "beats": 1,
+      "lyric": "じょ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "せ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "ん"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.25,
+      "lyric": "ご"
+    },
+    {
+      "pitch": "A3",
+      "beats": 0.5,
+      "lyric": "く"
+    },
+    {
+      "pitch": "G3",
+      "beats": 0.5,
+      "lyric": "む"
+    },
+    {
+      "pitch": "A3",
+      "beats": 1,
+      "lyric": "そう"
+    },
+    {
+      "pitch": "A3",
+      "beats": 0.5,
+      "lyric": "う"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "き"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "よ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1,
+      "lyric": "の"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "ま"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "に"
+    },
+    {
+      "pitch": "G4",
+      "beats": 1,
+      "lyric": "ま"
+    },
+    {
+      "pitch": "E4",
+      "beats": 2.5,
+      "lyric": "に"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "br",
+      "breath": true
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "せん"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "ぼん"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "ざ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "く"
+    },
+    {
+      "pitch": "A4",
+      "beats": 2,
+      "lyric": "ら"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "よ"
+    },
+    {
+      "pitch": "C5",
+      "beats": 0.5,
+      "lyric": "る"
+    },
+    {
+      "pitch": "D5",
+      "beats": 0.5,
+      "lyric": "に"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "ま"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "ぎ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "れ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "き"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "み"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "の"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "え"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1.5,
+      "lyric": "も"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "と"
+    },
+    {
+      "pitch": "Bb4",
+      "beats": 0.5,
+      "lyric": "ど"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "か"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "な"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "い"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "よ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "わ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "う"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "た"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1.5,
+      "lyric": "げ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "は"
+    },
+    {
+      "pitch": "C5",
+      "beats": 0.5,
+      "lyric": "が"
+    },
+    {
+      "pitch": "D5",
+      "beats": 0.5,
+      "lyric": "ね"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "お"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "り"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "そ"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "Bb4",
+      "beats": 1,
+      "lyric": "だん"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "とう"
+    },
+    {
+      "pitch": "G4",
+      "beats": 1,
+      "lyric": "だい"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "で"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "み"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "お"
+    },
+    {
+      "pitch": "E4",
+      "beats": 0.5,
+      "lyric": "ろ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "し"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1,
+      "lyric": "て"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "さん"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "ぜん"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "せ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "か"
+    },
+    {
+      "pitch": "A4",
+      "beats": 2,
+      "lyric": "い"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "と"
+    },
+    {
+      "pitch": "C5",
+      "beats": 0.5,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "D5",
+      "beats": 0.5,
+      "lyric": "よ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "や"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "み"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "な"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "げ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "く"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "う"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "た"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1.5,
+      "lyric": "も"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "き"
+    },
+    {
+      "pitch": "Bb4",
+      "beats": 0.5,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "え"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "な"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "い"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "よ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "せい"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "らん"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "の"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "そ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 2,
+      "lyric": "ら"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "は"
+    },
+    {
+      "pitch": "C5",
+      "beats": 0.5,
+      "lyric": "る"
+    },
+    {
+      "pitch": "D5",
+      "beats": 0.5,
+      "lyric": "か"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "か"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "な"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "た"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "そ"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "Bb4",
+      "beats": 1,
+      "lyric": "こう"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "せん"
+    },
+    {
+      "pitch": "G4",
+      "beats": 1,
+      "lyric": "じゅう"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "で"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "う"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "ち"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "ぬ"
+    },
+    {
+      "pitch": "C5",
+      "beats": 0.5,
+      "lyric": "い"
+    },
+    {
+      "pitch": "D5",
+      "beats": 1.5,
+      "lyric": "て"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "R"
+    },
+    {
+      "pitch": null,
+      "beats": 63.5,
+      "lyric": "R"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "br",
+      "breath": true
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "ひゃ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "く"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.75,
+      "lyric": "せ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "ん"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "れ"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "ん"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "ま"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "み"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "た"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.75,
+      "lyric": "め"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "わ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "しょ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "ー"
+    },
+    {
+      "pitch": "A3",
+      "beats": 0.5,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "ー"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1,
+      "lyric": "いっ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.75,
+      "lyric": "た"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "り"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "き"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "た"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "り"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "お"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "い"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.3333333333,
+      "lyric": "らん"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.3333333334,
+      "lyric": "-"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.3333333333,
+      "lyric": "-"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "どう"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "ちゅう"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "br",
+      "breath": true
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "ア"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "イ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.75,
+      "lyric": "ツ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "も"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "コ"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "イ"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "ツ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "も"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "み"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "ん"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.75,
+      "lyric": "な"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "で"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "あ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "つ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "ま"
+    },
+    {
+      "pitch": "A3",
+      "beats": 0.5,
+      "lyric": "れ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1,
+      "lyric": "せい"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.75,
+      "lyric": "じゃ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "の"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "ー"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "し"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "ん"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "わんっ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.3333333333,
+      "lyric": "つ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.3333333334,
+      "lyric": "ー"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.3333333333,
+      "lyric": "ー"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "さん"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "しっ"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "br",
+      "breath": true
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "ぜん"
+    },
+    {
+      "pitch": "E4",
+      "beats": 1,
+      "lyric": "じょう"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1,
+      "lyric": "もん"
+    },
+    {
+      "pitch": "C4",
+      "beats": 1,
+      "lyric": "お"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "く"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "ぐ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.25,
+      "lyric": "り"
+    },
+    {
+      "pitch": "A3",
+      "beats": 0.5,
+      "lyric": "ぬ"
+    },
+    {
+      "pitch": "G3",
+      "beats": 0.5,
+      "lyric": "け"
+    },
+    {
+      "pitch": "A3",
+      "beats": 1.5,
+      "lyric": "て"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "br",
+      "breath": true
+    },
+    {
+      "pitch": "A3",
+      "beats": 0.5,
+      "lyric": "あ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "ん"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "ら"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "く"
+    },
+    {
+      "pitch": "G4",
+      "beats": 1,
+      "lyric": "じょう"
+    },
+    {
+      "pitch": "E4",
+      "beats": 1,
+      "lyric": "ど"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "や"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "く"
+    },
+    {
+      "pitch": "E4",
+      "beats": 0.5,
+      "lyric": "ば"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "ら"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1.5,
+      "lyric": "い"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "br",
+      "breath": true
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "きっ"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "と"
+    },
+    {
+      "pitch": "E4",
+      "beats": 1,
+      "lyric": "しゅう"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "ま"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "く"
+    },
+    {
+      "pitch": "C4",
+      "beats": 1,
+      "lyric": "わ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "だ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "い"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.25,
+      "lyric": "だ"
+    },
+    {
+      "pitch": "A3",
+      "beats": 0.5,
+      "lyric": "ん"
+    },
+    {
+      "pitch": "G3",
+      "beats": 0.5,
+      "lyric": "え"
+    },
+    {
+      "pitch": "A3",
+      "beats": 1,
+      "lyric": "ん"
+    },
+    {
+      "pitch": "A3",
+      "beats": 0.5,
+      "lyric": "は"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "く"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "しゅ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1,
+      "lyric": "の"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "あ"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "い"
+    },
+    {
+      "pitch": "G4",
+      "beats": 1,
+      "lyric": "ま"
+    },
+    {
+      "pitch": "E4",
+      "beats": 2.5,
+      "lyric": "に"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "br",
+      "breath": true
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "せん"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "ぼん"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "ざ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "く"
+    },
+    {
+      "pitch": "A4",
+      "beats": 2,
+      "lyric": "ら"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "よ"
+    },
+    {
+      "pitch": "C5",
+      "beats": 0.5,
+      "lyric": "る"
+    },
+    {
+      "pitch": "D5",
+      "beats": 0.5,
+      "lyric": "に"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "ま"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "ぎ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "れ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "き"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "み"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "の"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "え"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1.5,
+      "lyric": "も"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "と"
+    },
+    {
+      "pitch": "Bb4",
+      "beats": 0.5,
+      "lyric": "ど"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "か"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "な"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "い"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "よ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "わ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "う"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "た"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1.5,
+      "lyric": "げ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "は"
+    },
+    {
+      "pitch": "C5",
+      "beats": 0.5,
+      "lyric": "が"
+    },
+    {
+      "pitch": "D5",
+      "beats": 0.5,
+      "lyric": "ね"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "お"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "り"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "そ"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "Bb4",
+      "beats": 1,
+      "lyric": "だん"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "とう"
+    },
+    {
+      "pitch": "G4",
+      "beats": 1,
+      "lyric": "だい"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "で"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "み"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "お"
+    },
+    {
+      "pitch": "E4",
+      "beats": 0.5,
+      "lyric": "ろ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "し"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1,
+      "lyric": "て"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "さん"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "ぜん"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "せ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "か"
+    },
+    {
+      "pitch": "A4",
+      "beats": 2,
+      "lyric": "い"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "と"
+    },
+    {
+      "pitch": "C5",
+      "beats": 0.5,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "D5",
+      "beats": 0.5,
+      "lyric": "よ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "や"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "み"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "な"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "げ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "く"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "う"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "た"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1.5,
+      "lyric": "も"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "き"
+    },
+    {
+      "pitch": "Bb4",
+      "beats": 0.5,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "え"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "な"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "い"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "よ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "き"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "ぼう"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "の"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "お"
+    },
+    {
+      "pitch": "A4",
+      "beats": 2,
+      "lyric": "か"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "は"
+    },
+    {
+      "pitch": "C5",
+      "beats": 0.5,
+      "lyric": "る"
+    },
+    {
+      "pitch": "D5",
+      "beats": 0.5,
+      "lyric": "か"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "か"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "な"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "た"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "そ"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "Bb4",
+      "beats": 1,
+      "lyric": "せん"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "こう"
+    },
+    {
+      "pitch": "G4",
+      "beats": 1,
+      "lyric": "だん"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "お"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "う"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "ち"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "あ"
+    },
+    {
+      "pitch": "C5",
+      "beats": 0.5,
+      "lyric": "げ"
+    },
+    {
+      "pitch": "D5",
+      "beats": 1.5,
+      "lyric": "ろ"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "R"
+    },
+    {
+      "pitch": null,
+      "beats": 79.5,
+      "lyric": "R"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "br",
+      "breath": true
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "かん"
+    },
+    {
+      "pitch": "E4",
+      "beats": 1,
+      "lyric": "じょう"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1,
+      "lyric": "せん"
+    },
+    {
+      "pitch": "C4",
+      "beats": 1,
+      "lyric": "お"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "は"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "し"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.25,
+      "lyric": "り"
+    },
+    {
+      "pitch": "A3",
+      "beats": 0.5,
+      "lyric": "ぬ"
+    },
+    {
+      "pitch": "G3",
+      "beats": 0.5,
+      "lyric": "け"
+    },
+    {
+      "pitch": "A3",
+      "beats": 1.5,
+      "lyric": "て"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "br",
+      "breath": true
+    },
+    {
+      "pitch": "A3",
+      "beats": 0.5,
+      "lyric": "と"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "ー"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1,
+      "lyric": "ほん"
+    },
+    {
+      "pitch": "G4",
+      "beats": 1,
+      "lyric": "せい"
+    },
+    {
+      "pitch": "E4",
+      "beats": 1,
+      "lyric": "そう"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "なん"
+    },
+    {
+      "pitch": "E4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "そ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "br",
+      "breath": true
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "しょう"
+    },
+    {
+      "pitch": "E4",
+      "beats": 1,
+      "lyric": "ねん"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1,
+      "lyric": "しょう"
+    },
+    {
+      "pitch": "C4",
+      "beats": 1,
+      "lyric": "じょ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "せ"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.25,
+      "lyric": "ん"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.25,
+      "lyric": "ご"
+    },
+    {
+      "pitch": "A3",
+      "beats": 0.5,
+      "lyric": "く"
+    },
+    {
+      "pitch": "G3",
+      "beats": 0.5,
+      "lyric": "む"
+    },
+    {
+      "pitch": "A3",
+      "beats": 1,
+      "lyric": "そう"
+    },
+    {
+      "pitch": "A3",
+      "beats": 0.5,
+      "lyric": "う"
+    },
+    {
+      "pitch": "C4",
+      "beats": 0.5,
+      "lyric": "き"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "よ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 1,
+      "lyric": "の"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "ま"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "に"
+    },
+    {
+      "pitch": "G4",
+      "beats": 1,
+      "lyric": "ま"
+    },
+    {
+      "pitch": "E4",
+      "beats": 2.5,
+      "lyric": "に"
+    },
+    {
+      "pitch": null,
+      "beats": 0.5,
+      "lyric": "br",
+      "breath": true
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "せん"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "ぼん"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "ざ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "く"
+    },
+    {
+      "pitch": "A4",
+      "beats": 2,
+      "lyric": "ら"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "よ"
+    },
+    {
+      "pitch": "C5",
+      "beats": 0.5,
+      "lyric": "る"
+    },
+    {
+      "pitch": "D5",
+      "beats": 0.5,
+      "lyric": "に"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "ま"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "ぎ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "れ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "き"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "み"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "の"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "え"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1.5,
+      "lyric": "も"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "と"
+    },
+    {
+      "pitch": "Bb4",
+      "beats": 0.5,
+      "lyric": "ど"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "か"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "な"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "い"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "よ"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "わ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.75,
+      "lyric": "う"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "た"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1.5,
+      "lyric": "げ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "は"
+    },
+    {
+      "pitch": "C5",
+      "beats": 0.5,
+      "lyric": "が"
+    },
+    {
+      "pitch": "D5",
+      "beats": 0.5,
+      "lyric": "ね"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "お"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "り"
+    },
+    {
+      "pitch": "D4",
+      "beats": 0.5,
+      "lyric": "そ"
+    },
+    {
+      "pitch": "F4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "Bb4",
+      "beats": 1,
+      "lyric": "だん"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "とう"
+    },
+    {
+      "pitch": "G4",
+      "beats": 1,
+      "lyric": "だい"
+    },
+    {
+      "pitch": "F4",
+      "beats": 1,
+      "lyric": "お"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "と"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "び"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "お"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "り"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "て"
+    },
+    {
+      "pitch": "E4",
+      "beats": 0.5,
+      "lyric": "せん"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "ぼん"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.75,
+      "lyric": "ざ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.75,
+      "lyric": "く"
+    },
+    {
+      "pitch": "B4",
+      "beats": 2,
+      "lyric": "ら"
+    },
+    {
+      "pitch": "B4",
+      "beats": 0.5,
+      "lyric": "よ"
+    },
+    {
+      "pitch": "D5",
+      "beats": 0.5,
+      "lyric": "る"
+    },
+    {
+      "pitch": "E5",
+      "beats": 0.5,
+      "lyric": "に"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "ま"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "ぎ"
+    },
+    {
+      "pitch": "B4",
+      "beats": 1,
+      "lyric": "れ"
+    },
+    {
+      "pitch": "E4",
+      "beats": 0.5,
+      "lyric": "き"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "み"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.75,
+      "lyric": "が"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.75,
+      "lyric": "う"
+    },
+    {
+      "pitch": "B4",
+      "beats": 0.5,
+      "lyric": "た"
+    },
+    {
+      "pitch": "B4",
+      "beats": 1.5,
+      "lyric": "い"
+    },
+    {
+      "pitch": "B4",
+      "beats": 0.5,
+      "lyric": "ぼ"
+    },
+    {
+      "pitch": "C5",
+      "beats": 0.5,
+      "lyric": "く"
+    },
+    {
+      "pitch": "B4",
+      "beats": 0.5,
+      "lyric": "わ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "お"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "ど"
+    },
+    {
+      "pitch": "G4",
+      "beats": 1,
+      "lyric": "る"
+    },
+    {
+      "pitch": "E4",
+      "beats": 0.5,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "こ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.75,
+      "lyric": "わ"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.75,
+      "lyric": "う"
+    },
+    {
+      "pitch": "B4",
+      "beats": 0.5,
+      "lyric": "た"
+    },
+    {
+      "pitch": "B4",
+      "beats": 1.5,
+      "lyric": "げ"
+    },
+    {
+      "pitch": "B4",
+      "beats": 0.5,
+      "lyric": "は"
+    },
+    {
+      "pitch": "D5",
+      "beats": 0.5,
+      "lyric": "が"
+    },
+    {
+      "pitch": "E5",
+      "beats": 0.5,
+      "lyric": "ね"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "の"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "お"
+    },
+    {
+      "pitch": "B4",
+      "beats": 1,
+      "lyric": "り"
+    },
+    {
+      "pitch": "E4",
+      "beats": 0.5,
+      "lyric": "さ"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "-"
+    },
+    {
+      "pitch": "C5",
+      "beats": 1,
+      "lyric": "こう"
+    },
+    {
+      "pitch": "B4",
+      "beats": 1,
+      "lyric": "せん"
+    },
+    {
+      "pitch": "A4",
+      "beats": 1,
+      "lyric": "じゅう"
+    },
+    {
+      "pitch": "G4",
+      "beats": 1,
+      "lyric": "お"
+    },
+    {
+      "pitch": "A4",
+      "beats": 0.5,
+      "lyric": "う"
+    },
+    {
+      "pitch": "G4",
+      "beats": 0.5,
+      "lyric": "ち"
+    },
+    {
+      "pitch": "B4",
+      "beats": 0.5,
+      "lyric": "ま"
+    },
+    {
+      "pitch": "D5",
+      "beats": 0.5,
+      "lyric": "く"
+    },
+    {
+      "pitch": "E5",
+      "beats": 1,
+      "lyric": "れ"
+    },
+    {
+      "pitch": null,
+      "beats": 1,
+      "lyric": "R"
+    },
+    {
+      "pitch": null,
+      "beats": 72,
+      "lyric": "R"
+    }
+  ]
+}

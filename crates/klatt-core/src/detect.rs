@@ -1,0 +1,670 @@
+use crate::types::PhoneticsLanguage;
+use klatt_ipa::is_universal_ipa_string;
+
+const PINYIN_INITIALS: &[&str] = &[
+    "zh", "ch", "sh", "b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h", "j", "q", "x", "r",
+    "z", "c", "s", "y", "w",
+];
+
+const PINYIN_VALID_FINALS: &[&str] = &[
+    "a", "o", "e", "i", "u", "v", "er", "ai", "ei", "ao", "ou", "an", "en", "ang", "eng", "ong",
+    "ia", "ie", "io", "iao", "iu", "iou", "ian", "in", "iang", "ing", "iong", "ua", "uo", "uai",
+    "ui", "uei", "uan", "un", "uen", "uang", "ueng", "ve", "van", "vn",
+];
+
+const PINYIN_ZERO_INITIAL_FINALS: &[&str] = &[
+    "a", "o", "e", "er", "ai", "ei", "ao", "ou", "an", "en", "ang", "eng",
+];
+
+const COMMON_ENGLISH_WORDS: &[&str] = &[
+    "the",
+    "be",
+    "to",
+    "of",
+    "and",
+    "a",
+    "in",
+    "that",
+    "have",
+    "it",
+    "for",
+    "not",
+    "on",
+    "with",
+    "he",
+    "as",
+    "you",
+    "do",
+    "at",
+    "this",
+    "but",
+    "his",
+    "by",
+    "from",
+    "they",
+    "we",
+    "say",
+    "her",
+    "she",
+    "or",
+    "an",
+    "will",
+    "my",
+    "one",
+    "all",
+    "would",
+    "there",
+    "their",
+    "what",
+    "so",
+    "up",
+    "out",
+    "if",
+    "about",
+    "who",
+    "get",
+    "which",
+    "go",
+    "me",
+    "when",
+    "make",
+    "can",
+    "like",
+    "time",
+    "no",
+    "just",
+    "him",
+    "know",
+    "take",
+    "people",
+    "into",
+    "year",
+    "your",
+    "good",
+    "some",
+    "could",
+    "them",
+    "see",
+    "other",
+    "than",
+    "then",
+    "now",
+    "look",
+    "only",
+    "come",
+    "its",
+    "over",
+    "think",
+    "also",
+    "back",
+    "after",
+    "use",
+    "two",
+    "how",
+    "our",
+    "work",
+    "first",
+    "well",
+    "way",
+    "even",
+    "new",
+    "want",
+    "because",
+    "any",
+    "these",
+    "give",
+    "day",
+    "most",
+    "us",
+    "hello",
+    "hi",
+    "world",
+    "quick",
+    "brown",
+    "fox",
+    "is",
+    "are",
+    "was",
+    "were",
+    "where",
+    "why",
+    "nice",
+    "meet",
+    "please",
+    "thank",
+    "thanks",
+    "yes",
+    "apple",
+    "water",
+    "constructor",
+    "sheep",
+    "ship",
+    "light",
+    "right",
+    "feel",
+    "milk",
+    "pat",
+    "bat",
+    "ready",
+    "love",
+    "done",
+    "move",
+    "walk",
+    "talk",
+    "table",
+    "orange",
+    "mother",
+    "father",
+    "brother",
+    "should",
+    "though",
+    "through",
+    "tough",
+    "cough",
+    "enough",
+    "thought",
+    "nation",
+    "education",
+    "information",
+    "doubt",
+    "debt",
+    "island",
+    "listen",
+    "often",
+    "friend",
+    "word",
+    "cat",
+    "dog",
+    "book",
+    "house",
+    "school",
+    "red",
+    "car",
+];
+
+const ARPABET_VOWELS_AND_DIGRAPHS: &[&str] = &[
+    "IY", "IH", "EY", "EH", "AE", "AA", "AO", "OW", "UH", "UW", "AH", "AX", "AXR", "ER", "AY",
+    "AW", "OY", "TH", "DH", "SH", "ZH", "CH", "JH", "DX",
+];
+
+/// Normalize BCP-47 / human language aliases to [`PhoneticsLanguage`], or `None` if unknown.
+pub fn normalize_language_code(lang: &str) -> Option<PhoneticsLanguage> {
+    let key = lang.trim().to_ascii_lowercase();
+    match key.as_str() {
+        "zh" | "zh-cn" | "zh-hans" | "zh-hant" | "cmn" | "chinese" | "mandarin" => {
+            Some(PhoneticsLanguage::Zh)
+        }
+        "ja" | "ja-jp" | "jp" | "jpn" | "japanese" => Some(PhoneticsLanguage::Ja),
+        "en" | "en-us" | "en-gb" | "eng" | "english" => Some(PhoneticsLanguage::En),
+        "ipa" | "xsampa" | "x-sampa" | "phonetic" => Some(PhoneticsLanguage::Ipa),
+        _ => None,
+    }
+}
+
+/// Optional wrapper around [`normalize_language_code`] accepting `Option<&str>`.
+#[inline]
+pub fn normalize_language_code_opt(lang: Option<&str>) -> Option<PhoneticsLanguage> {
+    lang.and_then(normalize_language_code)
+}
+
+#[inline]
+pub(crate) fn is_kana_char(ch: char) -> bool {
+    matches!(ch, '\u{3040}'..='\u{309F}' | '\u{30A0}'..='\u{30FF}')
+}
+
+#[inline]
+pub(crate) fn contains_kana(s: &str) -> bool {
+    s.chars().any(is_kana_char)
+}
+
+/// Full Unicode `Script=Han` check matching `/\p{Script=Han}/u` in `frontends.ts`
+/// (including `々` U+3005, `〇` U+3007, CJK Unified Ideographs + Extensions A–H + Compatibility).
+#[inline]
+pub(crate) fn is_script_han(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{3005}'
+            | '\u{3007}'
+            | '\u{3021}'..='\u{3029}'
+            | '\u{3038}'..='\u{303B}'
+            | '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FA6D}'
+            | '\u{FA70}'..='\u{FAD9}'
+            | '\u{20000}'..='\u{2EBEF}'
+            | '\u{2F800}'..='\u{2FA1D}'
+            | '\u{30000}'..='\u{323AF}'
+    )
+}
+
+#[inline]
+pub(crate) fn contains_script_han(s: &str) -> bool {
+    s.chars().any(is_script_han)
+}
+
+#[inline]
+pub(crate) fn is_pinyin_diacritic_char(ch: char) -> bool {
+    matches!(
+        ch.to_lowercase().next().unwrap_or(ch),
+        'ā' | 'á'
+            | 'ǎ'
+            | 'à'
+            | 'ō'
+            | 'ó'
+            | 'ǒ'
+            | 'ò'
+            | 'ē'
+            | 'é'
+            | 'ě'
+            | 'è'
+            | 'ī'
+            | 'í'
+            | 'ǐ'
+            | 'ì'
+            | 'ū'
+            | 'ú'
+            | 'ǔ'
+            | 'ù'
+            | 'ǖ'
+            | 'ǘ'
+            | 'ǚ'
+            | 'ǜ'
+            | 'ü'
+            | 'ń'
+            | 'ň'
+            | 'ǹ'
+            | 'ḿ'
+    )
+}
+
+#[inline]
+pub(crate) fn contains_pinyin_diacritic(s: &str) -> bool {
+    s.chars().any(is_pinyin_diacritic_char)
+}
+
+#[inline]
+pub(crate) fn is_english_broad_ipa_char(ch: char) -> bool {
+    matches!(
+        ch,
+        'θ' | 'ð' | 'ɹ' | 'ɪ' | 'ʊ' | 'æ' | 'ʌ' | 'ɜ' | 'ɚ' | 'ɝ' | 'ˈ' | 'ˌ' | 'ɫ' | 'ʃ' | 'ʒ'
+    )
+}
+
+#[inline]
+pub(crate) fn is_inline_english_ipa_char(ch: char) -> bool {
+    is_english_broad_ipa_char(ch) || matches!(ch, 'ː' | 'ɡ' | 'ɾ')
+}
+
+pub(crate) fn is_valid_mandarin_pinyin_base(raw_base: &str) -> bool {
+    let mut ascii = raw_base
+        .to_lowercase()
+        .replace("u:", "v")
+        .replace('ü', "v");
+    if ascii.is_empty() || !ascii.bytes().all(|b| b.is_ascii_lowercase()) {
+        return false;
+    }
+
+    let check_stem = |stem: &str| -> bool {
+        if stem.is_empty() {
+            return false;
+        }
+        let mut initial = "";
+        let mut final_part = stem.to_string();
+        for &ini in PINYIN_INITIALS {
+            if stem.starts_with(ini) && stem.len() > ini.len() {
+                initial = ini;
+                final_part = stem[ini.len()..].to_string();
+                break;
+            }
+        }
+
+        if initial == "y" {
+            if let Some(rest) = final_part.strip_prefix('u') {
+                final_part = format!("v{rest}");
+            } else if final_part != "i"
+                && final_part != "in"
+                && final_part != "ing"
+                && !final_part.starts_with('i')
+            {
+                final_part = format!("i{final_part}");
+            }
+        } else if initial == "w" {
+            if final_part != "u" && !final_part.starts_with('u') {
+                final_part = format!("u{final_part}");
+            }
+        } else if matches!(initial, "j" | "q" | "x") {
+            if let Some(rest) = final_part.strip_prefix('u') {
+                final_part = format!("v{rest}");
+            }
+        }
+
+        if !PINYIN_VALID_FINALS.contains(&final_part.as_str()) {
+            return false;
+        }
+        if initial.is_empty() && !PINYIN_ZERO_INITIAL_FINALS.contains(&final_part.as_str()) {
+            return false;
+        }
+        true
+    };
+
+    if check_stem(&ascii) {
+        return true;
+    }
+    if ascii.len() >= 3 && ascii.ends_with('r') && ascii != "er" {
+        ascii.pop();
+        return check_stem(&ascii);
+    }
+    false
+}
+
+#[inline]
+fn is_delimited_phonetic_text(s: &str) -> bool {
+    (s.starts_with('/') && s.ends_with('/') && s.len() >= 2)
+        || (s.starts_with('[') && s.ends_with(']') && s.len() >= 2)
+}
+
+fn has_unambiguous_xsampa_marker(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let n = bytes.len();
+    for i in 0..n {
+        if bytes[i] == b'\\' && i > 0 {
+            let prev = bytes[i - 1];
+            if prev.is_ascii_alphabetic() || matches!(prev, b'?' | b':' | b'<' | b'>' | b'@') {
+                return true;
+            }
+        }
+        if bytes[i] == b'_' && i > 0 && i + 1 < n {
+            let prev = bytes[i - 1];
+            if prev == b'_' || (!prev.is_ascii_alphabetic() && !matches!(prev, b':' | b'\\' | b'}'))
+            {
+                continue;
+            }
+            let c1 = bytes[i + 1];
+            let next_after_c1 = if i + 2 < n { Some(bytes[i + 2]) } else { None };
+            let boundary_after_1 = next_after_c1
+                .map_or(true, |b| !b.is_ascii_alphanumeric() && b != b'_');
+            if boundary_after_1
+                && matches!(
+                    c1,
+                    b'T' | b'H' | b'M' | b'L' | b'B' | b'R' | b'F' | b'h' | b'w' | b'j' | b'G'
+                        | b'}' | b'=' | b'~' | b'<' | b'0'
+                )
+            {
+                return true;
+            }
+            if matches!(c1, b'1'..=b'5') && i + 2 < n && matches!(bytes[i + 2], b'1'..=b'5') {
+                let end = if i + 3 < n && matches!(bytes[i + 3], b'1'..=b'5') {
+                    i + 4
+                } else {
+                    i + 3
+                };
+                let boundary_ok =
+                    end >= n || (!bytes[end].is_ascii_alphanumeric() && bytes[end] != b'_');
+                if boundary_ok {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+pub(crate) fn is_universal_ipa_text_candidate(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if has_unambiguous_xsampa_marker(trimmed) {
+        return true;
+    }
+    let probe: String = if is_delimited_phonetic_text(trimmed) {
+        trimmed.to_string()
+    } else {
+        trimmed
+            .chars()
+            .filter(|c| !matches!(c, 'q' | 'y' | 'Q' | 'Y'))
+            .collect()
+    };
+    !probe.trim().is_empty() && is_universal_ipa_string(&probe)
+}
+
+pub(crate) fn is_inline_phonetic_span_candidate(span: &str) -> bool {
+    if span.starts_with('/') && span.ends_with('/') && span.len() >= 2 {
+        let inner = span[1..span.len() - 1].trim();
+        if inner.is_empty() {
+            return false;
+        }
+        if inner.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+            && inner.bytes().any(|b| b.is_ascii_digit())
+        {
+            return false;
+        }
+        return is_universal_ipa_string(span)
+            || has_unambiguous_xsampa_marker(inner)
+            || inner.chars().any(is_inline_english_ipa_char)
+            || inner.chars().all(|c| {
+                c.is_ascii_alphabetic()
+                    || c.is_whitespace()
+                    || matches!(c, 'ˈ' | 'ˌ' | 'ː' | '.' | '|')
+            });
+    }
+    if span.starts_with('[') && span.ends_with(']') && span.len() >= 2 {
+        let inner = span[1..span.len() - 1].trim();
+        if inner.is_empty() {
+            return false;
+        }
+        if inner
+            .chars()
+            .all(|c| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '+' | '-' | '=' | ':' | '.' | ','))
+        {
+            return false;
+        }
+        if inner
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+        {
+            return false;
+        }
+        return is_universal_ipa_string(span)
+            || has_unambiguous_xsampa_marker(inner)
+            || inner.chars().any(is_inline_english_ipa_char);
+    }
+    false
+}
+
+fn contains_arpabet_token(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut i = 0;
+    while i < n {
+        if !is_word(bytes[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < n && is_word(bytes[i]) {
+            i += 1;
+        }
+        let word = &text[start..i];
+        let base = if word.len() >= 3 && matches!(word.as_bytes()[word.len() - 1], b'0' | b'1' | b'2')
+        {
+            &word[..word.len() - 1]
+        } else {
+            word
+        };
+        if ARPABET_VOWELS_AND_DIGRAPHS.contains(&base) {
+            return true;
+        }
+    }
+    false
+}
+
+fn extract_latin_pinyin_or_word_tokens(trimmed: &str) -> Vec<&str> {
+    let bytes = trimmed.as_bytes();
+    let n = bytes.len();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        if !bytes[i].is_ascii_alphabetic() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < n && bytes[i].is_ascii_alphabetic() {
+            i += 1;
+        }
+        if i < n && bytes[i] == b':' {
+            i += 1;
+        }
+        if i < n && matches!(bytes[i], b'0'..=b'5') {
+            i += 1;
+        }
+        out.push(&trimmed[start..i]);
+    }
+    out
+}
+
+pub(crate) fn is_all_explicit_mandarin_pinyin_chunk(chunk: &str) -> bool {
+    let words: Vec<&str> = chunk.split_whitespace().filter(|w| !w.is_empty()).collect();
+    if words.is_empty() {
+        return false;
+    }
+    let is_keep_edge = |c: char| {
+        c.is_ascii_alphanumeric() || c == ':' || c == 'ü' || c == 'Ü' || is_pinyin_diacritic_char(c)
+    };
+    for raw_w in words {
+        let cleaned = raw_w.trim_matches(|c: char| !is_keep_edge(c));
+        if cleaned.is_empty() {
+            return false;
+        }
+        if cleaned.len() >= 2 && cleaned.bytes().all(|b| b.is_ascii_uppercase()) {
+            return false;
+        }
+        if contains_pinyin_diacritic(cleaned) {
+            continue;
+        }
+        let lower = cleaned.to_ascii_lowercase();
+        let bytes = lower.as_bytes();
+        if bytes.len() < 2 {
+            return false;
+        }
+        let last = bytes[bytes.len() - 1];
+        if !matches!(last, b'1'..=b'5') {
+            return false;
+        }
+        let base = &lower[..lower.len() - 1];
+        if base.is_empty() || !base.bytes().all(|b| b.is_ascii_lowercase() || b == b':') {
+            return false;
+        }
+        if !is_valid_mandarin_pinyin_base(base) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Automatically detect the primary phonetics frontend (`Zh`, `Ja`, `En`, or `Ipa`)
+/// faithfully mirroring `detectLanguage` in `frontends.ts`.
+pub fn detect_language(input: &str, hint: Option<&str>) -> PhoneticsLanguage {
+    if let Some(h) = hint.and_then(normalize_language_code) {
+        return h;
+    }
+
+    if contains_kana(input) {
+        return PhoneticsLanguage::Ja;
+    }
+    if contains_script_han(input) {
+        return PhoneticsLanguage::Zh;
+    }
+
+    let trimmed = input.trim();
+    if is_universal_ipa_text_candidate(trimmed) {
+        return PhoneticsLanguage::Ipa;
+    }
+
+    if input.chars().any(is_english_broad_ipa_char)
+        || (trimmed.starts_with('/')
+            && trimmed.ends_with('/')
+            && trimmed.len() >= 3
+            && !trimmed.contains('\n')
+            && !trimmed.bytes().any(|b| matches!(b, b'1'..=b'5')))
+    {
+        return PhoneticsLanguage::En;
+    }
+
+    if contains_arpabet_token(input) {
+        return PhoneticsLanguage::En;
+    }
+
+    if contains_pinyin_diacritic(trimmed) {
+        return PhoneticsLanguage::Zh;
+    }
+
+    let latin_words = extract_latin_pinyin_or_word_tokens(trimmed);
+    if !latin_words.is_empty() {
+        let mut tone_marked_pinyin_count = 0usize;
+        let mut non_pinyin_count = 0usize;
+        let mut common_english_count = 0usize;
+
+        for tok in latin_words {
+            let lower = tok.to_ascii_lowercase();
+            let bytes = lower.as_bytes();
+            if bytes.len() >= 2
+                && matches!(bytes[bytes.len() - 1], b'1'..=b'5')
+                && bytes[..bytes.len() - 1]
+                    .iter()
+                    .all(|&b| b.is_ascii_lowercase() || b == b':')
+            {
+                let base = &lower[..lower.len() - 1];
+                if is_valid_mandarin_pinyin_base(base) {
+                    tone_marked_pinyin_count += 1;
+                } else {
+                    non_pinyin_count += 1;
+                }
+                continue;
+            }
+            if COMMON_ENGLISH_WORDS.contains(&lower.as_str()) {
+                common_english_count += 1;
+            }
+            if !is_valid_mandarin_pinyin_base(&lower) {
+                non_pinyin_count += 1;
+            }
+        }
+
+        if tone_marked_pinyin_count > 0 && non_pinyin_count == 0 {
+            return PhoneticsLanguage::Zh;
+        }
+        if non_pinyin_count > 0 || common_english_count > 0 {
+            return PhoneticsLanguage::En;
+        }
+    }
+
+    PhoneticsLanguage::Zh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_detect_four_languages_and_edge_cases() {
+        assert_eq!(detect_language("你好世界", None), PhoneticsLanguage::Zh);
+        assert_eq!(detect_language("ni3 hao3 shi4 jie4", None), PhoneticsLanguage::Zh);
+        assert_eq!(detect_language("nǐ hǎo", None), PhoneticsLanguage::Zh);
+        assert_eq!(detect_language("さくらが咲く", None), PhoneticsLanguage::Ja);
+        assert_eq!(detect_language("こんにちは", None), PhoneticsLanguage::Ja);
+        assert_eq!(detect_language("he is in a red car", None), PhoneticsLanguage::En);
+        assert_eq!(detect_language("The quick brown fox", None), PhoneticsLanguage::En);
+        assert_eq!(detect_language("SH IY1 P", None), PhoneticsLanguage::En);
+        assert_eq!(detect_language("/ˈʃiːp / ˈʃɪp/", None), PhoneticsLanguage::En);
+        assert_eq!(detect_language("/kʷɔːŋ˧˥ tʊŋ˥/", None), PhoneticsLanguage::Ipa);
+        assert_eq!(detect_language("[sakɯɾa]", None), PhoneticsLanguage::Ipa);
+        assert_eq!(detect_language("zɑ̃˨˨ hɛ˥˥ ɦo˨˩", None), PhoneticsLanguage::Ipa);
+        assert_eq!(detect_language("p_h a_55", None), PhoneticsLanguage::Ipa);
+        assert_eq!(
+            detect_language("hello", Some("zh-CN")),
+            PhoneticsLanguage::Zh
+        );
+    }
+}

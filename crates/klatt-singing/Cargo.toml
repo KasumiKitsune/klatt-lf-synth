@@ -1,0 +1,17 @@
+[package]
+name = "klatt-singing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+klatt-types.workspace = true
+klatt-dsp.workspace = true
+klatt-mandarin.workspace = true
+klatt-japanese.workspace = true
+klatt-english.workspace = true
+klatt-ipa.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

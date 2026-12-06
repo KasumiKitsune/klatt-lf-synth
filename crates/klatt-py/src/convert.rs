@@ -1,0 +1,467 @@
+//! Zero-dependency Python <-> `serde_json` & PEP 3118 buffer conversion utilities.
+
+use std::sync::OnceLock;
+
+use klatt_types::{SynthesisCurves, VoicePrint};
+use pyo3::buffer::PyBuffer;
+use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::ffi;
+use pyo3::gc::PyVisit;
+use pyo3::prelude::*;
+use pyo3::types::{PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
+use pyo3::PyTraverseError;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::{Map, Number, Value};
+
+use crate::AudioSamples;
+
+/// Convert a Python `snake_case` identifier to `camelCase` to match `#[serde(rename_all = "camelCase")]`
+/// structs in `klatt-core` / `klatt-singing` / `klatt-types`, while leaving existing `camelCase` keys untouched.
+pub fn snake_to_camel(s: &str) -> String {
+    if !s.contains('_') || s.starts_with('_') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut upper_next = false;
+    for ch in s.chars() {
+        if ch == '_' {
+            upper_next = true;
+        } else if upper_next {
+            out.push(ch.to_ascii_uppercase());
+            upper_next = false;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Extract mono `f32` PCM samples from `AudioSamples`, any PEP 3118 buffer object
+/// (`memoryview`, `bytes`, `bytearray`, `array('f')`, `array('d')`, `np.ndarray`),
+/// or any Python iterable of numbers (`list[float]`, `tuple[float, ...]`, etc.).
+pub fn extract_f32_pcm(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Vec<f32>> {
+    if let Ok(samples) = obj.downcast::<AudioSamples>() {
+        return Ok(samples.get().as_slice().to_vec());
+    }
+    if obj.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(
+            "pcm cannot be a str; expected AudioSamples, buffer, or sequence of floats",
+        ));
+    }
+    if let Ok(b) = obj.downcast::<PyBytes>() {
+        return raw_bytes_to_f32_vec(b.as_bytes());
+    }
+    if let Ok(ba) = obj.downcast::<PyByteArray>() {
+        // Safety: GIL is held and we immediately copy into an owned Vec<f32>.
+        let bytes = unsafe { ba.as_bytes() };
+        return raw_bytes_to_f32_vec(bytes);
+    }
+
+    if unsafe { ffi::PyObject_CheckBuffer(obj.as_ptr()) != 0 } {
+        if let Ok(buf) = PyBuffer::<f32>::get(obj) {
+            return buf.to_vec(py);
+        }
+        if let Ok(buf) = PyBuffer::<f64>::get(obj) {
+            let v64 = buf.to_vec(py)?;
+            return Ok(v64.into_iter().map(|x| x as f32).collect());
+        }
+        if let Ok(buf) = PyBuffer::<i16>::get(obj) {
+            let v16 = buf.to_vec(py)?;
+            return Ok(v16.into_iter().map(|x| (x as f32) / 32768.0).collect());
+        }
+        if let Ok(buf) = PyBuffer::<u8>::get(obj) {
+            let raw = buf.to_vec(py)?;
+            return raw_bytes_to_f32_vec(&raw);
+        }
+    }
+
+    let iter = obj.try_iter().map_err(|_| {
+        PyTypeError::new_err(
+            "pcm must implement the buffer protocol (AudioSamples, memoryview, bytes, array, ndarray) or be an iterable of floats",
+        )
+    })?;
+    let hint = obj.len().unwrap_or(0);
+    let mut out = Vec::with_capacity(hint);
+    for item in iter {
+        let v: f32 = item?.extract()?;
+        out.push(v);
+    }
+    Ok(out)
+}
+
+#[inline]
+fn raw_bytes_to_f32_vec(bytes: &[u8]) -> PyResult<Vec<f32>> {
+    if bytes.len() % 4 != 0 {
+        return Err(PyValueError::new_err(format!(
+            "byte buffer length ({}) must be a multiple of 4 bytes for float32 PCM",
+            bytes.len()
+        )));
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 4);
+    for chunk in bytes.chunks_exact(4) {
+        out.push(f32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    }
+    Ok(out)
+}
+
+#[inline]
+fn f64_to_json_number(v: f64) -> PyResult<Number> {
+    Number::from_f64(v).ok_or_else(|| {
+        PyValueError::new_err(format!("Non-finite float value ({v}) is not supported"))
+    })
+}
+
+/// Convert an arbitrary Python value (`dict`, `list`, `tuple`, `str`, `bool`, `int`, `float`,
+/// `None`, `AudioSamples`, or buffer) into `serde_json::Value`.
+pub fn py_to_json_value(
+    py: Python<'_>,
+    obj: &Bound<'_, PyAny>,
+    camelize_keys: bool,
+) -> PyResult<Value> {
+    if obj.is_none() {
+        return Ok(Value::Null);
+    }
+    // Must check PyBool before PyInt because Python `bool` is a subclass of `int`.
+    if let Ok(b) = obj.downcast::<PyBool>() {
+        return Ok(Value::Bool(b.is_true()));
+    }
+    if obj.is_instance_of::<PyInt>() {
+        if let Ok(i) = obj.extract::<i64>() {
+            return Ok(Value::Number(Number::from(i)));
+        }
+        if let Ok(u) = obj.extract::<u64>() {
+            return Ok(Value::Number(Number::from(u)));
+        }
+    }
+    if obj.is_instance_of::<PyFloat>() {
+        let f: f64 = obj.extract()?;
+        return Ok(Value::Number(f64_to_json_number(f)?));
+    }
+    if let Ok(s) = obj.downcast::<PyString>() {
+        return Ok(Value::String(s.to_str()?.to_owned()));
+    }
+    if let Ok(samples) = obj.downcast::<AudioSamples>() {
+        let slice = samples.get().as_slice();
+        let mut arr = Vec::with_capacity(slice.len());
+        for &x in slice {
+            let xf = if x.is_finite() { x as f64 } else { 0.0 };
+            arr.push(Value::Number(f64_to_json_number(xf)?));
+        }
+        return Ok(Value::Array(arr));
+    }
+    if let Ok(dict) = obj.downcast::<PyDict>() {
+        let mut map = Map::with_capacity(dict.len());
+        for (k, v) in dict.iter() {
+            let raw_key: String = k.extract().map_err(|_| {
+                PyTypeError::new_err("dictionary option keys must be strings")
+            })?;
+            let key = if camelize_keys {
+                snake_to_camel(&raw_key)
+            } else {
+                raw_key
+            };
+            let json_v = py_to_json_value(py, &v, camelize_keys)?;
+            map.insert(key, json_v);
+        }
+        return Ok(Value::Object(map));
+    }
+    if let Ok(list) = obj.downcast::<PyList>() {
+        let mut arr = Vec::with_capacity(list.len());
+        for item in list.iter() {
+            arr.push(py_to_json_value(py, &item, camelize_keys)?);
+        }
+        return Ok(Value::Array(arr));
+    }
+    if let Ok(tup) = obj.downcast::<PyTuple>() {
+        let mut arr = Vec::with_capacity(tup.len());
+        for item in tup.iter() {
+            arr.push(py_to_json_value(py, &item, camelize_keys)?);
+        }
+        return Ok(Value::Array(arr));
+    }
+    if unsafe { ffi::PyObject_CheckBuffer(obj.as_ptr()) != 0 } {
+        let pcm = extract_f32_pcm(py, obj)?;
+        let mut arr = Vec::with_capacity(pcm.len());
+        for x in pcm {
+            let xf = if x.is_finite() { x as f64 } else { 0.0 };
+            arr.push(Value::Number(f64_to_json_number(xf)?));
+        }
+        return Ok(Value::Array(arr));
+    }
+    // Support NumPy scalar numbers (e.g. np.int64, np.float32) via extract fallback.
+    if let Ok(i) = obj.extract::<i64>() {
+        return Ok(Value::Number(Number::from(i)));
+    }
+    if let Ok(f) = obj.extract::<f64>() {
+        return Ok(Value::Number(f64_to_json_number(f)?));
+    }
+    if let Ok(iter) = obj.try_iter() {
+        let mut arr = Vec::new();
+        for item in iter {
+            arr.push(py_to_json_value(py, &item?, camelize_keys)?);
+        }
+        return Ok(Value::Array(arr));
+    }
+
+    Err(PyTypeError::new_err(format!(
+        "Unsupported value type in options/score: {}",
+        obj.get_type().name().map(|n| n.to_string()).unwrap_or_else(|_| "<unknown>".to_string())
+    )))
+}
+
+/// Merge optional `options` dict, explicit named keyword arguments, and `**kwargs` into a single
+/// normalized `serde_json::Map`, then deserialize into target Rust options struct `T`.
+pub fn deserialize_merged_options<T: DeserializeOwned + Default>(
+    py: Python<'_>,
+    options: Option<&Bound<'_, PyDict>>,
+    explicit_pairs: &[(&str, Option<&Bound<'_, PyAny>>)],
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Option<T>> {
+    let mut map = Map::new();
+
+    if let Some(opt_dict) = options {
+        for (k, v) in opt_dict.iter() {
+            if v.is_none() {
+                continue;
+            }
+            let raw_k: String = k
+                .extract()
+                .map_err(|_| PyTypeError::new_err("options dictionary keys must be strings"))?;
+            map.insert(snake_to_camel(&raw_k), py_to_json_value(py, &v, true)?);
+        }
+    }
+
+    for &(camel_key, val_opt) in explicit_pairs {
+        if let Some(val) = val_opt {
+            if !val.is_none() {
+                map.insert(camel_key.to_string(), py_to_json_value(py, val, true)?);
+            }
+        }
+    }
+
+    if let Some(kw_dict) = kwargs {
+        for (k, v) in kw_dict.iter() {
+            if v.is_none() {
+                continue;
+            }
+            let raw_k: String = k
+                .extract()
+                .map_err(|_| PyTypeError::new_err("keyword argument names must be strings"))?;
+            map.insert(snake_to_camel(&raw_k), py_to_json_value(py, &v, true)?);
+        }
+    }
+
+    if map.is_empty() {
+        return Ok(None);
+    }
+
+    // Normalize `voicePrint`:
+    // - `voice_print=True` means keep default built-in studio voiceprint (`None` in Rust).
+    // - `voice_print=False` means disable voiceprint (`VoicePrintSetting::Disabled(false)`).
+    // - `voice_print={...}` validates directly against `VoicePrint` for clear error messages.
+    if let Some(vp_val) = map.get("voicePrint").cloned() {
+        match vp_val {
+            Value::Bool(true) => {
+                map.remove("voicePrint");
+            }
+            Value::Bool(false) => {}
+            Value::Null => {
+                map.remove("voicePrint");
+            }
+            Value::Object(_) => {
+                serde_json::from_value::<VoicePrint>(vp_val).map_err(|e| {
+                    PyValueError::new_err(format!("Invalid voice_print dictionary: {e}"))
+                })?;
+            }
+            _ => {
+                return Err(PyTypeError::new_err(
+                    "voice_print must be a VoicePrint dict, bool, or None",
+                ));
+            }
+        }
+    }
+
+    let parsed: T = serde_json::from_value(Value::Object(map))
+        .map_err(|e| PyValueError::new_err(format!("Invalid options: {e}")))?;
+    Ok(Some(parsed))
+}
+
+/// Convert a `serde_json::Value` into native Python objects (`dict`, `list`, `str`, `int`, `float`, `bool`, `None`).
+pub fn json_to_py<'py>(py: Python<'py>, val: &Value) -> PyResult<Bound<'py, PyAny>> {
+    match val {
+        Value::Null => Ok(py.None().into_bound(py)),
+        Value::Bool(b) => Ok(PyBool::new(py, *b).to_owned().into_any()),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(i.into_pyobject(py)?.into_any())
+            } else if let Some(u) = n.as_u64() {
+                Ok(u.into_pyobject(py)?.into_any())
+            } else if let Some(f) = n.as_f64() {
+                Ok(f.into_pyobject(py)?.into_any())
+            } else {
+                Ok(0.0_f64.into_pyobject(py)?.into_any())
+            }
+        }
+        Value::String(s) => Ok(PyString::new(py, s).into_any()),
+        Value::Array(arr) => {
+            let list = PyList::empty(py);
+            for item in arr {
+                list.append(json_to_py(py, item)?)?;
+            }
+            Ok(list.into_any())
+        }
+        Value::Object(map) => {
+            let dict = PyDict::new(py);
+            for (k, v) in map {
+                dict.set_item(k.as_str(), json_to_py(py, v)?)?;
+            }
+            Ok(dict.into_any())
+        }
+    }
+}
+
+pub fn serialize_to_pydict<'py, T: Serialize + ?Sized>(
+    py: Python<'py>,
+    value: &T,
+) -> PyResult<Bound<'py, PyDict>> {
+    let json = serde_json::to_value(value)
+        .map_err(|e| PyValueError::new_err(format!("Serialization error: {e}")))?;
+    json_object_to_pydict(py, &json)
+}
+
+pub fn serialize_to_pylist<'py, T: Serialize + ?Sized>(
+    py: Python<'py>,
+    value: &T,
+) -> PyResult<Bound<'py, PyList>> {
+    let json = serde_json::to_value(value)
+        .map_err(|e| PyValueError::new_err(format!("Serialization error: {e}")))?;
+    match json {
+        Value::Array(arr) => {
+            let list = PyList::empty(py);
+            for item in &arr {
+                list.append(json_to_py(py, item)?)?;
+            }
+            Ok(list)
+        }
+        _ => Err(PyValueError::new_err("Expected JSON array")),
+    }
+}
+
+pub fn json_object_to_pydict<'py>(py: Python<'py>, val: &Value) -> PyResult<Bound<'py, PyDict>> {
+    let dict = PyDict::new(py);
+    if let Value::Object(map) = val {
+        for (k, v) in map {
+            dict.set_item(k.as_str(), json_to_py(py, v)?)?;
+        }
+    }
+    Ok(dict)
+}
+
+/// Lazily converts a `Serialize` Rust struct into a cached `Py<PyDict>` on first attribute access,
+/// keeping `speak()` / `sing()` completely free of Python object construction overhead when only `.pcm` is consumed.
+pub struct LazyPyDict {
+    make_json: Box<dyn Fn() -> Result<Value, serde_json::Error> + Send + Sync>,
+    cached: OnceLock<Py<PyDict>>,
+}
+
+impl LazyPyDict {
+    pub fn new<T: Serialize + Send + Sync + 'static>(item: T) -> Self {
+        Self {
+            make_json: Box::new(move || serde_json::to_value(&item)),
+            cached: OnceLock::new(),
+        }
+    }
+
+    pub fn get<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        if let Some(d) = self.cached.get() {
+            return Ok(d.bind(py).clone());
+        }
+        let val = (self.make_json)()
+            .map_err(|e| PyValueError::new_err(format!("Serialization error: {e}")))?;
+        let dict = json_object_to_pydict(py, &val)?;
+        let _ = self.cached.set(dict.clone().unbind());
+        Ok(dict)
+    }
+
+    pub fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        if let Some(d) = self.cached.get() {
+            visit.call(d)?;
+        }
+        Ok(())
+    }
+}
+
+/// Lazily converts a `Vec<T>` into a cached `Py<PyList>` on first attribute access.
+pub struct LazyPyList {
+    make_json: Box<dyn Fn() -> Result<Value, serde_json::Error> + Send + Sync>,
+    cached: OnceLock<Py<PyList>>,
+}
+
+impl LazyPyList {
+    pub fn new<T: Serialize + Send + Sync + 'static>(items: Vec<T>) -> Self {
+        Self {
+            make_json: Box::new(move || serde_json::to_value(&items)),
+            cached: OnceLock::new(),
+        }
+    }
+
+    pub fn get<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        if let Some(l) = self.cached.get() {
+            return Ok(l.bind(py).clone());
+        }
+        let val = (self.make_json)()
+            .map_err(|e| PyValueError::new_err(format!("Serialization error: {e}")))?;
+        let list = PyList::empty(py);
+        if let Value::Array(arr) = val {
+            for item in &arr {
+                list.append(json_to_py(py, item)?)?;
+            }
+        }
+        let _ = self.cached.set(list.clone().unbind());
+        Ok(list)
+    }
+
+    pub fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        if let Some(l) = self.cached.get() {
+            visit.call(l)?;
+        }
+        Ok(())
+    }
+}
+
+/// Direct fast-path lazy `SynthesisCurves` -> `Py<PyDict>` converter (bypasses `serde_json`).
+pub struct LazyCurvesDict {
+    curves: SynthesisCurves,
+    cached: OnceLock<Py<PyDict>>,
+}
+
+impl LazyCurvesDict {
+    pub fn new(curves: SynthesisCurves) -> Self {
+        Self {
+            curves,
+            cached: OnceLock::new(),
+        }
+    }
+
+    pub fn get<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        if let Some(d) = self.cached.get() {
+            return Ok(d.bind(py).clone());
+        }
+        let d = PyDict::new(py);
+        d.set_item("times", &self.curves.times)?;
+        d.set_item("f0", &self.curves.f0)?;
+        d.set_item("f1", &self.curves.f1)?;
+        d.set_item("f2", &self.curves.f2)?;
+        d.set_item("f3", &self.curves.f3)?;
+        let _ = self.cached.set(d.clone().unbind());
+        Ok(d)
+    }
+
+    pub fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        if let Some(d) = self.cached.get() {
+            visit.call(d)?;
+        }
+        Ok(())
+    }
+}

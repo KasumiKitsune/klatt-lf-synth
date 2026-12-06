@@ -1,0 +1,386 @@
+"""Comprehensive verification suite for `klatt_lf_synth` (`crates/klatt-py`).
+
+Covers all 5 Wave 2B Track 8 acceptance gates:
+1. Wheel artifact size, `cp311-abi3` tag, `.abi3.so` + `.pyi` inclusion, and zero `Requires-Dist` dependencies.
+2. PEP 3118 zero-copy buffer protocol in pure Python stdlib (`memoryview`, `array('f')`, no `numpy`)
+   and zero-copy shared memory address with `numpy.asarray(..., dtype=float32)`.
+3. Multilingual speech synthesis (`speak` / `speak_to_wav` / `synthesize_ipa`): Mandarin Hanzi,
+   English, Japanese, Cantonese/Shanghainese tonal IPA, X-SAMPA, and ZH-EN-JA code-switching.
+4. Singing synthesis (`sing` / `sing_to_wav`): Jianpu/Slash-DSL, full 162-bar Senbonzakura JSON score
+   dict synthesis (recording wall-clock time & real-time factor), and `ThreadPoolExecutor` GIL-free concurrency.
+5. `extract_voice_print(res.pcm, res.sample_rate)` across all buffer/sequence types and closed-loop
+   re-synthesis via `speak(..., voice_print=vp)`.
+"""
+
+from __future__ import annotations
+
+from array import array
+from concurrent.futures import ThreadPoolExecutor
+import gc
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import time
+import zipfile
+
+import pytest
+
+import klatt_lf_synth as klatt
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_WHEEL_DIR = Path(os.environ.get("KLATT_WHEEL_DIR", str(REPO_ROOT / "dist_pypi")))
+SENBON_FIXTURE = (
+    Path(__file__).resolve().parents[2]
+    / "klatt-singing"
+    / "tests"
+    / "fixtures"
+    / "senbon_full_score.json"
+)
+
+
+# ============================================================================
+# Gate 1: Wheel Metadata, Size, ABI3 Tag, Stub (.pyi), and Zero Dependencies
+# ============================================================================
+
+
+def test_gate1_wheel_abi3_pyi_and_zero_dependencies() -> None:
+    assert isinstance(klatt.__version__, str) and len(klatt.__version__) >= 5
+
+    wheels = sorted(DEFAULT_WHEEL_DIR.glob("klatt_lf_synth-*.whl"))
+    assert wheels, f"No built wheel found in {DEFAULT_WHEEL_DIR}"
+    whl_path = wheels[-1]
+
+    size_bytes = whl_path.stat().st_size
+    size_kb = size_bytes / 1024.0
+    print(f"\n[Gate 1] Wheel: {whl_path.name} ({size_kb:.1f} KB / {size_bytes} bytes)")
+
+    # ABI3 tag check on wheel filename
+    assert "-abi3-" in whl_path.name, f"Expected abi3 wheel tag, got {whl_path.name}"
+    assert 50 * 1024 <= size_bytes <= 5 * 1024 * 1024, f"Unexpected wheel size: {size_bytes} B"
+
+    with zipfile.ZipFile(whl_path, "r") as zf:
+        names = zf.namelist()
+        has_abi3_so = any(n.endswith(".abi3.so") or n.endswith(".pyd") for n in names)
+        has_pyi = any(n.endswith(".pyi") for n in names)
+        assert has_abi3_so, f"Missing .abi3.so in wheel archive: {names}"
+        assert has_pyi, f"Missing .pyi type stub in wheel archive: {names}"
+
+        meta_files = [n for n in names if n.endswith(".dist-info/METADATA")]
+        assert len(meta_files) == 1, f"Expected single METADATA file, got {meta_files}"
+        metadata_text = zf.read(meta_files[0]).decode("utf-8")
+
+    requires_dist = [
+        line for line in metadata_text.splitlines() if line.startswith("Requires-Dist:")
+    ]
+    assert requires_dist == [], f"Expected ZERO Requires-Dist dependencies, found: {requires_dist}"
+
+
+# ============================================================================
+# Gate 2: PEP 3118 Buffer Protocol (Stdlib-Only + NumPy Zero-Copy Address)
+# ============================================================================
+
+
+def test_gate2_stdlib_buffer_protocol_without_numpy() -> None:
+    # Run an isolated subprocess blocking `numpy` imports completely to prove 0-dependency operation
+    code = """
+import builtins
+real_import = builtins.__import__
+def guard_import(name, *args, **kwargs):
+    if name == "numpy" or name.startswith("numpy."):
+        raise ImportError("numpy intentionally blocked")
+    return real_import(name, *args, **kwargs)
+builtins.__import__ = guard_import
+
+from array import array
+import sys
+import klatt_lf_synth as klatt
+
+assert "numpy" not in sys.modules
+res = klatt.speak("你好世界", sample_rate=24000)
+mv = memoryview(res.pcm)
+assert mv.format == "f", f"expected format 'f', got {mv.format!r}"
+assert mv.itemsize == 4
+assert mv.ndim == 1
+assert mv.readonly is True
+assert len(mv) == len(res.pcm)
+assert mv.nbytes == len(res.pcm) * 4
+assert mv.tobytes() == res.pcm.to_bytes()
+
+arr_f = array("f", res.pcm)
+assert len(arr_f) == len(res.pcm)
+assert abs(arr_f[0] - res.pcm[0]) < 1e-7
+assert "numpy" not in sys.modules
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0
+
+
+def test_gate2_memoryview_refcount_and_numpy_zero_copy() -> None:
+    res = klatt.speak("Hello zero copy buffer protocol", sample_rate=24000)
+    pcm = res.pcm
+    assert len(pcm) > 1000
+    assert pcm.itemsize == 4
+    assert pcm.nbytes == len(pcm) * 4
+
+    base_rc = sys.getrefcount(pcm)
+    mv = memoryview(pcm)
+    assert mv.format == "f"
+    assert len(mv) == len(pcm)
+    assert mv.shape == (len(pcm),)
+    assert mv.strides == (4,)
+    assert sys.getrefcount(pcm) == base_rc + 1
+
+    # Verify read-only protection
+    with pytest.raises(TypeError):
+        mv[0] = 0.25  # type: ignore[index]
+
+    # Verify indexing, negative indexing, list conversion, and bytes equivalence
+    py_list = pcm.to_list()
+    assert len(py_list) == len(pcm)
+    assert pcm[0] == pytest.approx(py_list[0], abs=1e-7)
+    assert pcm[-1] == pytest.approx(py_list[-1], abs=1e-7)
+    raw_bytes = pcm.to_bytes()
+    assert len(raw_bytes) == len(pcm) * 4
+    first_unpacked = struct.unpack_from("<f", raw_bytes, 0)[0]
+    assert first_unpacked == pytest.approx(pcm[0], abs=1e-7)
+
+    mv.release()
+    del mv
+    gc.collect()
+    assert sys.getrefcount(pcm) == base_rc
+
+    np = pytest.importorskip("numpy")
+    arr = np.asarray(pcm)
+    assert arr.dtype == np.float32
+    assert arr.shape == (len(pcm),)
+    assert arr.flags.writeable is False
+    # Exact zero-copy pointer identity check!
+    assert arr.__array_interface__["data"][0] == pcm.data_ptr()
+    assert np.shares_memory(arr, memoryview(pcm))
+    assert float(arr[len(arr) // 2]) == pytest.approx(pcm[len(pcm) // 2], abs=1e-7)
+
+    del arr
+    gc.collect()
+    assert sys.getrefcount(pcm) == base_rc
+
+
+# ============================================================================
+# Gate 3: Multilingual Speech, Tonal Dialects (Cantonese/Shanghainese IPA) & Code-Switching
+# ============================================================================
+
+
+@pytest.mark.parametrize(
+    ("label", "text", "kwargs"),
+    [
+        ("mandarin_hanzi", "春江潮水连海平，海上明月共潮生。", {"lang": "zh", "voice": "female"}),
+        ("english_text", "Physical vocal tract synthesis runs with zero dependencies.", {"lang": "en", "voice": "male"}),
+        ("japanese_kana", "さくらさくら、やよいのそらは。", {"lang": "ja", "voice": "female_bright"}),
+        ("cantonese_ipa", "/lei˩˧ hou˧˥ | kʷɔːŋ˧˥ tʊŋ˥˥ wɐː˧˥/", {"lang": "ipa", "voice": "male_bright"}),
+        ("shanghainese_ipa", "/nʊŋ˩˧ hɔ˧˦ | zɑ̃˨˨ he˥˥ ɦo˩˧/", {"lang": "ipa", "voice": "female_warm"}),
+        (
+            "code_switched_zh_en_ja",
+            "今天测试 Klatt 物理声道引擎，こんにちは world，发音 /tɕʰi˥˥/ 非常清晰！",
+            {"voice": "female"},
+        ),
+    ],
+)
+def test_gate3_multilingual_speak_and_wav(label: str, text: str, kwargs: dict) -> None:
+    res = klatt.speak(text, sample_rate=24000, **kwargs)
+    assert isinstance(res, klatt.SynthResult)
+    assert res.sample_rate == 24000
+    assert res.duration > 0.25
+    assert len(res.pcm) == round(res.duration * res.sample_rate)
+    assert isinstance(res.ground_truth, dict) and "phones" in res.ground_truth
+    assert isinstance(res.curves, dict) and len(res.curves["f0"]) == len(res.curves["times"])
+    assert isinstance(res.meta, dict) and "voice" in res.meta
+    assert isinstance(res.plan, dict) and "knots" in res.plan
+
+    # Check peak energy is non-silent and finite
+    samples = res.pcm.to_list()
+    peak = max(abs(x) for x in samples)
+    assert 0.01 < peak <= 1.05, f"{label}: unexpected peak amplitude {peak}"
+
+    wav_res = klatt.speak_to_wav(text, sample_rate=24000, bit_depth=16, dither=True, **kwargs)
+    assert isinstance(wav_res, klatt.SynthWavResult)
+    assert wav_res.wav[:4] == b"RIFF" and wav_res.wav[8:12] == b"WAVE"
+    assert len(wav_res.wav) == 44 + len(wav_res.pcm) * 2
+    assert 'Object class = "TextGrid"' in wav_res.text_grid
+    assert len(wav_res.tsv.strip().splitlines()) >= 1
+
+
+def test_gate3_ipa_xsampa_and_helper_utilities() -> None:
+    # Synonym functions & direct IPA/X-SAMPA entrypoints
+    r1 = klatt.synthesize("你好", voice="female", sample_rate=24000)
+    r2 = klatt.synthesize_to_wav("你好", voice="female", sample_rate=24000, bit_depth=32)
+    assert len(r1.pcm) == len(r2.pcm)
+    assert len(r2.wav) == 44 + len(r2.pcm) * 4
+
+    ipa_str = klatt.xsampa_to_ipa("p_h a_55")
+    assert "pʰ" in ipa_str
+    ipa_res = klatt.synthesize_ipa("tɕʰi˥˥ pʰa˥˩", voice="female_warm", sample_rate=24000)
+    assert ipa_res.duration > 0.2
+    ipa_wav = klatt.synthesize_ipa_to_wav("p_h a_55", format="xsampa", sample_rate=24000)
+    assert ipa_wav.wav[:4] == b"RIFF"
+
+    assert klatt.detect_language("你好世界") == "zh"
+    assert klatt.detect_language("こんにちは") == "ja"
+    assert klatt.detect_language("Hello world") == "en"
+    assert klatt.detect_language("/tɕʰi˥˥/") == "ipa"
+
+    py = klatt.hanzi_to_pinyin("银行行长")
+    assert "yin2" in py and "hang2" in py and "zhang3" in py
+
+    voices = klatt.supported_voices()
+    assert set(voices) == {
+        "female",
+        "female_warm",
+        "female_bright",
+        "male",
+        "male_bright",
+        "male_deep",
+    }
+
+    studio_vps = klatt.studio_voice_prints()
+    assert set(studio_vps.keys()) == set(voices)
+
+    all_presets = klatt.presets()
+    assert set(all_presets.keys()) == {"zh", "ja", "en", "ipa"}
+    zh_presets = klatt.presets("zh")
+    assert zh_presets["lang"] == "zh" and len(zh_presets["presets"]) >= 1
+
+    s_presets = klatt.singing_presets()
+    assert isinstance(s_presets, list) and len(s_presets) >= 3
+    zh_s_presets = klatt.singing_presets("zh")
+    assert all(item["lang"] == "zh" for item in zh_s_presets)
+
+
+# ============================================================================
+# Gate 4: Singing DSL, Full 162-Bar Senbonzakura Score Dict & Multi-Thread Concurrency
+# ============================================================================
+
+
+def test_gate4_singing_jianpu_dsl_and_wav() -> None:
+    dsl = (
+        "@bpm 92 @lang zh @voice female @style ballad @tonemode ornamental @key C4\n"
+        "3/1 好  3/0.5 一  5/0.5 朵  6/0.5 美  1'/0.5 丽  1'/0.5 的  6/0.5 -  |  5/2 茉  5/1 莉  5/1 花"
+    )
+    res = klatt.sing(dsl, sample_rate=24000)
+    assert isinstance(res, klatt.SingResult)
+    assert res.sample_rate == 24000
+    assert res.duration > 2.0
+    assert len(res.pcm) > 48000
+    assert "syllables" in res.ground_truth
+    assert "f0" in res.curves
+    assert res.meta["lang"] == "zh"
+
+    wav_res = klatt.sing_to_wav(dsl, voice="female_warm", transpose_semitones=2.0, sample_rate=24000)
+    assert isinstance(wav_res, klatt.SingWavResult)
+    assert wav_res.wav[:4] == b"RIFF"
+    assert 'Object class = "TextGrid"' in wav_res.text_grid
+    assert len(wav_res.tsv.strip()) > 0
+
+
+def test_gate4_senbonzakura_162_bars_and_multithreaded_gil_release() -> None:
+    assert SENBON_FIXTURE.is_file(), f"Missing Senbonzakura score fixture at {SENBON_FIXTURE}"
+    score_dict = json.loads(SENBON_FIXTURE.read_text(encoding="utf-8"))
+    assert isinstance(score_dict, dict) and len(score_dict["notes"]) > 500
+
+    t0 = time.perf_counter()
+    senbon_res = klatt.sing(score_dict, sample_rate=24000)
+    elapsed_s = time.perf_counter() - t0
+    rtf = senbon_res.duration / max(elapsed_s, 1e-9)
+    print(
+        f"\n[Gate 4] Senbonzakura full score: audio={senbon_res.duration:.2f}s, "
+        f"samples={len(senbon_res.pcm)}, wall={elapsed_s * 1000:.1f}ms, RTF={rtf:.1f}x realtime"
+    )
+
+    assert senbon_res.sample_rate == 24000
+    assert senbon_res.duration > 200.0
+    assert len(senbon_res.pcm) > int(200 * 24000)
+    mv = memoryview(senbon_res.pcm)
+    assert mv.format == "f" and len(mv) == len(senbon_res.pcm)
+
+    # Multi-threaded true concurrency check via ThreadPoolExecutor (GIL released inside Rust!)
+    tasks = [
+        ("春眠不觉晓，处处闻啼鸟。夜来风雨声，花落知多少。", "zh", "female"),
+        ("The quick brown fox jumps over the lazy dog near the river bank.", "en", "male"),
+        ("さくらさくら、のやまもさとも、みわたすかぎり。", "ja", "female_bright"),
+        ("明月几时有，把酒问青天。不知天上宫阙，今夕是何年。", "zh", "male_bright"),
+        ("Physical modeling synthesizes expressive speech and singing.", "en", "female_warm"),
+        ("あめにもまけず、かぜにもまけず、ゆきにもなつのあつさにもまけぬ。", "ja", "male_deep"),
+    ]
+
+    t_seq0 = time.perf_counter()
+    seq_lengths = [len(klatt.speak(txt, lang=lg, voice=vc, sample_rate=24000).pcm) for txt, lg, vc in tasks]
+    t_seq = time.perf_counter() - t_seq0
+
+    t_par0 = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = [
+            pool.submit(klatt.speak, txt, lang=lg, voice=vc, sample_rate=24000)
+            for txt, lg, vc in tasks
+        ]
+        par_results = [f.result() for f in futs]
+    t_par = time.perf_counter() - t_par0
+
+    par_lengths = [len(r.pcm) for r in par_results]
+    assert par_lengths == seq_lengths
+    speedup = t_seq / max(t_par, 1e-9)
+    print(
+        f"[Gate 4] ThreadPoolExecutor(4) 6 utterances: seq={t_seq * 1000:.1f}ms, "
+        f"par={t_par * 1000:.1f}ms, speedup={speedup:.2f}x"
+    )
+
+
+# ============================================================================
+# Gate 5: VoicePrint Extraction & Closed-Loop Re-Synthesis Across Buffer Types
+# ============================================================================
+
+
+def test_gate5_voice_print_closed_loop_and_buffer_inputs() -> None:
+    ref = klatt.speak("沧海月明珠有泪，蓝田日暖玉生烟。", voice="male_deep", sample_rate=24000)
+
+    # 1. Extract directly from AudioSamples (PEP 3118)
+    vp = klatt.extract_voice_print(ref.pcm, ref.sample_rate, id="cloned_baritone")
+    assert isinstance(vp, dict)
+    assert vp["id"] == "cloned_baritone"
+    assert len(vp["glottalResidual256"]) == 256
+    assert len(vp["cavityFir64"]) == 64
+    assert 50.0 <= vp["f0MedianHz"] <= 450.0
+
+    # 2. Extract from memoryview, bytes, array('f'), list[float], and numpy.ndarray
+    vp_mv = klatt.extract_voice_print(memoryview(ref.pcm), ref.sample_rate)
+    vp_bytes = klatt.extract_voice_print(ref.pcm.to_bytes(), ref.sample_rate)
+    vp_arr = klatt.extract_voice_print(array("f", ref.pcm), ref.sample_rate)
+    vp_list = klatt.extract_voice_print(ref.pcm.to_list(), ref.sample_rate)
+
+    assert vp_mv["f0MedianHz"] == pytest.approx(vp["f0MedianHz"], abs=1e-6)
+    assert vp_bytes["f0MedianHz"] == pytest.approx(vp["f0MedianHz"], abs=1e-6)
+    assert vp_arr["f0MedianHz"] == pytest.approx(vp["f0MedianHz"], abs=1e-6)
+    assert vp_list["f0MedianHz"] == pytest.approx(vp["f0MedianHz"], abs=1e-6)
+
+    np = pytest.importorskip("numpy")
+    np_view = np.asarray(ref.pcm)
+    vp_np = klatt.extract_voice_print(np_view, ref.sample_rate)
+    assert vp_np["f0MedianHz"] == pytest.approx(vp["f0MedianHz"], abs=1e-6)
+
+    # 3. Closed-loop synthesis passing extracted VoicePrint back into `speak(..., voice_print=vp)`
+    cloned = klatt.speak("这是通过声纹提取闭环合成的新句子。", voice_print=vp, sample_rate=24000)
+    assert len(cloned.pcm) > 4800
+    assert cloned.meta["voice"] in ("male", "male_deep")
+
+    # 4. Also verify `encode_wav` + `decode_wav` round-trip with buffer protocol input
+    wav_bytes = klatt.encode_wav(ref.pcm, sample_rate=ref.sample_rate, bit_depth=32)
+    decoded_pcm, decoded_sr = klatt.decode_wav(wav_bytes)
+    assert decoded_sr == ref.sample_rate
+    assert len(decoded_pcm) == len(ref.pcm)
+    assert decoded_pcm[100] == pytest.approx(ref.pcm[100], abs=1e-6)

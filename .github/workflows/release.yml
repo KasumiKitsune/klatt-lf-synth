@@ -1,0 +1,171 @@
+name: Release PyPI & npm
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  test-rust-core:
+    name: Rust Core Tests (Native & WASM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Run workspace unit & integration tests
+        run: cargo test --workspace --exclude klatt-py --release
+      - name: Check WASM target compilation
+        run: cargo check -p klatt-wasm --target wasm32-unknown-unknown
+
+  build-wheels:
+    name: Build Python abi3 Wheel (${{ matrix.os }} / ${{ matrix.target }})
+    needs: test-rust-core
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64
+            native: true
+          - os: ubuntu-24.04-arm
+            target: aarch64
+            native: true
+          - os: macos-14
+            target: x86_64
+            native: false
+          - os: macos-14
+            target: aarch64
+            native: true
+          - os: windows-latest
+            target: x64
+            native: true
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build abi3 wheel via maturin
+        uses: PyO3/maturin-action@v1
+        with:
+          manifest-path: crates/klatt-py/Cargo.toml
+          target: ${{ matrix.target }}
+          args: --release --out dist_pypi
+          manylinux: 2_28
+      - name: Smoke-test native Python wheel
+        if: matrix.native
+        run: |
+          python -m pip install --no-index --find-links dist_pypi klatt-lf-synth
+          python -c "import klatt_lf_synth as k; assert k.__version__ == '0.6.0'; assert len(k.supported_voices()) == 6; r = k.speak('你好世界'); assert len(r.pcm) > 1000 and r.sample_rate == 24000; s = k.sing('@bpm 96 @lang en' + chr(10) + 'C4/1 hello G4/1 world'); assert len(s.pcm) > 1000; print('Wheel smoke test OK:', k.__version__, len(r.pcm), len(s.pcm))"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.os }}-${{ matrix.target }}
+          path: dist_pypi/*.whl
+
+  build-sdist:
+    name: Build Python Source Distribution (sdist)
+    needs: test-rust-core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build sdist via maturin
+        uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          manifest-path: crates/klatt-py/Cargo.toml
+          args: --out dist_pypi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist_pypi/*.tar.gz
+
+  publish-pypi:
+    name: Publish to PyPI (Trusted Publisher)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - build-wheels
+      - build-sdist
+    runs-on: ubuntu-latest
+    environment: pypi
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          merge-multiple: true
+          path: dist_pypi
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist_pypi
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist_pypi/
+
+  build-npm:
+    name: Build & Test Zero-Dependency Single-File npm Package
+    needs: test-rust-core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install wasm-bindgen-cli & binaryen
+        run: |
+          cargo install wasm-bindgen-cli --version 0.2.100 --locked
+          sudo apt-get update && sudo apt-get install -y binaryen
+      - name: Bundle synchronous single-file ESM + .d.ts + /browser runtime
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: node crates/klatt-wasm/scripts/bundle.mjs
+      - name: Run Node ESM & /browser verification tests
+        run: npm --prefix crates/klatt-wasm test
+      - name: Verify npm pack contents
+        working-directory: crates/klatt-wasm
+        run: npm pack --dry-run
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-dist
+          path: |
+            crates/klatt-wasm/dist/index.js
+            crates/klatt-wasm/dist/index.d.ts
+            crates/klatt-wasm/dist/browser.js
+            crates/klatt-wasm/dist/browser.d.ts
+
+  publish-npm:
+    name: Publish to npm with Provenance
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-npm
+    runs-on: ubuntu-latest
+    environment: npm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-dist
+          path: crates/klatt-wasm/dist
+      - name: Sync README & LICENSE into package directory
+        run: |
+          cp README.md crates/klatt-wasm/README.md
+          cp LICENSE crates/klatt-wasm/LICENSE
+      - name: Publish to npm with provenance
+        working-directory: crates/klatt-wasm
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -1,0 +1,45 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/klatt-types",
+    "crates/klatt-dsp",
+    "crates/klatt-mandarin",
+    "crates/klatt-japanese",
+    "crates/klatt-english",
+    "crates/klatt-ipa",
+    "crates/klatt-singing",
+    "crates/klatt-core",
+    "crates/klatt-py",
+    "crates/klatt-wasm",
+]
+
+[workspace.package]
+version = "0.6.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+klatt-types = { path = "crates/klatt-types" }
+klatt-dsp = { path = "crates/klatt-dsp" }
+klatt-mandarin = { path = "crates/klatt-mandarin" }
+klatt-japanese = { path = "crates/klatt-japanese" }
+klatt-english = { path = "crates/klatt-english" }
+klatt-ipa = { path = "crates/klatt-ipa" }
+klatt-core = { path = "crates/klatt-core" }
+pyo3 = { version = "0.24", features = ["abi3-py311"] }
+wasm-bindgen = "=0.2.100"
+js-sys = "=0.3.77"
+serde-wasm-bindgen = "0.6.5"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = "symbols"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+panic = "abort"
