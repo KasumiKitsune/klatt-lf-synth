@@ -56,9 +56,8 @@ jobs:
       - name: Build abi3 wheel via maturin
         uses: PyO3/maturin-action@v1
         with:
-          manifest-path: crates/klatt-py/Cargo.toml
           target: ${{ matrix.target }}
-          args: --release --out dist_pypi
+          args: --release --manifest-path crates/klatt-py/Cargo.toml --out dist_pypi
           manylinux: 2_28
       - name: Smoke-test native Python wheel
         if: matrix.native
@@ -80,8 +79,7 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           command: sdist
-          manifest-path: crates/klatt-py/Cargo.toml
-          args: --out dist_pypi
+          args: --manifest-path crates/klatt-py/Cargo.toml --out dist_pypi
       - uses: actions/upload-artifact@v4
         with:
           name: sdist
