@@ -9,7 +9,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 klatt-types.workspace = true
-klatt-core.workspace = true
+klatt-core = { workspace = true, features = ["ja-jpreprocess"] }
 wasm-bindgen.workspace = true
 js-sys.workspace = true
 serde.workspace = true

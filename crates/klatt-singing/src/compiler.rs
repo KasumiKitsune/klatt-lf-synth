@@ -1197,6 +1197,7 @@ impl<'a> SingingPlanBuilder<'a> {
             bw2: Some(bws[1]),
             bw3: Some(bws[2]),
             bw4: Some(bws[3]),
+            ..Default::default()
         });
     }
 
@@ -1290,6 +1291,7 @@ impl<'a> SingingPlanBuilder<'a> {
             self.stop_closures.push(StopClosureInterval {
                 start: params.t_start,
                 end: t_rel,
+                ..Default::default()
             });
 
             self.push_knot(
@@ -1527,6 +1529,7 @@ impl<'a> SingingPlanBuilder<'a> {
                 self.stop_closures.push(StopClosureInterval {
                     start: params.t_start,
                     end: t_rel,
+                    ..Default::default()
                 });
             }
 
@@ -1927,6 +1930,7 @@ impl<'a> SingingPlanBuilder<'a> {
                 self.stop_closures.push(StopClosureInterval {
                     start: params.t_start,
                     end: params.t_end - 0.006,
+                    ..Default::default()
                 });
             }
             let is_ja_glide = sp.kind == JapaneseConsonantType::Glide;
@@ -2550,6 +2554,7 @@ impl<'a> SingingPlanBuilder<'a> {
             self.stop_closures.push(StopClosureInterval {
                 start: t_q0,
                 end: cfg.t_span_end,
+                ..Default::default()
             });
             self.landmarks.extend_from_slice(&[t_q0, cfg.t_span_end]);
             let cur_prev_f = self.prev_formants;
@@ -3693,6 +3698,7 @@ pub fn compile_singing(
             b.stop_closures.push(StopClosureInterval {
                 start: t_start,
                 end: t_end,
+                ..Default::default()
             });
             b.push_knot(
                 t_start + 0.004,
@@ -3795,6 +3801,7 @@ pub fn compile_singing(
                         b.stop_closures.push(StopClosureInterval {
                             start: t_seg0,
                             end: t_seg1,
+                            ..Default::default()
                         });
                         b.push_knot(
                             t_seg0 + 0.002,
@@ -3862,6 +3869,7 @@ pub fn compile_singing(
                             b.stop_closures.push(StopClosureInterval {
                                 start: t_seg0,
                                 end: t_rel,
+                                ..Default::default()
                             });
                             b.push_knot(
                                 t_seg0 + 0.003,
@@ -3983,6 +3991,7 @@ pub fn compile_singing(
                             b.stop_closures.push(StopClosureInterval {
                                 start: t_seg0,
                                 end: t_rel,
+                                ..Default::default()
                             });
                             b.push_knot(
                                 t_seg0 + 0.003,
@@ -4098,6 +4107,7 @@ pub fn compile_singing(
                             b.stop_closures.push(StopClosureInterval {
                                 start: t_seg0,
                                 end: t_rel,
+                                ..Default::default()
                             });
                             let prev_f = b.prev_formants;
                             b.push_knot(
@@ -4255,6 +4265,7 @@ pub fn compile_singing(
                         b.stop_closures.push(StopClosureInterval {
                             start: t_seg0,
                             end: t_rel,
+                            ..Default::default()
                         });
                         if is_voiced {
                             let v_av = 0.38;
@@ -4662,6 +4673,7 @@ pub fn compile_singing(
                         b.stop_closures.push(StopClosureInterval {
                             start: t_mid - 0.004,
                             end: t_mid + 0.003,
+                            ..Default::default()
                         });
                         let prev_f = b.prev_formants;
                         b.push_knot(
@@ -5341,6 +5353,7 @@ pub fn compile_singing(
                         b.stop_closures.push(StopClosureInterval {
                             start: t_o0,
                             end: t_o1,
+                            ..Default::default()
                         });
                         let prev_f = b.prev_formants;
                         let rd_chk = if o_seg.base == "ʔ" {
@@ -5386,6 +5399,7 @@ pub fn compile_singing(
                         b.stop_closures.push(StopClosureInterval {
                             start: t_o0,
                             end: t_rel,
+                            ..Default::default()
                         });
                         b.push_knot(
                             t_o0 + 0.002,
@@ -5441,6 +5455,7 @@ pub fn compile_singing(
                             b.stop_closures.push(StopClosureInterval {
                                 start: t_o0,
                                 end: t_fric0,
+                                ..Default::default()
                             });
                         }
                         let keep_voiced =
@@ -5659,6 +5674,7 @@ pub fn compile_singing(
                         b.stop_closures.push(StopClosureInterval {
                             start: t_seg0,
                             end: t_rel,
+                            ..Default::default()
                         });
                         let prev_f = b.prev_formants;
                         b.push_knot(
@@ -5853,6 +5869,7 @@ pub fn compile_singing(
                         b.stop_closures.push(StopClosureInterval {
                             start: t_seg0,
                             end: t_rel,
+                            ..Default::default()
                         });
                         b.push_knot(
                             t_seg0 + 0.003,
@@ -5955,6 +5972,7 @@ pub fn compile_singing(
                         b.stop_closures.push(StopClosureInterval {
                             start: t_seg0,
                             end: t_rel,
+                            ..Default::default()
                         });
                         if is_voiced {
                             let v_av = 0.38;
@@ -6379,6 +6397,7 @@ pub fn compile_singing(
                         b.stop_closures.push(StopClosureInterval {
                             start: t_mid - 0.004,
                             end: t_mid + 0.003,
+                            ..Default::default()
                         });
                         let prev_f = b.prev_formants;
                         b.push_knot(
@@ -7186,6 +7205,7 @@ pub fn compile_singing(
                         b.stop_closures.push(StopClosureInterval {
                             start: t_o0,
                             end: t_o1,
+                            ..Default::default()
                         });
                         let prev_f = b.prev_formants;
                         if o_spec.voiced {
@@ -7252,6 +7272,7 @@ pub fn compile_singing(
                         b.stop_closures.push(StopClosureInterval {
                             start: t_o0,
                             end: t_rel,
+                            ..Default::default()
                         });
                         if o_spec.voiced {
                             b.push_knot(
@@ -7375,6 +7396,7 @@ pub fn compile_singing(
                             b.stop_closures.push(StopClosureInterval {
                                 start: t_o0,
                                 end: t_fric0,
+                                ..Default::default()
                             });
                         }
                         let keep_voiced =
@@ -7591,6 +7613,7 @@ pub fn compile_singing(
                     b.stop_closures.push(StopClosureInterval {
                         start: t_cons_start,
                         end: t_rel,
+                        ..Default::default()
                     });
                     let prev_f = b.prev_formants;
                     b.push_knot(
@@ -8086,6 +8109,7 @@ pub fn compile_singing(
                 b.stop_closures.push(StopClosureInterval {
                     start: t_n_end,
                     end: t_rime_end,
+                    ..Default::default()
                 });
                 b.landmarks.extend_from_slice(&[t_n_end, t_rime_end]);
                 let prev_f = b.prev_formants;

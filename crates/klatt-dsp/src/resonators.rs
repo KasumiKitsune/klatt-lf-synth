@@ -935,6 +935,125 @@ pub fn run_weighted_pole_zero_in_place(
     }
 }
 
+/// Direct-zero weighted pole-zero branch: keeps the antiformant zero centered at `zero_f_arr`
+/// regardless of partial coupling weight `w ∈ [0, 1]`. At `w = 0`, pole == zero (exact unity
+/// cancellation); as `w -> 1`, pole moves from `zero_f` to `pole_f` and zero bandwidth narrows
+/// to `zero_bw`, growing notch depth cleanly without sweeping the antiformant through F1.
+#[allow(clippy::too_many_arguments)]
+pub fn run_weighted_direct_pole_zero_in_place(
+    sig: &mut [f64],
+    weight_arr: &[f64],
+    pole_f_arr: ParamTrack<'_>,
+    pole_bw_arr: ParamTrack<'_>,
+    zero_f_arr: ParamTrack<'_>,
+    zero_bw_arr: ParamTrack<'_>,
+    atten_mul: f64,
+    sr: f64,
+    period_boundary: Option<&[u8]>,
+) {
+    let n = sig.len().min(weight_arr.len());
+    if n == 0 {
+        return;
+    }
+    let max_f = 0.45 * sr;
+    let nyq_guard_start = 0.38 * sr;
+    let nyq_guard_span = (max_f - nyq_guard_start).max(1.0);
+    let pi_over_sr = std::f64::consts::PI / sr;
+    let two_pi_over_sr = TWO_PI / sr;
+    const MAX_NYQ_GAIN: f64 = 2.0;
+    let hop = ((sr * 0.001).round() as usize).max(1);
+
+    let calc_coeffs = |idx: usize| -> PoleZeroCoeffs {
+        let w = clamp(weight_arr[idx], 0.0, 1.0);
+        let z_target = clamp(zero_f_arr.at(idx), 110.0, max_f);
+        let p_target = clamp(pole_f_arr.at(idx), 110.0, max_f);
+        let z_bw_target = zero_bw_arr.at(idx);
+        let p_bw_target = pole_bw_arr.at(idx);
+
+        // Zero stays anchored at z_target; bandwidth widens smoothly as w -> 0.
+        let fz = z_target;
+        let min_bwz = compute_min_flesh_bandwidth(fz, nyq_guard_start, nyq_guard_span);
+        let z_bw_wide = (z_bw_target * 2.1).max(260.0);
+        let bwz = clamp(z_bw_wide + w * (z_bw_target - z_bw_wide), min_bwz, 2800.0);
+
+        // Pole moves smoothly from z_target (exact cancellation at w=0) to p_target at w=1.
+        let fp = clamp(fz + w * (p_target - fz), 110.0, max_f);
+        let min_bwp = compute_min_flesh_bandwidth(fp, nyq_guard_start, nyq_guard_span);
+        let bwp = clamp(bwz + w * (p_bw_target - bwz), min_bwp, 2800.0);
+
+        let rp = (-pi_over_sr * bwp).exp();
+        let cp = 2.0 * rp * (two_pi_over_sr * fp).cos();
+        let bp = -rp * rp;
+        let ap = (1.0 - cp - bp).max(1e-9);
+        let nyq_pole_den = (1.0 + cp - bp).max(1e-6);
+        let pole_nyq_mag = ap / nyq_pole_den;
+
+        let rz = (-pi_over_sr * bwz).exp();
+        let c1 = -2.0 * rz * (two_pi_over_sr * fz).cos();
+        let c2 = rz * rz;
+        let dc_zero_mag = 1.0 + c1 + c2;
+        let nyq_zero_mag = (1.0 - c1 + c2).max(1e-6);
+        let min_safe_norm = (pole_nyq_mag * nyq_zero_mag) / MAX_NYQ_GAIN;
+        let norm = dc_zero_mag.max(min_safe_norm).max(1e-6);
+
+        PoleZeroCoeffs {
+            fp,
+            ap,
+            cp,
+            bp,
+            c1,
+            c2,
+            norm,
+        }
+    };
+
+    let mut cur = calc_coeffs(0);
+    let mut u1 = 0.0_f64;
+    let mut u2 = 0.0_f64;
+    let mut dirty_idx: Option<usize> = None;
+
+    for i in 0..n {
+        let xi = sig[i];
+        let should_update = i > 0
+            && match period_boundary {
+                Some(pb) if pb.len() == n => pb[i] != 0,
+                _ => i % hop == 0,
+            };
+
+        if xi == 0.0 && u1.abs() < 1e-11 && u2.abs() < 1e-11 {
+            u1 = 0.0;
+            u2 = 0.0;
+            sig[i] = 0.0;
+            if should_update {
+                dirty_idx = Some(i);
+            }
+            continue;
+        }
+
+        if should_update || dirty_idx.is_some() {
+            let upd_idx = if should_update {
+                i
+            } else {
+                dirty_idx.unwrap_or(0)
+            };
+            let next = calc_coeffs(upd_idx);
+            if next.fp < cur.fp * 0.94 && cur.ap > 1e-12 && (u1 != 0.0 || u2 != 0.0) {
+                let e_scale = clamp(((next.ap / cur.ap) / (0.94 * 0.94)).sqrt(), 0.4, 1.0);
+                u1 *= e_scale;
+                u2 *= e_scale;
+            }
+            cur = next;
+            dirty_idx = None;
+        }
+
+        let u0 = cur.ap * xi + cur.cp * u1 + cur.bp * u2;
+        let y0 = (u0 + cur.c1 * u1 + cur.c2 * u2) / cur.norm;
+        u2 = u1;
+        u1 = u0;
+        sig[i] = y0 * (1.0 - atten_mul * weight_arr[i]);
+    }
+}
+
 pub fn run_klatt_parallel_resonator(
     x_diff: &[f64],
     f_arr: ParamTrack<'_>,

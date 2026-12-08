@@ -1,4 +1,5 @@
 use crate::types::PhoneticsLanguage;
+use klatt_english::is_known_english_word;
 use klatt_ipa::is_universal_ipa_string;
 
 const PINYIN_INITIALS: &[&str] = &[
@@ -180,6 +181,30 @@ const COMMON_ENGLISH_WORDS: &[&str] = &[
     "school",
     "red",
     "car",
+    "man",
+    "sun",
+    "run",
+    "fun",
+    "gun",
+    "fan",
+    "pan",
+    "ban",
+    "pin",
+    "bin",
+    "sin",
+    "men",
+    "pen",
+    "ten",
+    "song",
+    "long",
+    "ring",
+    "sing",
+    "king",
+    "wing",
+    "tie",
+    "pie",
+    "lie",
+    "die",
 ];
 
 const ARPABET_VOWELS_AND_DIGRAPHS: &[&str] = &[
@@ -240,6 +265,57 @@ pub(crate) fn is_script_han(ch: char) -> bool {
 #[inline]
 pub(crate) fn contains_script_han(s: &str) -> bool {
     s.chars().any(is_script_han)
+}
+
+/// Strictly Japan-exclusive Kokuji and Shinjitai characters:
+/// `Kokuji ∪ (JA_Shinjitai \ (Simplified_ZH ∪ Traditional_ZH))`.
+/// Deliberately excludes characters shared with Simplified Chinese (e.g. `静/麦/随`)
+/// or Traditional Chinese (e.g. `響/類/飲/髪/鎮`).
+#[inline]
+pub(crate) fn is_strictly_japanese_kanji(ch: char) -> bool {
+    matches!(
+        ch,
+        // Kokuji (Japan-coined)
+        '働' | '畑' | '辻' | '込' | '枠' | '峠' | '匂' | '笹' | '榊' | '樫'
+            | '鰯' | '鱈' | '畠' | '凪' | '凧' | '躾' | '栃' | '塀' | '噺'
+            // Strictly Japan-exclusive Shinjitai (distinct Unicode scalar from both Simp & Trad ZH)
+            | '駅' | '桜' | '広' | '転' | '鉄' | '気' | '仏' | '択' | '拠' | '拡'
+            | '摂' | '撃' | '発' | '県' | '砕' | '穏' | '継' | '続' | '繊' | '聴'
+            | '臓' | '蛍' | '覚' | '覧' | '観' | '訳' | '証' | '譲' | '銭' | '鋳'
+            | '錬' | '録' | '関' | '陥' | '険' | '隠' | '駆' | '験' | '齢' | '払'
+            | '黒' | '黙' | '雑' | '霊' | '鶏' | '麺' | '読' | '売' | '図' | '円'
+            | '価' | '経' | '絵' | '楽' | '薬' | '焼' | '沢' | '渋' | '満' | '両'
+            | '営' | '栄' | '労' | '帰' | '様' | '権' | '歳' | '浄' | '済' | '滝'
+            | '瀬' | '獣' | '畳' | '稲' | '粋' | '総' | '縁' | '縄' | '軽' | '辺'
+            | '遅' | '釈' | '鉱' | '歯' | '竜'
+    )
+}
+
+#[inline]
+pub(crate) fn contains_strictly_japanese_kanji(s: &str) -> bool {
+    s.chars().any(is_strictly_japanese_kanji)
+}
+
+/// High-frequency Simplified-Chinese-exclusive Hanzi (never used in Japanese Joyo/Shinjitai).
+#[inline]
+pub(crate) fn is_strictly_simplified_zh_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '这' | '们' | '为' | '说' | '吗' | '个' | '还' | '让' | '给'
+            | '样' | '经' | '过' | '现' | '进' | '种' | '问' | '题' | '请'
+            | '谢' | '欢' | '觉' | '从' | '对' | '时'
+            | '么' | '怎' | '哪' | '谁' | '听' | '读' | '语' | '汉' | '简'
+            | '发' | '关' | '开' | '车' | '电' | '网' | '页' | '码'
+            | '风' | '飞' | '龙' | '马' | '鸟' | '鱼' | '鸡' | '买' | '卖' | '钱'
+            | '铁' | '银' | '钟' | '长' | '门' | '间' | '阳' | '阴' | '陆' | '际'
+            | '难' | '虽' | '离' | '边' | '远' | '运' | '连' | '选'
+            | '适' | '递' | '逻' | '错' | '录' | '键' | '显' | '频' | '颗'
+    )
+}
+
+#[inline]
+pub(crate) fn contains_strictly_simplified_zh(s: &str) -> bool {
+    s.chars().any(is_strictly_simplified_zh_char)
 }
 
 #[inline]
@@ -550,7 +626,7 @@ pub(crate) fn is_all_explicit_mandarin_pinyin_chunk(chunk: &str) -> bool {
             return false;
         }
         let last = bytes[bytes.len() - 1];
-        if !matches!(last, b'1'..=b'5') {
+        if !matches!(last, b'0'..=b'5') {
             return false;
         }
         let base = &lower[..lower.len() - 1];
@@ -575,6 +651,9 @@ pub fn detect_language(input: &str, hint: Option<&str>) -> PhoneticsLanguage {
         return PhoneticsLanguage::Ja;
     }
     if contains_script_han(input) {
+        if contains_strictly_japanese_kanji(input) && !contains_strictly_simplified_zh(input) {
+            return PhoneticsLanguage::Ja;
+        }
         return PhoneticsLanguage::Zh;
     }
 
@@ -605,13 +684,13 @@ pub fn detect_language(input: &str, hint: Option<&str>) -> PhoneticsLanguage {
     if !latin_words.is_empty() {
         let mut tone_marked_pinyin_count = 0usize;
         let mut non_pinyin_count = 0usize;
-        let mut common_english_count = 0usize;
+        let mut english_lexicon_count = 0usize;
 
-        for tok in latin_words {
+        for tok in &latin_words {
             let lower = tok.to_ascii_lowercase();
             let bytes = lower.as_bytes();
             if bytes.len() >= 2
-                && matches!(bytes[bytes.len() - 1], b'1'..=b'5')
+                && matches!(bytes[bytes.len() - 1], b'0'..=b'5')
                 && bytes[..bytes.len() - 1]
                     .iter()
                     .all(|&b| b.is_ascii_lowercase() || b == b':')
@@ -624,8 +703,10 @@ pub fn detect_language(input: &str, hint: Option<&str>) -> PhoneticsLanguage {
                 }
                 continue;
             }
-            if COMMON_ENGLISH_WORDS.contains(&lower.as_str()) {
-                common_english_count += 1;
+            if COMMON_ENGLISH_WORDS.contains(&lower.as_str())
+                || is_known_english_word(&lower)
+            {
+                english_lexicon_count += 1;
             }
             if !is_valid_mandarin_pinyin_base(&lower) {
                 non_pinyin_count += 1;
@@ -635,7 +716,7 @@ pub fn detect_language(input: &str, hint: Option<&str>) -> PhoneticsLanguage {
         if tone_marked_pinyin_count > 0 && non_pinyin_count == 0 {
             return PhoneticsLanguage::Zh;
         }
-        if non_pinyin_count > 0 || common_english_count > 0 {
+        if non_pinyin_count > 0 || english_lexicon_count > 0 {
             return PhoneticsLanguage::En;
         }
     }

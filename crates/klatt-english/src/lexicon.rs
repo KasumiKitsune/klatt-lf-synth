@@ -1,8 +1,9 @@
 use crate::lexicon_data::{
     ARPABET_CONSONANTS, ARPABET_VOWELS, CLAUSE_FINAL_ENCLITIC_PRONOUNS,
     CONNECTED_LEXICAL_REDUCTIONS, DIGRAPHS, ENGLISH_LETTER_NAMES, ENGLISH_LEXICON, EN_NUM_ONES,
-    EN_NUM_TENS, FUNCTION_WEAK_FORMS, KNOWN_ACRONYMS, MONOMORPHEMIC_ED, MONOMORPHEMIC_ING,
-    MONOMORPHEMIC_S, MONOSYLLABLE_OW_LONG,
+    EN_NUM_ORDINAL_ONES, EN_NUM_ORDINAL_TENS, EN_NUM_TENS, FUNCTION_WEAK_FORMS,
+    IRREGULAR_CONTRACTIONS, KNOWN_ACRONYMS, MONOMORPHEMIC_ED, MONOMORPHEMIC_ING, MONOMORPHEMIC_S,
+    MONOSYLLABLE_OW_LONG, PRONOUNCEABLE_ACRONYMS,
 };
 use crate::types::EnglishG2PResult;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -90,17 +91,19 @@ pub(crate) fn lookup_english_lexicon_exact(word: &str) -> Option<&'static str> {
     map_lookup(ENGLISH_LEXICON, word)
 }
 
-/// Public lookup in `ENGLISH_LEXICON` (case-insensitive, trimmed).
+/// Public lookup across core `ENGLISH_LEXICON` and embedded compact CMUdict layers (case-insensitive, trimmed).
 pub fn lookup_english_lexicon(word: &str) -> Option<&'static str> {
     let trimmed = word.trim();
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.bytes().all(|b| !b.is_ascii_uppercase()) {
-        return lookup_english_lexicon_exact(trimmed);
+    if !trimmed.contains('\u{2019}') && trimmed.bytes().all(|b| !b.is_ascii_uppercase()) {
+        return lookup_english_lexicon_exact(trimmed)
+            .or_else(|| crate::compact_dict::lookup_compact_static(trimmed));
     }
-    let lower = trimmed.to_ascii_lowercase();
+    let lower = trimmed.replace('\u{2019}', "'").to_ascii_lowercase();
     lookup_english_lexicon_exact(&lower)
+        .or_else(|| crate::compact_dict::lookup_compact_static(&lower))
 }
 
 #[inline]
@@ -136,6 +139,16 @@ pub(crate) fn lookup_letter_name(ch: &str) -> Option<&'static str> {
 #[inline]
 pub(crate) fn is_known_acronym(word: &str) -> bool {
     set_contains(KNOWN_ACRONYMS, word)
+}
+
+#[inline]
+pub(crate) fn lookup_pronounceable_acronym(word: &str) -> Option<&'static str> {
+    map_lookup(PRONOUNCEABLE_ACRONYMS, word)
+}
+
+#[inline]
+pub(crate) fn lookup_irregular_contraction(word: &str) -> Option<&'static str> {
+    map_lookup(IRREGULAR_CONTRACTIONS, word)
 }
 
 #[inline]
@@ -176,27 +189,225 @@ fn is_stem_single_cons(b: u8) -> bool {
     )
 }
 
-pub fn english_number_to_arpabet(num_str: &str) -> String {
-    let digits: String = num_str.chars().filter(|c| c.is_ascii_digit()).collect();
-    if digits.is_empty() {
-        return String::new();
-    }
-    if digits.len() > 4 || (digits.len() > 1 && digits.starts_with('0')) {
-        return digits
-            .bytes()
-            .map(|b| EN_NUM_ONES[(b - b'0') as usize])
-            .collect::<Vec<_>>()
-            .join(" ");
-    }
-    let Ok(n) = digits.parse::<usize>() else {
-        return String::new();
-    };
+pub(crate) fn english_cardinal_to_words(n: u64) -> Vec<(&'static str, &'static str)> {
+    const ONES_WORDS: &[&str] = &[
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
+        "nineteen",
+    ];
+    const TENS_WORDS: &[&str] = &[
+        "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+    ];
     if n < 20 {
-        return EN_NUM_ONES[n].to_string();
+        let i = n as usize;
+        return vec![(ONES_WORDS[i], EN_NUM_ONES[i])];
     }
     if n < 100 {
-        let t = n / 10;
-        let o = n % 10;
+        let t = (n / 10) as usize;
+        let o = (n % 10) as usize;
+        return if o == 0 {
+            vec![(TENS_WORDS[t], EN_NUM_TENS[t])]
+        } else {
+            vec![(TENS_WORDS[t], EN_NUM_TENS[t]), (ONES_WORDS[o], EN_NUM_ONES[o])]
+        };
+    }
+    if n < 1000 {
+        let h = (n / 100) as usize;
+        let rem = n % 100;
+        let mut out = vec![(ONES_WORDS[h], EN_NUM_ONES[h]), ("hundred", "HH AH1 N D R AX0 D")];
+        if rem > 0 {
+            out.extend(english_cardinal_to_words(rem));
+        }
+        return out;
+    }
+    const SCALES: &[(u64, &str, &str)] = &[
+        (1_000_000_000_000, "trillion", "T R IH1 L Y AX0 N"),
+        (1_000_000_000, "billion", "B IH1 L Y AX0 N"),
+        (1_000_000, "million", "M IH1 L Y AX0 N"),
+        (1_000, "thousand", "TH AW1 Z AX0 N D"),
+    ];
+    let mut out = Vec::new();
+    let mut rem = n;
+    for &(scale, w_lbl, a_lbl) in SCALES {
+        if rem >= scale {
+            let chunk = rem / scale;
+            rem %= scale;
+            out.extend(english_cardinal_to_words(chunk));
+            out.push((w_lbl, a_lbl));
+        }
+    }
+    if rem > 0 {
+        out.extend(english_cardinal_to_words(rem));
+    }
+    out
+}
+
+pub(crate) fn english_number_to_word_arpabets(num_str: &str) -> Vec<(String, String)> {
+    const DIGIT_WORDS: &[&str] = &[
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    ];
+    let trimmed = num_str.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let (is_neg, body) = if let Some(rest) = trimmed
+        .strip_prefix('-')
+        .or_else(|| trimmed.strip_prefix('\u{2212}'))
+    {
+        (true, rest.trim())
+    } else {
+        (false, trimmed)
+    };
+    let mut out: Vec<(String, String)> = Vec::new();
+    if is_neg {
+        out.push(("minus".to_string(), "M AY1 N AX0 S".to_string()));
+    }
+    let body_no_commas: String = body.chars().filter(|&c| c != ',').collect();
+
+    if let Some((int_part, frac_part)) = body_no_commas.split_once('.') {
+        if !frac_part.is_empty()
+            && frac_part.bytes().all(|b| b.is_ascii_digit())
+            && int_part.bytes().all(|b| b.is_ascii_digit())
+        {
+            if int_part.is_empty() {
+                out.push(("zero".to_string(), EN_NUM_ONES[0].to_string()));
+            } else if int_part.len() > 12 || (int_part.len() > 1 && int_part.starts_with('0')) {
+                for b in int_part.bytes() {
+                    let d = (b - b'0') as usize;
+                    out.push((DIGIT_WORDS[d].to_string(), EN_NUM_ONES[d].to_string()));
+                }
+            } else if let Ok(n) = int_part.parse::<u64>() {
+                for (w, a) in english_cardinal_to_words(n) {
+                    out.push((w.to_string(), a.to_string()));
+                }
+            }
+            out.push(("point".to_string(), "P OY1 N T".to_string()));
+            for b in frac_part.bytes() {
+                let d = (b - b'0') as usize;
+                out.push((DIGIT_WORDS[d].to_string(), EN_NUM_ONES[d].to_string()));
+            }
+            return out;
+        }
+    }
+
+    let digits: String = body_no_commas
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect();
+    if digits.is_empty() {
+        return Vec::new();
+    }
+    if digits.len() > 12 || (digits.len() > 1 && digits.starts_with('0')) {
+        for b in digits.bytes() {
+            let d = (b - b'0') as usize;
+            out.push((DIGIT_WORDS[d].to_string(), EN_NUM_ONES[d].to_string()));
+        }
+    } else if let Ok(n) = digits.parse::<u64>() {
+        let has_comma = body.contains(',');
+        if !is_neg && !has_comma && (1900..=2099).contains(&n) {
+            let hi = n / 100;
+            let lo = n % 100;
+            if n == 2000 {
+                out.push(("two".to_string(), "T UW1".to_string()));
+                out.push(("thousand".to_string(), "TH AW1 Z AX0 N D".to_string()));
+            } else if (2001..=2009).contains(&n) {
+                out.push(("two".to_string(), "T UW1".to_string()));
+                out.push(("thousand".to_string(), "TH AW1 Z AX0 N D".to_string()));
+                out.push((
+                    DIGIT_WORDS[lo as usize].to_string(),
+                    EN_NUM_ONES[lo as usize].to_string(),
+                ));
+            } else if lo == 0 {
+                for (w, a) in english_cardinal_to_words(hi) {
+                    out.push((w.to_string(), a.to_string()));
+                }
+                out.push(("hundred".to_string(), "HH AH1 N D R AX0 D".to_string()));
+            } else if lo < 10 {
+                for (w, a) in english_cardinal_to_words(hi) {
+                    out.push((w.to_string(), a.to_string()));
+                }
+                out.push(("oh".to_string(), "OW1".to_string()));
+                out.push((
+                    DIGIT_WORDS[lo as usize].to_string(),
+                    EN_NUM_ONES[lo as usize].to_string(),
+                ));
+            } else {
+                for (w, a) in english_cardinal_to_words(hi) {
+                    out.push((w.to_string(), a.to_string()));
+                }
+                for (w, a) in english_cardinal_to_words(lo) {
+                    out.push((w.to_string(), a.to_string()));
+                }
+            }
+        } else {
+            for (w, a) in english_cardinal_to_words(n) {
+                out.push((w.to_string(), a.to_string()));
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn is_numeric_literal_str(s: &str) -> bool {
+    is_numeric_literal(s)
+}
+
+pub(crate) fn spell_acronym_to_word_arpabets(raw_word: &str) -> Option<Vec<(String, String)>> {
+    let trimmed = raw_word.trim();
+    let alpha_raw = trim_non_alnum_apostrophe(trimmed);
+    if alpha_raw.is_empty() || is_numeric_literal(alpha_raw) {
+        return None;
+    }
+    let lower_alpha = alpha_raw.to_ascii_lowercase();
+    if parse_ordinal_number(&lower_alpha).is_some()
+        || lookup_pronounceable_acronym(&lower_alpha).is_some()
+    {
+        return None;
+    }
+    let is_upper_2_5 =
+        (2..=5).contains(&alpha_raw.len()) && alpha_raw.bytes().all(|b| b.is_ascii_uppercase());
+    let has_upper_vowel = alpha_raw
+        .bytes()
+        .any(|b| matches!(b, b'A' | b'E' | b'I' | b'O' | b'U' | b'Y'));
+    if !(is_known_acronym(&lower_alpha)
+        || is_short_alphanumeric_code(&lower_alpha)
+        || (is_upper_2_5 && !is_known_english_word(&lower_alpha) && !has_upper_vowel))
+    {
+        return None;
+    }
+    let mut parts: Vec<(String, String)> = Vec::new();
+    for ch in alpha_raw.chars() {
+        if ch.is_ascii_digit() {
+            let d = (ch as u8 - b'0') as usize;
+            parts.push((ch.to_string(), EN_NUM_ONES[d].to_string()));
+        } else if ch.is_ascii_alphabetic() {
+            let mut buf = [0u8; 4];
+            let s = ch.to_ascii_lowercase().encode_utf8(&mut buf);
+            if let Some(arpa) = lookup_letter_name(s) {
+                parts.push((ch.to_ascii_uppercase().to_string(), arpa.to_string()));
+            }
+        }
+    }
+    if parts.len() >= 2 {
+        let last_idx = parts.len() - 1;
+        for (_, arpa) in &mut parts[..last_idx] {
+            *arpa = demote_primary_stress(arpa);
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts)
+    }
+}
+
+pub(crate) fn english_cardinal_to_arpabet(n: u64) -> String {
+    if n < 20 {
+        return EN_NUM_ONES[n as usize].to_string();
+    }
+    if n < 100 {
+        let t = (n / 10) as usize;
+        let o = (n % 10) as usize;
         return if o == 0 {
             EN_NUM_TENS[t].to_string()
         } else {
@@ -204,22 +415,202 @@ pub fn english_number_to_arpabet(num_str: &str) -> String {
         };
     }
     if n < 1000 {
-        let h = n / 100;
+        let h = (n / 100) as usize;
         let rem = n % 100;
         let head = format!("{} HH AH1 N D R AX0 D", EN_NUM_ONES[h]);
         return if rem == 0 {
             head
         } else {
-            format!("{} {}", head, english_number_to_arpabet(&rem.to_string()))
+            format!("{} {}", head, english_cardinal_to_arpabet(rem))
         };
     }
-    let th = n / 1000;
-    let rem = n % 1000;
-    let head = format!("{} TH AW1 Z AX0 N D", EN_NUM_ONES[th]);
-    if rem == 0 {
-        head
+    const SCALES: &[(u64, &str)] = &[
+        (1_000_000_000_000, "T R IH1 L Y AX0 N"),
+        (1_000_000_000, "B IH1 L Y AX0 N"),
+        (1_000_000, "M IH1 L Y AX0 N"),
+        (1_000, "TH AW1 Z AX0 N D"),
+    ];
+    let mut parts: Vec<String> = Vec::new();
+    let mut rem = n;
+    for &(scale, label) in SCALES {
+        if rem >= scale {
+            let chunk = rem / scale;
+            rem %= scale;
+            parts.push(format!("{} {label}", english_cardinal_to_arpabet(chunk)));
+        }
+    }
+    if rem > 0 {
+        parts.push(english_cardinal_to_arpabet(rem));
+    }
+    parts.join(" ")
+}
+
+pub(crate) fn english_ordinal_to_arpabet(n: u64) -> String {
+    if n < 20 {
+        return EN_NUM_ORDINAL_ONES[n as usize].to_string();
+    }
+    if n < 100 {
+        let t = (n / 10) as usize;
+        let o = (n % 10) as usize;
+        return if o == 0 {
+            EN_NUM_ORDINAL_TENS[t].to_string()
+        } else {
+            format!("{} {}", EN_NUM_TENS[t], EN_NUM_ORDINAL_ONES[o])
+        };
+    }
+    if n < 1000 {
+        let h = (n / 100) as usize;
+        let rem = n % 100;
+        return if rem == 0 {
+            format!("{} HH AH1 N D R AX0 D TH", EN_NUM_ONES[h])
+        } else {
+            format!(
+                "{} HH AH1 N D R AX0 D {}",
+                EN_NUM_ONES[h],
+                english_ordinal_to_arpabet(rem)
+            )
+        };
+    }
+    if n % 1000 == 0 {
+        format!("{} TH", english_cardinal_to_arpabet(n))
     } else {
-        format!("{} {}", head, english_number_to_arpabet(&rem.to_string()))
+        let hi = (n / 1000) * 1000;
+        let rem = n % 1000;
+        format!(
+            "{} {}",
+            english_cardinal_to_arpabet(hi),
+            english_ordinal_to_arpabet(rem)
+        )
+    }
+}
+
+fn spell_digits_to_arpabet(digits: &str) -> String {
+    digits
+        .bytes()
+        .filter(|b| b.is_ascii_digit())
+        .map(|b| EN_NUM_ONES[(b - b'0') as usize])
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn parse_ordinal_number(lower: &str) -> Option<u64> {
+    let suffix_len = if lower.ends_with("st")
+        || lower.ends_with("nd")
+        || lower.ends_with("rd")
+        || lower.ends_with("th")
+    {
+        2
+    } else {
+        return None;
+    };
+    let num_part = &lower[..lower.len() - suffix_len];
+    if num_part.is_empty() || !num_part.bytes().all(|b| b.is_ascii_digit() || b == b',') {
+        return None;
+    }
+    let clean: String = num_part.chars().filter(|c| c.is_ascii_digit()).collect();
+    if clean.is_empty() || clean.len() > 12 {
+        return None;
+    }
+    let n = clean.parse::<u64>().ok()?;
+    let suf = &lower[lower.len() - 2..];
+    let mod100 = n % 100;
+    let mod10 = n % 10;
+    let expected = if (11..=13).contains(&mod100) {
+        "th"
+    } else {
+        match mod10 {
+            1 => "st",
+            2 => "nd",
+            3 => "rd",
+            _ => "th",
+        }
+    };
+    if suf == expected {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+pub fn english_number_to_arpabet(num_str: &str) -> String {
+    let trimmed = num_str.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let (is_neg, body) = if let Some(rest) = trimmed.strip_prefix('-').or_else(|| trimmed.strip_prefix('\u{2212}')) {
+        (true, rest.trim())
+    } else {
+        (false, trimmed)
+    };
+    let body_no_commas: String = body.chars().filter(|&c| c != ',').collect();
+
+    // Decimal numbers: e.g. 3.14 -> three point one four
+    if let Some((int_part, frac_part)) = body_no_commas.split_once('.') {
+        if !frac_part.is_empty()
+            && frac_part.bytes().all(|b| b.is_ascii_digit())
+            && int_part.bytes().all(|b| b.is_ascii_digit())
+        {
+            let int_arpa = if int_part.is_empty() {
+                EN_NUM_ONES[0].to_string()
+            } else if int_part.len() > 12 || (int_part.len() > 1 && int_part.starts_with('0')) {
+                spell_digits_to_arpabet(int_part)
+            } else if let Ok(n) = int_part.parse::<u64>() {
+                english_cardinal_to_arpabet(n)
+            } else {
+                spell_digits_to_arpabet(int_part)
+            };
+            let frac_arpa = spell_digits_to_arpabet(frac_part);
+            let combined = format!("{int_arpa} P OY1 N T {frac_arpa}");
+            return if is_neg {
+                format!("M AY1 N AX0 S {combined}")
+            } else {
+                combined
+            };
+        }
+    }
+
+    let digits: String = body_no_commas.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return String::new();
+    }
+    let core = if digits.len() > 12 || (digits.len() > 1 && digits.starts_with('0')) {
+        spell_digits_to_arpabet(&digits)
+    } else if let Ok(n) = digits.parse::<u64>() {
+        // Natural 4-digit year pronunciation for bare 1900..=2099 (unless formatted with comma like "2,000")
+        let has_comma = body.contains(',');
+        if !is_neg && !has_comma && (1900..=2099).contains(&n) {
+            let hi = n / 100;
+            let lo = n % 100;
+            if n == 2000 {
+                "T UW1 TH AW1 Z AX0 N D".to_string()
+            } else if (2001..=2009).contains(&n) {
+                format!("T UW1 TH AW1 Z AX0 N D {}", EN_NUM_ONES[lo as usize])
+            } else if lo == 0 {
+                format!("{} HH AH1 N D R AX0 D", english_cardinal_to_arpabet(hi))
+            } else if lo < 10 {
+                format!(
+                    "{} OW1 {}",
+                    english_cardinal_to_arpabet(hi),
+                    EN_NUM_ONES[lo as usize]
+                )
+            } else {
+                format!(
+                    "{} {}",
+                    english_cardinal_to_arpabet(hi),
+                    english_cardinal_to_arpabet(lo)
+                )
+            }
+        } else {
+            english_cardinal_to_arpabet(n)
+        }
+    } else {
+        spell_digits_to_arpabet(&digits)
+    };
+
+    if is_neg {
+        format!("M AY1 N AX0 S {core}")
+    } else {
+        core
     }
 }
 
@@ -265,16 +656,40 @@ fn append_past_ed_allomorph(stem_arpa: &str) -> String {
     }
 }
 
+fn demote_primary_stress(arpa: &str) -> String {
+    arpa.split_whitespace()
+        .map(|tok| {
+            if let Some(base) = tok.strip_suffix('1') {
+                format!("{base}2")
+            } else {
+                tok.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn spell_letters_to_arpabet(letters: &str) -> String {
-    let mut out = Vec::new();
+    let mut parts: Vec<String> = Vec::new();
     for ch in letters.chars() {
-        let mut buf = [0u8; 4];
-        let s = ch.to_ascii_lowercase().encode_utf8(&mut buf);
-        if let Some(arpa) = lookup_letter_name(s) {
-            out.push(arpa);
+        if ch.is_ascii_digit() {
+            let d = (ch as u8 - b'0') as usize;
+            parts.push(EN_NUM_ONES[d].to_string());
+        } else if ch.is_ascii_alphabetic() {
+            let mut buf = [0u8; 4];
+            let s = ch.to_ascii_lowercase().encode_utf8(&mut buf);
+            if let Some(arpa) = lookup_letter_name(s) {
+                parts.push(arpa.to_string());
+            }
         }
     }
-    out.join(" ")
+    if parts.len() >= 2 {
+        let last_idx = parts.len() - 1;
+        for item in &mut parts[..last_idx] {
+            *item = demote_primary_stress(item);
+        }
+    }
+    parts.join(" ")
 }
 
 const MONOMORPHEMIC_ER: &[&str] = &[
@@ -292,9 +707,208 @@ pub fn fallback_english_word_to_arpabet(raw_word: &str) -> String {
     fallback_english_word_to_arpabet_inner(raw_word, 0)
 }
 
+fn is_numeric_literal(s: &str) -> bool {
+    let body = s
+        .strip_prefix('-')
+        .or_else(|| s.strip_prefix('\u{2212}'))
+        .unwrap_or(s);
+    if body.is_empty() {
+        return false;
+    }
+    let mut dot_count = 0usize;
+    let mut digit_count = 0usize;
+    for b in body.bytes() {
+        if b.is_ascii_digit() {
+            digit_count += 1;
+        } else if b == b'.' {
+            dot_count += 1;
+            if dot_count > 1 {
+                return false;
+            }
+        } else if b == b',' {
+            // allow thousand separators
+        } else {
+            return false;
+        }
+    }
+    digit_count > 0
+}
+
+fn is_short_alphanumeric_code(s: &str) -> bool {
+    let len = s.len();
+    if !(2..=6).contains(&len) {
+        return false;
+    }
+    let has_alpha = s.bytes().any(|b| b.is_ascii_alphabetic());
+    let has_digit = s.bytes().any(|b| b.is_ascii_digit());
+    has_alpha && has_digit && s.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+fn is_bad_compound_left(w: &str) -> bool {
+    w.len() < 3
+        || lookup_weak_form(w).is_some()
+        || matches!(
+            w,
+            "not" | "for" | "but" | "off" | "red" | "par" | "tar" | "dam" | "man" | "car"
+                | "bar" | "far" | "war" | "mar" | "pan" | "ban" | "fan" | "van" | "tan" | "ran"
+                | "can" | "cat" | "hat" | "mat" | "pat" | "rat" | "sat" | "bat" | "fat" | "bit"
+                | "fit" | "hit" | "kit" | "lit" | "pit" | "sit" | "wit" | "dot" | "got" | "hot"
+                | "lot" | "pot" | "rot" | "cut" | "gut" | "hut" | "nut" | "put" | "rut" | "bet"
+                | "get" | "jet" | "let" | "met" | "net" | "pet" | "set" | "vet" | "wet" | "yet"
+                | "per" | "pre" | "pro" | "sub" | "dis" | "mis" | "non" | "con" | "com" | "int"
+                | "imp" | "inc" | "ind" | "inf" | "ins" | "inv" | "rec" | "ref" | "reg" | "rel"
+                | "rem" | "rep" | "res" | "ret" | "rev" | "dec" | "def" | "del" | "dem" | "dep"
+                | "der" | "des" | "det" | "dev" | "exp" | "ext" | "abs" | "acc" | "add" | "all"
+                | "any" | "one" | "two" | "now" | "how" | "who" | "why" | "too" | "own" | "was"
+                | "are" | "has" | "had" | "his" | "her" | "our" | "its" | "the" | "and" | "this"
+                | "that" | "some" | "from" | "with" | "into" | "onto" | "upon" | "then" | "than"
+                | "them" | "they" | "were" | "been" | "have" | "will" | "what" | "when" | "also"
+                | "just" | "only" | "very" | "much" | "more" | "most" | "even" | "ever" | "here"
+        )
+}
+
+fn is_bad_compound_right(w: &str) -> bool {
+    w.len() < 3
+        || lookup_weak_form(w).is_some()
+        || matches!(
+            w,
+            "age" | "ice" | "ate" | "ite" | "ent" | "ant" | "ion" | "est" | "ern" | "ing"
+                | "ure" | "uce" | "use" | "able" | "ible" | "ment" | "ness" | "less" | "ful"
+                | "ous" | "ive" | "get" | "got" | "let" | "met" | "net" | "pet" | "set" | "vet"
+                | "wet" | "yet" | "mat" | "pat" | "rat" | "sat" | "bat" | "cat" | "fat" | "hat"
+                | "bit" | "fit" | "hit" | "kit" | "lit" | "pit" | "sit" | "wit" | "cut" | "gut"
+                | "hut" | "nut" | "put" | "rut" | "son" | "ton" | "den" | "men" | "pen" | "ten"
+                | "end" | "and" | "ear" | "eat" | "art" | "act" | "add" | "aid" | "aim" | "air"
+                | "ale" | "all" | "amp" | "any" | "ape" | "apt" | "arc" | "are" | "arm"
+                | "ash" | "ask" | "ore" | "our" | "out" | "own" | "red" | "one" | "two" | "not"
+        )
+}
+
+fn resolve_contraction_to_arpabet(w: &str, depth: usize) -> Option<String> {
+    if let Some(hit) = lookup_irregular_contraction(w) {
+        return Some(hit.to_string());
+    }
+    if depth >= 3 || !w.contains('\'') {
+        return None;
+    }
+    let last_phone_of = |arpa: &str| -> String {
+        arpa.split_whitespace()
+            .last()
+            .map(strip_stress_digit)
+            .unwrap_or("")
+            .to_string()
+    };
+    let resolve_stem = |stem: &str| -> String {
+        if let Some(hit) = lookup_english_lexicon_owned(stem) {
+            hit
+        } else {
+            fallback_english_word_to_arpabet_inner(stem, depth + 1)
+        }
+    };
+    if let Some(stem) = w.strip_suffix("n't") {
+        if stem.len() >= 2 {
+            let s_arpa = resolve_stem(stem);
+            if !s_arpa.is_empty() {
+                return Some(format!("{s_arpa} AX0 N T"));
+            }
+        }
+    }
+    if let Some(stem) = w.strip_suffix("'ll") {
+        if !stem.is_empty() {
+            let s_arpa = resolve_stem(stem);
+            if !s_arpa.is_empty() {
+                let lp = last_phone_of(&s_arpa);
+                return Some(if is_arpabet_vowel(&lp) {
+                    format!("{s_arpa} L")
+                } else {
+                    format!("{s_arpa} AX0 L")
+                });
+            }
+        }
+    }
+    if let Some(stem) = w.strip_suffix("'ve") {
+        if !stem.is_empty() {
+            let s_arpa = resolve_stem(stem);
+            if !s_arpa.is_empty() {
+                let lp = last_phone_of(&s_arpa);
+                return Some(if is_arpabet_vowel(&lp) {
+                    format!("{s_arpa} V")
+                } else {
+                    format!("{s_arpa} AX0 V")
+                });
+            }
+        }
+    }
+    if let Some(stem) = w.strip_suffix("'re") {
+        if !stem.is_empty() {
+            let s_arpa = resolve_stem(stem);
+            if !s_arpa.is_empty() {
+                let lp = last_phone_of(&s_arpa);
+                return Some(if is_arpabet_vowel(&lp) {
+                    format!("{s_arpa} R")
+                } else {
+                    format!("{s_arpa} AXR0")
+                });
+            }
+        }
+    }
+    if let Some(stem) = w.strip_suffix("'d") {
+        if !stem.is_empty() {
+            let s_arpa = resolve_stem(stem);
+            if !s_arpa.is_empty() {
+                let lp = last_phone_of(&s_arpa);
+                return Some(if matches!(lp.as_str(), "T" | "D" | "DX") {
+                    format!("{s_arpa} IH0 D")
+                } else if is_arpabet_vowel(&lp) {
+                    format!("{s_arpa} D")
+                } else {
+                    format!("{s_arpa} AX0 D")
+                });
+            }
+        }
+    }
+    None
+}
+
+/// Owned lookup across all enabled English lexicon layers (core -> top-25k -> optional full).
+pub fn lookup_english_lexicon_owned(word: &str) -> Option<String> {
+    let trimmed = word.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let normalized = if trimmed.contains('\u{2019}') || trimmed.bytes().any(|b| b.is_ascii_uppercase()) {
+        trimmed.replace('\u{2019}', "'").to_ascii_lowercase()
+    } else {
+        trimmed.to_string()
+    };
+    if let Some(hit) = lookup_english_lexicon_exact(&normalized) {
+        return Some(hit.to_string());
+    }
+    crate::compact_dict::lookup_compact_owned(&normalized)
+}
+
+/// Fast zero-allocation membership check across all enabled English lexicon layers.
+pub fn is_known_english_word(word: &str) -> bool {
+    let trimmed = word.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if !trimmed.contains('\u{2019}') && trimmed.bytes().all(|b| !b.is_ascii_uppercase()) {
+        return lookup_english_lexicon_exact(trimmed).is_some()
+            || crate::compact_dict::contains_compact(trimmed);
+    }
+    let lower = trimmed.replace('\u{2019}', "'").to_ascii_lowercase();
+    lookup_english_lexicon_exact(&lower).is_some()
+        || crate::compact_dict::contains_compact(&lower)
+}
+
 fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> String {
-    let trimmed_raw = raw_word.trim();
-    if !trimmed_raw.is_empty() && trimmed_raw.bytes().all(|b| b.is_ascii_digit()) {
+    let trimmed_raw_owned = raw_word.trim().replace('\u{2019}', "'");
+    let trimmed_raw = trimmed_raw_owned.as_str();
+    if trimmed_raw.is_empty() {
+        return String::new();
+    }
+    if is_numeric_literal(trimmed_raw) {
         return english_number_to_arpabet(trimmed_raw);
     }
 
@@ -302,8 +916,19 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
     if alpha_raw.is_empty() {
         return String::new();
     }
+    if is_numeric_literal(alpha_raw) {
+        return english_number_to_arpabet(alpha_raw);
+    }
 
     let lower_alpha = alpha_raw.to_ascii_lowercase();
+    if let Some(ord_n) = parse_ordinal_number(&lower_alpha) {
+        return english_ordinal_to_arpabet(ord_n);
+    }
+
+    if let Some(pron_acr) = lookup_pronounceable_acronym(&lower_alpha) {
+        return pron_acr.to_string();
+    }
+
     let is_upper_2_5 =
         (2..=5).contains(&alpha_raw.len()) && alpha_raw.bytes().all(|b| b.is_ascii_uppercase());
     let has_upper_vowel = alpha_raw
@@ -311,8 +936,9 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         .any(|b| matches!(b, b'A' | b'E' | b'I' | b'O' | b'U' | b'Y'));
 
     if is_known_acronym(&lower_alpha)
+        || is_short_alphanumeric_code(&lower_alpha)
         || (is_upper_2_5
-            && lookup_english_lexicon_exact(&lower_alpha).is_none()
+            && lookup_english_lexicon_owned(&lower_alpha).is_none()
             && !has_upper_vowel)
     {
         return spell_letters_to_arpabet(alpha_raw);
@@ -334,16 +960,21 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
     if w.is_empty() {
         return String::new();
     }
-    if let Some(hit) = lookup_english_lexicon_exact(&w) {
-        return hit.to_string();
+    if let Some(hit) = lookup_english_lexicon_owned(&w) {
+        return hit;
+    }
+
+    // Productive & irregular contractions ('ll, 've, 're, 'd, n't) BEFORE stripping apostrophes
+    if let Some(contr) = resolve_contraction_to_arpabet(&w, depth) {
+        return contr;
     }
 
     // Possessive 's
     if depth < 3 && w.len() > 2 && w.ends_with("'s") {
         let poss_stem: String = w[..w.len() - 2].chars().filter(|&c| c != '\'').collect();
         if !poss_stem.is_empty() {
-            let stem_arpa = if let Some(hit) = lookup_english_lexicon_exact(&poss_stem) {
-                hit.to_string()
+            let stem_arpa = if let Some(hit) = lookup_english_lexicon_owned(&poss_stem) {
+                hit
             } else {
                 fallback_english_word_to_arpabet_inner(&poss_stem, depth + 1)
             };
@@ -364,8 +995,8 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
     if clean_w.is_empty() {
         return String::new();
     }
-    if let Some(hit) = lookup_english_lexicon_exact(&clean_w) {
-        return hit.to_string();
+    if let Some(hit) = lookup_english_lexicon_owned(&clean_w) {
+        return hit;
     }
     if clean_w.len() == 1 && clean_w != "a" && clean_w != "i" {
         if let Some(hit) = lookup_letter_name(&clean_w) {
@@ -383,8 +1014,8 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
             && !is_aeiou(cw_bytes[clean_w.len() - 4])
         {
             let stem_y = format!("{}y", &clean_w[..clean_w.len() - 3]);
-            let stem_arpa = if let Some(hit) = lookup_english_lexicon_exact(&stem_y) {
-                hit.to_string()
+            let stem_arpa = if let Some(hit) = lookup_english_lexicon_owned(&stem_y) {
+                hit
             } else {
                 fallback_english_word_to_arpabet_inner(&stem_y, depth + 1)
             };
@@ -399,8 +1030,8 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
             && !is_aeiou(cw_bytes[clean_w.len() - 4])
         {
             let stem_y = format!("{}y", &clean_w[..clean_w.len() - 3]);
-            let stem_arpa = if let Some(hit) = lookup_english_lexicon_exact(&stem_y) {
-                hit.to_string()
+            let stem_arpa = if let Some(hit) = lookup_english_lexicon_owned(&stem_y) {
+                hit
             } else {
                 fallback_english_word_to_arpabet_inner(&stem_y, depth + 1)
             };
@@ -426,14 +1057,12 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
             } else {
                 ""
             };
-            let base_arpa = if let Some(hit) = lookup_english_lexicon_exact(stem) {
-                hit.to_string()
-            } else if let Some(hit) = lookup_english_lexicon_exact(stem_e) {
-                hit.to_string()
-            } else if !stem_single.is_empty()
-                && lookup_english_lexicon_exact(stem_single).is_some()
-            {
-                lookup_english_lexicon_exact(stem_single).unwrap().to_string()
+            let base_arpa = if let Some(hit) = lookup_english_lexicon_owned(stem) {
+                hit
+            } else if let Some(hit) = lookup_english_lexicon_owned(stem_e) {
+                hit
+            } else if !stem_single.is_empty() && is_known_english_word(stem_single) {
+                lookup_english_lexicon_owned(stem_single).unwrap()
             } else {
                 let ends_special = ["yz", "dg", "ng", "lv", "rv", "zv", "cg"]
                     .iter()
@@ -478,14 +1107,12 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
             } else {
                 ""
             };
-            let base_arpa = if let Some(hit) = lookup_english_lexicon_exact(stem) {
-                hit.to_string()
-            } else if let Some(hit) = lookup_english_lexicon_exact(&stem_e) {
-                hit.to_string()
-            } else if !stem_single.is_empty()
-                && lookup_english_lexicon_exact(stem_single).is_some()
-            {
-                lookup_english_lexicon_exact(stem_single).unwrap().to_string()
+            let base_arpa = if let Some(hit) = lookup_english_lexicon_owned(stem) {
+                hit
+            } else if let Some(hit) = lookup_english_lexicon_owned(&stem_e) {
+                hit
+            } else if !stem_single.is_empty() && is_known_english_word(stem_single) {
+                lookup_english_lexicon_owned(stem_single).unwrap()
             } else if sb.iter().any(|&b| is_aeiouy(b)) {
                 let ends_special = ["yz", "dg", "ng", "lv", "rv", "zv", "cg"]
                     .iter()
@@ -521,7 +1148,7 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         {
             let stem1 = &clean_w[..clean_w.len() - 2];
             let stem2 = &clean_w[..clean_w.len() - 1];
-            if let Some(arpa1) = lookup_english_lexicon_exact(stem1) {
+            if let Some(arpa1) = lookup_english_lexicon_owned(stem1) {
                 let ends_sib = ["SH", "CH", "ZH", "JH", "S", "Z"]
                     .iter()
                     .any(|suf| arpa1.ends_with(suf));
@@ -529,8 +1156,8 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
                     return format!("{arpa1} IH0 Z");
                 }
             }
-            if let Some(arpa2) = lookup_english_lexicon_exact(stem2) {
-                return append_plural_or_possessive_allomorph(arpa2);
+            if let Some(arpa2) = lookup_english_lexicon_owned(stem2) {
+                return append_plural_or_possessive_allomorph(&arpa2);
             }
             if ["sh", "ch", "x", "z", "ss"].iter().any(|s| stem1.ends_with(s)) {
                 let s_arpa = fallback_english_word_to_arpabet_inner(stem1, depth + 1);
@@ -551,8 +1178,8 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
             && !set_contains(MONOMORPHEMIC_S, &clean_w)
         {
             let stem = &clean_w[..clean_w.len() - 1];
-            let base_arpa = if let Some(hit) = lookup_english_lexicon_exact(stem) {
-                hit.to_string()
+            let base_arpa = if let Some(hit) = lookup_english_lexicon_owned(stem) {
+                hit
             } else {
                 fallback_english_word_to_arpabet_inner(stem, depth + 1)
             };
@@ -564,8 +1191,8 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         // 7. -ly adverbial suffix
         if clean_w.len() > 4 && clean_w.ends_with("ly") {
             let stem = &clean_w[..clean_w.len() - 2];
-            let base_arpa = if let Some(hit) = lookup_english_lexicon_exact(stem) {
-                hit.to_string()
+            let base_arpa = if let Some(hit) = lookup_english_lexicon_owned(stem) {
+                hit
             } else if let Some(prefix) = stem.strip_suffix('i') {
                 fallback_english_word_to_arpabet_inner(&format!("{prefix}y"), depth + 1)
             } else {
@@ -583,8 +1210,7 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         // 8. -ness / -ment / -ful / -less suffixes
         if clean_w.len() > 5 && clean_w.ends_with("ness") {
             let stem = &clean_w[..clean_w.len() - 4];
-            let base_arpa = lookup_english_lexicon_exact(stem)
-                .map(str::to_string)
+            let base_arpa = lookup_english_lexicon_owned(stem)
                 .unwrap_or_else(|| fallback_english_word_to_arpabet_inner(stem, depth + 1));
             if !base_arpa.is_empty() {
                 return format!("{base_arpa} N AX0 S");
@@ -592,8 +1218,7 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         }
         if clean_w.len() > 5 && clean_w.ends_with("ment") {
             let stem = &clean_w[..clean_w.len() - 4];
-            let base_arpa = lookup_english_lexicon_exact(stem)
-                .map(str::to_string)
+            let base_arpa = lookup_english_lexicon_owned(stem)
                 .unwrap_or_else(|| fallback_english_word_to_arpabet_inner(stem, depth + 1));
             if !base_arpa.is_empty() {
                 return format!("{base_arpa} M AX0 N T");
@@ -601,8 +1226,7 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         }
         if clean_w.len() > 4 && clean_w.ends_with("ful") {
             let stem = &clean_w[..clean_w.len() - 3];
-            let base_arpa = lookup_english_lexicon_exact(stem)
-                .map(str::to_string)
+            let base_arpa = lookup_english_lexicon_owned(stem)
                 .unwrap_or_else(|| fallback_english_word_to_arpabet_inner(stem, depth + 1));
             if !base_arpa.is_empty() {
                 return format!("{base_arpa} F AH0 L");
@@ -610,8 +1234,7 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         }
         if clean_w.len() > 5 && clean_w.ends_with("less") {
             let stem = &clean_w[..clean_w.len() - 4];
-            let base_arpa = lookup_english_lexicon_exact(stem)
-                .map(str::to_string)
+            let base_arpa = lookup_english_lexicon_owned(stem)
                 .unwrap_or_else(|| fallback_english_word_to_arpabet_inner(stem, depth + 1));
             if !base_arpa.is_empty() {
                 return format!("{base_arpa} L AX0 S");
@@ -624,7 +1247,7 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
             && !is_aeiou(cw_bytes[clean_w.len() - 4])
         {
             let stem_y = format!("{}y", &clean_w[..clean_w.len() - 3]);
-            if let Some(stem_arpa) = lookup_english_lexicon_exact(&stem_y) {
+            if let Some(stem_arpa) = lookup_english_lexicon_owned(&stem_y) {
                 return format!("{stem_arpa} AXR0");
             }
         }
@@ -633,7 +1256,7 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
             && !is_aeiou(cw_bytes[clean_w.len() - 5])
         {
             let stem_y = format!("{}y", &clean_w[..clean_w.len() - 4]);
-            if let Some(stem_arpa) = lookup_english_lexicon_exact(&stem_y) {
+            if let Some(stem_arpa) = lookup_english_lexicon_owned(&stem_y) {
                 return format!("{stem_arpa} AX0 S T");
             }
         }
@@ -653,21 +1276,19 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
             } else {
                 ""
             };
-            if let Some(hit) = lookup_english_lexicon_exact(stem) {
+            if let Some(hit) = lookup_english_lexicon_owned(stem) {
                 return format!("{hit} AXR0");
             }
-            if let Some(hit) = lookup_english_lexicon_exact(stem_e) {
+            if let Some(hit) = lookup_english_lexicon_owned(stem_e) {
                 if let Some(pre) = hit.strip_suffix(" AX0 L") {
                     return format!("{pre} L AXR0");
                 }
                 return format!("{hit} AXR0");
             }
             if !stem_single.is_empty() && stem_single.bytes().any(is_aeiouy) {
-                let hit = lookup_english_lexicon_exact(stem_single)
-                    .map(str::to_string)
-                    .unwrap_or_else(|| {
-                        fallback_english_word_to_arpabet_inner(stem_single, depth + 1)
-                    });
+                let hit = lookup_english_lexicon_owned(stem_single).unwrap_or_else(|| {
+                    fallback_english_word_to_arpabet_inner(stem_single, depth + 1)
+                });
                 if !hit.is_empty() {
                     return format!("{hit} AXR0");
                 }
@@ -689,21 +1310,19 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
             } else {
                 ""
             };
-            if let Some(hit) = lookup_english_lexicon_exact(stem) {
+            if let Some(hit) = lookup_english_lexicon_owned(stem) {
                 return format!("{hit} AX0 S T");
             }
-            if let Some(hit) = lookup_english_lexicon_exact(&stem_e) {
+            if let Some(hit) = lookup_english_lexicon_owned(&stem_e) {
                 if let Some(pre) = hit.strip_suffix(" AX0 L") {
                     return format!("{pre} L AX0 S T");
                 }
                 return format!("{hit} AX0 S T");
             }
             if !stem_single.is_empty() && stem_single.bytes().any(is_aeiouy) {
-                let hit = lookup_english_lexicon_exact(stem_single)
-                    .map(str::to_string)
-                    .unwrap_or_else(|| {
-                        fallback_english_word_to_arpabet_inner(stem_single, depth + 1)
-                    });
+                let hit = lookup_english_lexicon_owned(stem_single).unwrap_or_else(|| {
+                    fallback_english_word_to_arpabet_inner(stem_single, depth + 1)
+                });
                 if !hit.is_empty() {
                     return format!("{hit} AX0 S T");
                 }
@@ -711,26 +1330,23 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         }
     }
 
-    // Compound-word decomposition for 2 known roots (e.g., sidewalk, sunlight, notebook, raincoat)
-    if (6..=14).contains(&clean_w.len()) {
+    // Compound-word decomposition for 2 known content roots (e.g., sidewalk, sunlight, notebook, raincoat)
+    // Strictly guard against false splits like notice (not+ice), target (tar+get), manage (man+age), parent (par+ent).
+    if (6..=16).contains(&clean_w.len()) {
         for split in 3..=(clean_w.len() - 3) {
             let left = &clean_w[..split];
             let right = &clean_w[split..];
+            if (left.len() < 4 && right.len() < 4)
+                || is_bad_compound_left(left)
+                || is_bad_compound_right(right)
+            {
+                continue;
+            }
             if let (Some(left_arpa), Some(right_arpa_raw)) = (
                 lookup_english_lexicon_exact(left),
                 lookup_english_lexicon_exact(right),
             ) {
-                let right_arpa = right_arpa_raw
-                    .split_whitespace()
-                    .map(|tok| {
-                        if let Some(base) = tok.strip_suffix('1') {
-                            format!("{base}2")
-                        } else {
-                            tok.to_string()
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let right_arpa = demote_primary_stress(right_arpa_raw);
                 return format!("{left_arpa} {right_arpa}");
             }
         }
@@ -752,6 +1368,14 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         ]
         .iter()
         .any(|p| clean_w.starts_with(p));
+    let has_unstressed_be_de_re_prefix = len >= 6
+        && (clean_w.starts_with("be") || clean_w.starts_with("de") || clean_w.starts_with("re"))
+        && !is_aeiouy(b[2])
+        && is_aeiouy(b[3])
+        && !matches!(
+            clean_w.as_str(),
+            "better" | "benefit" | "decimal" | "definite" | "delicate" | "regular" | "relative"
+        );
 
     let has_syllabic_le = len >= 4
         && clean_w.ends_with("le")
@@ -759,11 +1383,44 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
             b[len - 3],
             b'b' | b'p' | b't' | b'd' | b'g' | b'k' | b'f' | b'v' | b'z' | b'c'
         );
+    let has_stle_ending = len >= 5 && clean_w.ends_with("stle");
+    let has_sten_ending = len >= 5 && clean_w.ends_with("sten");
+    let has_ity_ending = len >= 5 && clean_w.ends_with("ity");
+    let has_ify_ending = len >= 5 && clean_w.ends_with("ify");
+    let has_ical_ending = len >= 6 && clean_w.ends_with("ical");
+    let has_logy_ending = len >= 6 && clean_w.ends_with("logy");
+    let has_able_ending = len >= 6 && (clean_w.ends_with("able") || clean_w.ends_with("ible"));
+    let has_age_ending = len >= 5
+        && clean_w.ends_with("age")
+        && !clean_w.ends_with("stage")
+        && !clean_w.ends_with("engage")
+        && !clean_w.ends_with("enrage");
+    let has_ous_ending = len >= 5
+        && clean_w.ends_with("ous")
+        && !clean_w.ends_with("cious")
+        && !clean_w.ends_with("tious")
+        && !clean_w.ends_with("xious");
+    let has_ive_ending = len >= 5
+        && clean_w.ends_with("ive")
+        && !clean_w.ends_with("drive")
+        && !clean_w.ends_with("alive")
+        && !clean_w.ends_with("arrive")
+        && !clean_w.ends_with("survive")
+        && !clean_w.ends_with("revive")
+        && !clean_w.ends_with("strive")
+        && !clean_w.ends_with("thrive");
+    let has_ee_ending = len >= 5
+        && clean_w.ends_with("ee")
+        && !matches!(
+            clean_w.as_str(),
+            "coffee" | "committee" | "yankee" | "toffee" | "bungee" | "frisbee" | "levee"
+        );
     let has_ange_ending = len >= 5 && clean_w.ends_with("ange") && !clean_w.ends_with("flange");
     let has_nge_ending = !has_ange_ending && len >= 4 && clean_w.ends_with("nge");
     let has_gine_ending = len >= 5 && clean_w.ends_with("gine");
     let has_gic_ending = len >= 5 && clean_w.ends_with("gic");
-    let has_gy_ending = len >= 5 && clean_w.ends_with("gy");
+    let has_ic_ending = !has_gic_ending && len >= 5 && clean_w.ends_with("ic");
+    let has_gy_ending = !has_logy_ending && len >= 5 && clean_w.ends_with("gy");
     let has_lyze_ending = len >= 5 && clean_w.ends_with("yze");
     let has_ey_ending = len >= 5
         && clean_w.ends_with("ey")
@@ -772,17 +1429,37 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         && !clean_w.ends_with("survey")
         && !clean_w.ends_with("convey");
     let has_final_mb = len >= 4 && clean_w.ends_with("mb");
+    let has_final_mn = len >= 4 && clean_w.ends_with("mn");
 
     let ue_is_silent = len >= 4
         && clean_w.ends_with("ue")
         && is_aeiouy(b[len - 4])
         && matches!(b[len - 3], b'g' | b'q');
 
-    let has_cons_silent_e = !has_syllabic_le
-        && !has_ange_ending
-        && !has_nge_ending
-        && !has_gine_ending
-        && !has_lyze_ending
+    let has_special_ending = has_stle_ending
+        || has_sten_ending
+        || has_ity_ending
+        || has_ify_ending
+        || has_ical_ending
+        || has_logy_ending
+        || has_able_ending
+        || has_age_ending
+        || has_ous_ending
+        || has_ive_ending
+        || has_ee_ending
+        || has_syllabic_le
+        || has_ange_ending
+        || has_nge_ending
+        || has_gine_ending
+        || has_gic_ending
+        || has_ic_ending
+        || has_gy_ending
+        || has_lyze_ending
+        || has_ey_ending
+        || has_final_mb
+        || has_final_mn;
+
+    let has_cons_silent_e = !has_special_ending
         && len >= 4
         && clean_w.ends_with('e')
         && !clean_w.ends_with("ee")
@@ -792,11 +1469,7 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         && !clean_w.ends_with("oe")
         && b[..len - 1].iter().any(|&ch| is_aeiouy(ch));
 
-    let has_magic_e = !has_syllabic_le
-        && !has_ange_ending
-        && !has_nge_ending
-        && !has_gine_ending
-        && !has_lyze_ending
+    let has_magic_e = !has_special_ending
         && len >= 4
         && clean_w.ends_with('e')
         && !clean_w.ends_with("ee")
@@ -805,7 +1478,42 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
 
     let mut scan_len = len;
     let mut trailing_suffix_phones: Option<&'static [&'static str]> = None;
-    if has_syllabic_le {
+    let mut force_final_stress = false;
+    if has_stle_ending {
+        scan_len = len - 4;
+        trailing_suffix_phones = Some(&["S", "AX0", "L"]);
+    } else if has_sten_ending {
+        scan_len = len - 4;
+        trailing_suffix_phones = Some(&["S", "AX0", "N"]);
+    } else if has_ical_ending {
+        scan_len = len - 4;
+        trailing_suffix_phones = Some(&["IH0", "K", "AX0", "L"]);
+    } else if has_logy_ending {
+        scan_len = len - 4;
+        trailing_suffix_phones = Some(&["L", "AX0", "JH", "IY0"]);
+    } else if has_able_ending {
+        scan_len = len - 4;
+        trailing_suffix_phones = Some(&["AX0", "B", "AX0", "L"]);
+    } else if has_ity_ending {
+        scan_len = len - 3;
+        trailing_suffix_phones = Some(&["IH0", "DX", "IY0"]);
+    } else if has_ify_ending {
+        scan_len = len - 3;
+        trailing_suffix_phones = Some(&["AX0", "F", "AY2"]);
+    } else if has_age_ending {
+        scan_len = len - 3;
+        trailing_suffix_phones = Some(&["IH0", "JH"]);
+    } else if has_ous_ending {
+        scan_len = len - 3;
+        trailing_suffix_phones = Some(&["AX0", "S"]);
+    } else if has_ive_ending {
+        scan_len = len - 3;
+        trailing_suffix_phones = Some(&["IH0", "V"]);
+    } else if has_ee_ending {
+        scan_len = len - 2;
+        trailing_suffix_phones = Some(&["IY1"]);
+        force_final_stress = true;
+    } else if has_syllabic_le {
         scan_len = len - 2;
         trailing_suffix_phones = Some(&["AX0", "L"]);
     } else if has_ange_ending {
@@ -820,6 +1528,9 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
     } else if has_gic_ending {
         scan_len = len - 3;
         trailing_suffix_phones = Some(&["JH", "IH0", "K"]);
+    } else if has_ic_ending {
+        scan_len = len - 2;
+        trailing_suffix_phones = Some(&["IH0", "K"]);
     } else if has_gy_ending {
         scan_len = len - 2;
         trailing_suffix_phones = Some(&["JH", "IY0"]);
@@ -832,16 +1543,38 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
     } else if has_final_mb {
         scan_len = len - 2;
         trailing_suffix_phones = Some(&["M"]);
+    } else if has_final_mn {
+        scan_len = len - 2;
+        trailing_suffix_phones = Some(&["M"]);
     } else if has_magic_e || has_cons_silent_e {
         scan_len = len - 1;
     }
 
-    let mut penult_trigger_phone_idx: isize = if has_gic_ending { -2 } else { -1 };
+    let mut penult_trigger_phone_idx: isize = if has_gic_ending
+        || has_ic_ending
+        || has_ity_ending
+        || has_ify_ending
+        || has_ical_ending
+        || has_logy_ending
+    {
+        -2
+    } else {
+        -1
+    };
     let mut i: usize = 0;
 
     if has_unstressed_a_prefix {
         phones.push("AX0".to_string());
         i = 1;
+    } else if has_unstressed_be_de_re_prefix {
+        let p_cons = match b[0] {
+            b'b' => "B",
+            b'd' => "D",
+            _ => "R",
+        };
+        phones.push(p_cons.to_string());
+        phones.push("IH0".to_string());
+        i = 2;
     }
 
     while i < scan_len {
@@ -858,9 +1591,30 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
             continue;
         }
 
-        // Word-initial silent 'gn' -> /n/
+        // Word-initial silent consonant pairs: gn->n, ps->s, pn->n, pt->t
         if i == 0 && clean_w.starts_with("gn") {
             phones.push("N".to_string());
+            i += 2;
+            continue;
+        }
+        if i == 0 && clean_w.starts_with("ps") {
+            phones.push("S".to_string());
+            i += 2;
+            continue;
+        }
+        if i == 0 && clean_w.starts_with("pn") {
+            phones.push("N".to_string());
+            i += 2;
+            continue;
+        }
+        if i == 0 && clean_w.starts_with("pt") {
+            phones.push("T".to_string());
+            i += 2;
+            continue;
+        }
+        // Silent 'b' before 't' (debt, doubt, subtle)
+        if b[i] == b'b' && i + 1 < scan_len && b[i + 1] == b't' && i + 2 == scan_len {
+            phones.push("T".to_string());
             i += 2;
             continue;
         }
@@ -1102,7 +1856,30 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
     }
 
     // Assign primary stress
-    if penult_trigger_phone_idx > 0 {
+    if force_final_stress && !phones.is_empty() {
+        let last_v = phones.iter().rposition(|p| p.ends_with(['0', '1', '2']));
+        if let Some(lv) = last_v {
+            let mut seen_earlier = false;
+            for k in 0..phones.len() {
+                if k == lv {
+                    let v_base = &phones[k][..phones[k].len() - 1];
+                    phones[k] = format!("{v_base}1");
+                } else if phones[k].ends_with(['1', '2']) {
+                    let v_base = &phones[k][..phones[k].len() - 1];
+                    if !seen_earlier {
+                        phones[k] = format!("{v_base}2");
+                        seen_earlier = true;
+                    } else {
+                        phones[k] = match v_base {
+                            "ER" => "AXR0".to_string(),
+                            "AE" | "AA" | "AH" => "AX0".to_string(),
+                            _ => format!("{v_base}0"),
+                        };
+                    }
+                }
+            }
+        }
+    } else if penult_trigger_phone_idx > 0 {
         let trig = penult_trigger_phone_idx as usize;
         let mut penult_vowel_idx: Option<usize> = None;
         for k in (0..trig).rev() {
@@ -1113,8 +1890,13 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         }
         if let Some(pv_idx) = penult_vowel_idx {
             let p_base = phones[pv_idx][..phones[pv_idx].len() - 1].to_string();
-            let is_open_penult =
-                pv_idx + 1 == trig && !clean_w.contains("ssion") && !has_gic_ending;
+            let is_open_penult = pv_idx + 1 == trig
+                && !clean_w.contains("ssion")
+                && !has_gic_ending
+                && !has_ic_ending
+                && !has_ity_ending
+                && !has_ical_ending
+                && !has_logy_ending;
             phones[pv_idx] = if is_open_penult && p_base == "AE" {
                 "EY1".to_string()
             } else if is_open_penult && p_base == "AA" {

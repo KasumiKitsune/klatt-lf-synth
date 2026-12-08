@@ -1,13 +1,14 @@
 use crate::builtin_hanzi::{
     apply_contextual_polyphone_rules, get_builtin_hanzi_map, get_builtin_singing_hanzi_map,
     get_builtin_singing_phrase_buckets, get_builtin_singing_polyphone_phrases,
-    get_builtin_speech_phrase_keys, get_builtin_speech_phrases, get_polyphone_candidates,
-    lookup_neutral_tone_word,
+    get_builtin_speech_phrases, get_polyphone_candidates, lookup_builtin_hanzi_char,
+    lookup_neutral_tone_word, trad_to_simp_char,
 };
 use crate::parser::{
-    diacritic_lookup, fold_nfd_pinyin, format_marked_pinyin, parse_pinyin_sequence, INITIALS_ORDERED,
-    NON_ERHUA_DISYLLABLES, RESULTATIVE_VERBS_BEFORE_GUO,
+    diacritic_lookup, fold_nfd_pinyin, format_marked_pinyin, parse_pinyin_sequence,
+    INITIALS_ORDERED, NON_ERHUA_DISYLLABLES, RESULTATIVE_VERBS_BEFORE_GUO,
 };
+use crate::segmenter::{has_jieba_segmenter, segment_hanzi_with_pos};
 use crate::types::{
     MandarinNumberSyllable, PinyinTokenKind, PolyphoneCandidateOption, ResolveUtteranceOptions,
     UtteranceItemKind, UtteranceResolution, UtteranceResolvedItem,
@@ -288,7 +289,11 @@ fn make_mandarin_num_syllable(ch: &str, pinyin_num: &str) -> MandarinNumberSylla
     }
 }
 
-fn int_under_10000_to_mandarin(n: u64, force_leading_one_for_ten: bool) -> Vec<MandarinNumberSyllable> {
+fn int_under_10000_to_mandarin(
+    n: u64,
+    force_leading_one_for_ten: bool,
+    prefer_liang_for_qian: bool,
+) -> Vec<MandarinNumberSyllable> {
     let mut out = Vec::new();
     let qian = ((n / 1000) % 10) as usize;
     let bai = ((n % 1000) / 100) as usize;
@@ -297,10 +302,14 @@ fn int_under_10000_to_mandarin(n: u64, force_leading_one_for_ten: bool) -> Vec<M
     let mut need_zero = false;
 
     if qian > 0 {
-        out.push(make_mandarin_num_syllable(
-            ZH_DIGIT_TABLE[qian].0,
-            ZH_DIGIT_TABLE[qian].1,
-        ));
+        if qian == 2 && prefer_liang_for_qian {
+            out.push(make_mandarin_num_syllable("两", "liang3"));
+        } else {
+            out.push(make_mandarin_num_syllable(
+                ZH_DIGIT_TABLE[qian].0,
+                ZH_DIGIT_TABLE[qian].1,
+            ));
+        }
         out.push(make_mandarin_num_syllable("千", "qian1"));
     }
     if bai > 0 {
@@ -339,13 +348,105 @@ fn int_under_10000_to_mandarin(n: u64, force_leading_one_for_ten: bool) -> Vec<M
     out
 }
 
-pub fn convert_arabic_number_to_syllables(
+#[inline]
+pub(crate) fn is_liang_measure_char(ch: char) -> bool {
+    let sc = trad_to_simp_char(ch);
+    "个只条本张件次遍天年周岁点块元毛角分斤克米位名人家里台辆架艘座栋间层句段篇首支把双对套批盒箱瓶杯碗盘袋包颗粒朵棵片页门科项类种样步趟回顿场阵番倍成千百".contains(sc)
+}
+
+pub(crate) fn convert_arabic_number_to_syllables_with_next(
     num_str: &str,
     is_year: bool,
+    next_hanzi: Option<char>,
 ) -> Vec<MandarinNumberSyllable> {
     let raw = num_str.trim();
     if raw.is_empty() {
         return Vec::new();
+    }
+
+    // Percentage: e.g. "50%", "98.6%", "-3.5%", "100%"
+    if let Some(num_val) = raw.strip_suffix('%').or_else(|| raw.strip_suffix('％')) {
+        let inner = num_val.trim();
+        let tail = convert_arabic_number_to_syllables_with_next(inner, false, None);
+        if !tail.is_empty() {
+            let mut out = vec![
+                make_mandarin_num_syllable("百", "bai3"),
+                make_mandarin_num_syllable("分", "fen1"),
+                make_mandarin_num_syllable("之", "zhi1"),
+            ];
+            out.extend(tail);
+            return out;
+        }
+    }
+
+    // Time: HH:MM (e.g. "3:30", "14:05", "8:00", "2:30")
+    if let Some((hh_s, mm_s)) = raw.split_once(':') {
+        if !hh_s.is_empty()
+            && hh_s.len() <= 2
+            && mm_s.len() == 2
+            && hh_s.bytes().all(|b| b.is_ascii_digit())
+            && mm_s.bytes().all(|b| b.is_ascii_digit())
+        {
+            if let (Ok(hh), Ok(mm)) = (hh_s.parse::<u64>(), mm_s.parse::<u64>()) {
+                if hh <= 24 && mm <= 59 {
+                    let mut out = Vec::new();
+                    if hh == 2 {
+                        out.push(make_mandarin_num_syllable("两", "liang3"));
+                    } else {
+                        out.extend(convert_arabic_number_to_syllables_with_next(
+                            &hh.to_string(),
+                            false,
+                            None,
+                        ));
+                    }
+                    out.push(make_mandarin_num_syllable("点", "dian3"));
+                    if mm == 0 {
+                        out.push(make_mandarin_num_syllable("整", "zheng3"));
+                    } else {
+                        if mm < 10 {
+                            out.push(make_mandarin_num_syllable("零", "ling2"));
+                        }
+                        out.extend(convert_arabic_number_to_syllables_with_next(
+                            &mm.to_string(),
+                            false,
+                            None,
+                        ));
+                        out.push(make_mandarin_num_syllable("分", "fen1"));
+                    }
+                    return out;
+                }
+            }
+        }
+    }
+
+    // Ratio / fraction: A/B (e.g. "1/3" -> "三分之一", "2/5" -> "五分之二")
+    if let Some((num_s, den_s)) = raw.split_once('/') {
+        if !num_s.is_empty()
+            && !den_s.is_empty()
+            && den_s.bytes().all(|b| b.is_ascii_digit())
+            && (num_s.bytes().all(|b| b.is_ascii_digit())
+                || (num_s.starts_with('-')
+                    && num_s.len() > 1
+                    && num_s[1..].bytes().all(|b| b.is_ascii_digit())))
+        {
+            let mut out = Vec::new();
+            let (is_neg, clean_num) = match num_s.strip_prefix('-') {
+                Some(r) => (true, r),
+                None => (false, num_s),
+            };
+            if is_neg {
+                out.push(make_mandarin_num_syllable("负", "fu4"));
+            }
+            out.extend(convert_arabic_number_to_syllables_with_next(
+                den_s, false, None,
+            ));
+            out.push(make_mandarin_num_syllable("分", "fen1"));
+            out.push(make_mandarin_num_syllable("之", "zhi1"));
+            out.extend(convert_arabic_number_to_syllables_with_next(
+                clean_num, false, None,
+            ));
+            return out;
+        }
     }
 
     if is_year && raw.len() == 4 && raw.bytes().all(|b| b.is_ascii_digit()) {
@@ -358,9 +459,14 @@ pub fn convert_arabic_number_to_syllables(
             .collect();
     }
 
+    // Standalone "2" before a Mandarin measure word -> "两" (liang3)
+    if raw == "2" && next_hanzi.map_or(false, is_liang_measure_char) {
+        return vec![make_mandarin_num_syllable("两", "liang3")];
+    }
+
     let mut out = Vec::new();
     let mut body = raw;
-    if let Some(rest) = body.strip_prefix('-') {
+    if let Some(rest) = body.strip_prefix('-').or_else(|| body.strip_prefix('−')) {
         out.push(make_mandarin_num_syllable("负", "fu4"));
         body = rest;
     } else if let Some(rest) = body.strip_prefix('+') {
@@ -373,7 +479,7 @@ pub fn convert_arabic_number_to_syllables(
     };
 
     if !int_part.is_empty() && int_part.bytes().all(|b| b.is_ascii_digit()) {
-        if int_part.len() > 8 || (int_part.len() > 1 && int_part.starts_with('0')) {
+        if int_part.len() > 12 || (int_part.len() > 1 && int_part.starts_with('0')) {
             for b in int_part.bytes() {
                 let d = (b - b'0') as usize;
                 out.push(make_mandarin_num_syllable(
@@ -385,17 +491,45 @@ pub fn convert_arabic_number_to_syllables(
             if val == 0 {
                 out.push(make_mandarin_num_syllable("零", "ling2"));
             } else if val < 10_000 {
-                out.extend(int_under_10000_to_mandarin(val, false));
-            } else {
+                out.extend(int_under_10000_to_mandarin(val, false, val >= 2000 && val < 3000));
+            } else if val < 100_000_000 {
                 let wan = val / 10_000;
                 let rem = val % 10_000;
-                out.extend(int_under_10000_to_mandarin(wan, false));
+                if wan == 2 {
+                    out.push(make_mandarin_num_syllable("两", "liang3"));
+                } else {
+                    out.extend(int_under_10000_to_mandarin(wan, false, wan >= 2000 && wan < 3000));
+                }
                 out.push(make_mandarin_num_syllable("万", "wan4"));
                 if rem > 0 {
                     if rem < 1000 {
                         out.push(make_mandarin_num_syllable("零", "ling2"));
                     }
-                    out.extend(int_under_10000_to_mandarin(rem, true));
+                    out.extend(int_under_10000_to_mandarin(rem, true, false));
+                }
+            } else {
+                let yi = val / 100_000_000;
+                let rem_yi = val % 100_000_000;
+                let wan = rem_yi / 10_000;
+                let rem = rem_yi % 10_000;
+                if yi == 2 {
+                    out.push(make_mandarin_num_syllable("两", "liang3"));
+                } else {
+                    out.extend(int_under_10000_to_mandarin(yi, false, yi >= 2000 && yi < 3000));
+                }
+                out.push(make_mandarin_num_syllable("亿", "yi4"));
+                if wan > 0 {
+                    if wan < 1000 {
+                        out.push(make_mandarin_num_syllable("零", "ling2"));
+                    }
+                    out.extend(int_under_10000_to_mandarin(wan, true, false));
+                    out.push(make_mandarin_num_syllable("万", "wan4"));
+                }
+                if rem > 0 {
+                    if wan == 0 || rem < 1000 {
+                        out.push(make_mandarin_num_syllable("零", "ling2"));
+                    }
+                    out.extend(int_under_10000_to_mandarin(rem, true, false));
                 }
             }
         }
@@ -413,6 +547,13 @@ pub fn convert_arabic_number_to_syllables(
     }
 
     out
+}
+
+pub fn convert_arabic_number_to_syllables(
+    num_str: &str,
+    is_year: bool,
+) -> Vec<MandarinNumberSyllable> {
+    convert_arabic_number_to_syllables_with_next(num_str, is_year, None)
 }
 
 pub fn convert_arabic_number_to_hanzi(num_str: &str, is_year: bool) -> String {
@@ -460,84 +601,349 @@ pub fn convert_arabic_number_to_mandarin(num_str: &str) -> String {
         .join(" ")
 }
 
-pub(crate) fn resolve_contiguous_hanzi_run(
+pub(crate) fn is_potential_bu_complement(prev_ch: char, next_ch: char) -> bool {
+    let pv = trad_to_simp_char(prev_ch);
+    let nx = trad_to_simp_char(next_ch);
+    if pv == nx {
+        return true;
+    }
+    // Exclude pronouns, adverbs, conjunctions, and nouns as the left slot
+    if "我你他她它这那谁哪怎什都也还就却而但可并绝决从永再仍总太很真更最极才只若如果无非何人事物心手口目天地时日月年大小多少高低好坏新旧长短快慢远近早晚先后左右上下前后内外".contains(pv)
+    {
+        return false;
+    }
+    // Directional 去/来 potential complements only pair with motion/directional verbs (进不去/出不来/回不去/过不去/下不去/上不去),
+    // NOT arbitrary transitive verbs like 看 + 不去 across a boundary.
+    if matches!(nx, '去' | '来') {
+        return "进出回过上下起开拿搬送带走跑飞爬游".contains(pv);
+    }
+    // Productive potential-complement right heads (e.g. 吃不完/打不开/听不懂/做不到/看不到/听不清/买不起/走不动/睡不着/受不了/放不下/记不住/逃不掉/来不及/说不定/差不多/对不起)
+    "完开懂到见清起动着了下住掉出进上过好成及定多回透通光尽服稳紧死坏错赢输".contains(nx)
+}
+
+pub(crate) fn is_non_erhua_context(simp_chars: &[char], er_idx: usize) -> bool {
+    if er_idx == 0 {
+        return true;
+    }
+    let prev = simp_chars[er_idx - 1];
+    if prev == '儿' {
+        return true;
+    }
+    let pair = format!("{prev}儿");
+    if NON_ERHUA_DISYLLABLES.contains(&pair.as_str()) {
+        return true;
+    }
+    // 3-char & 4-char lexical exclusions: 小儿科, 一儿一女, 儿科, 儿童, 儿歌, 儿子, 儿媳, 儿女, 儿孙
+    if let Some(&nxt) = simp_chars.get(er_idx + 1) {
+        if matches!(nxt, '科' | '童' | '歌' | '子' | '媳' | '女' | '孙' | '戏' | '郎') {
+            return true;
+        }
+        // X儿X女 (e.g. 一儿一女)
+        if nxt == prev && simp_chars.get(er_idx + 2).copied() == Some('女') {
+            return true;
+        }
+    }
+    false
+}
+
+const AA_NEUTRAL_VERBS: &str = "看想走说听尝试笑坐等问找写读洗擦摸闻转逛玩歇聊谈帮管改查数点理拍抱拉推摇摆跳跑躺喘";
+const DIRECTIONAL_VERB_HEADS: &str = "站坐拿走跑看想笑哭唱跳说写记留停静慢热亮响大好飞爬搬抬举放落掉滚滑流飘升掉冲进出回过上下起";
+const LIANG4_NOUN_FIRST_CHARS: &[char] = &[
+    '轻', '重', '容', '能', '音', '流', '质', '数', '力', '产', '销', '热', '电', '雨', '分', '定',
+    '变', '微', '批', '海', '大', '高', '低', '小',
+];
+
+/// Unified post-lookup fixups for a contiguous Hanzi run (used by both `resolve_utterance_input`
+/// and `parse_pinyin_sequence` so the two paths never diverge).
+pub(crate) fn apply_hanzi_run_post_fixups(
+    simp_chars: &[char],
+    pinyins: &mut [String],
+    user_locked: &[bool],
+    lexical_neutral_tone: bool,
+) {
+    let len = simp_chars.len();
+    for i in 0..len.saturating_sub(1) {
+        if simp_chars[i + 1] == '量'
+            && !user_locked[i + 1]
+            && LIANG4_NOUN_FIRST_CHARS.contains(&simp_chars[i])
+        {
+            pinyins[i + 1] = "liang4".to_string();
+        }
+    }
+
+    if !lexical_neutral_tone {
+        return;
+    }
+
+    for i in 0..len {
+        if i + 1 < len && !user_locked[i + 1] {
+            let pair = format!("{}{}", simp_chars[i], simp_chars[i + 1]);
+            if let Some((_, target_py)) = lookup_neutral_tone_word(&pair) {
+                // Preserve 3-char citation phrases like 纸老虎
+                let is_zhi_lao_hu = pair == "老虎" && i > 0 && simp_chars[i - 1] == '纸';
+                if !is_zhi_lao_hu {
+                    pinyins[i + 1] = target_py.to_string();
+                }
+            } else if simp_chars[i] == simp_chars[i + 1]
+                && AA_NEUTRAL_VERBS.contains(simp_chars[i])
+            {
+                let stem = pinyins[i]
+                    .trim_end_matches(|c: char| ('0'..='5').contains(&c))
+                    .to_string();
+                if !stem.is_empty() {
+                    pinyins[i + 1] = format!("{stem}5");
+                }
+            }
+        }
+
+        // Productive directional complements after verb: 起来/下来/上来/出来/进来/回来/过来/下去/上去/出去/进去/回去
+        if i >= 1 && i + 1 < len && !user_locked[i] && !user_locked[i + 1] {
+            let dir = (simp_chars[i], simp_chars[i + 1]);
+            let is_dir = matches!(
+                dir,
+                ('起', '来')
+                    | ('下', '来')
+                    | ('上', '来')
+                    | ('出', '来')
+                    | ('进', '来')
+                    | ('回', '来')
+                    | ('过', '来')
+                    | ('下', '去')
+                    | ('上', '去')
+                    | ('出', '去')
+                    | ('进', '去')
+                    | ('回', '去')
+            );
+            if is_dir && DIRECTIONAL_VERB_HEADS.contains(simp_chars[i - 1]) {
+                let s1 = pinyins[i]
+                    .trim_end_matches(|c: char| ('0'..='5').contains(&c))
+                    .to_string();
+                let s2 = pinyins[i + 1]
+                    .trim_end_matches(|c: char| ('0'..='5').contains(&c))
+                    .to_string();
+                if !s1.is_empty() {
+                    pinyins[i] = format!("{s1}5");
+                }
+                if !s2.is_empty() {
+                    pinyins[i + 1] = format!("{s2}5");
+                }
+            }
+        }
+
+        // Erhua suffix marking
+        if i + 1 < len && simp_chars[i + 1] == '儿' && !user_locked[i + 1] {
+            if !is_non_erhua_context(simp_chars, i + 1) {
+                pinyins[i + 1] = "er5".to_string();
+            }
+        }
+
+        // Productive V不C potential complements & V不V
+        if i + 2 < len && simp_chars[i + 1] == '不' && !user_locked[i + 1] {
+            let tri = format!("{}{}{}", simp_chars[i], simp_chars[i + 1], simp_chars[i + 2]);
+            if matches!(
+                tri.as_str(),
+                "看不见"
+                    | "听不见"
+                    | "对不起"
+                    | "来不及"
+                    | "差不多"
+                    | "了不起"
+                    | "说不定"
+                    | "买不起"
+                    | "舍不得"
+            ) || is_potential_bu_complement(simp_chars[i], simp_chars[i + 2])
+            {
+                pinyins[i + 1] = "bu5".to_string();
+            }
+        }
+    }
+
+    // Clause-final modal particles
+    if len >= 2 && !user_locked[len - 1] {
+        let last_ch = simp_chars[len - 1];
+        if matches!(
+            last_ch,
+            '呀' | '啊' | '吧' | '呢' | '吗' | '啦' | '嘛' | '呐' | '咯' | '喽' | '呗'
+        ) && !pinyins[len - 1].ends_with('5')
+        {
+            let stem = pinyins[len - 1]
+                .trim_end_matches(|c: char| ('0'..='5').contains(&c))
+                .to_string();
+            if !stem.is_empty() {
+                pinyins[len - 1] = format!("{stem}5");
+            }
+        }
+    }
+}
+
+fn apply_jieba_pos_polyphone_hint(ch: char, pos: &str, cur_py: &mut String) {
+    match ch {
+        '的' if pos.starts_with('u') => *cur_py = "de5".to_string(),
+        '地' if pos == "uv" || pos == "u" => *cur_py = "de5".to_string(),
+        '地' if pos.starts_with('n') => *cur_py = "di4".to_string(),
+        '得' if pos == "ud" || pos == "u" => *cur_py = "de5".to_string(),
+        '得' if pos.starts_with('v') => *cur_py = "de2".to_string(),
+        '着' if pos == "uz" || pos == "u" => *cur_py = "zhe5".to_string(),
+        '了' if pos == "ul" || pos == "u" || pos == "y" => *cur_py = "le5".to_string(),
+        '为' if pos == "p" => *cur_py = "wei4".to_string(),
+        '为' if pos.starts_with('v') => *cur_py = "wei2".to_string(),
+        '长' if pos.starts_with('a') => *cur_py = "chang2".to_string(),
+        '长' if pos.starts_with('v') => *cur_py = "zhang3".to_string(),
+        '重' if pos.starts_with('a') => *cur_py = "zhong4".to_string(),
+        '重' if pos == "d" => *cur_py = "chong2".to_string(),
+        '还' if pos == "d" => *cur_py = "hai2".to_string(),
+        '还' if pos.starts_with('v') => *cur_py = "huan2".to_string(),
+        '数' if pos.starts_with('v') => *cur_py = "shu3".to_string(),
+        '数' if pos.starts_with('n') || pos == "m" => *cur_py = "shu4".to_string(),
+        '干' if pos.starts_with('v') => *cur_py = "gan4".to_string(),
+        '干' if pos.starts_with('a') => *cur_py = "gan1".to_string(),
+        '种' if pos.starts_with('v') => *cur_py = "zhong4".to_string(),
+        '种' if pos == "q" || pos.starts_with('n') => *cur_py = "zhong3".to_string(),
+        '只' if pos == "d" => *cur_py = "zhi3".to_string(),
+        '只' if pos == "q" => *cur_py = "zhi1".to_string(),
+        '都' if pos == "d" => *cur_py = "dou1".to_string(),
+        _ => {}
+    }
+}
+
+pub(crate) fn resolve_contiguous_hanzi_run_with_boundaries(
     run_chars: &[char],
     lexical_neutral_tone: bool,
-) -> Vec<String> {
+) -> (Vec<String>, Vec<bool>) {
     let run_len = run_chars.len();
     if run_len == 0 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let phrase_dict = get_builtin_speech_phrases(lexical_neutral_tone);
-    let phrase_keys = get_builtin_speech_phrase_keys(lexical_neutral_tone);
     let char_map = get_builtin_hanzi_map(lexical_neutral_tone);
 
+    let simp_chars: Vec<char> = run_chars.iter().map(|&c| trad_to_simp_char(c)).collect();
     let mut pinyins = vec![String::new(); run_len];
     let mut locked = vec![false; run_len];
+    let mut word_finals = vec![false; run_len];
 
-    let mut run_str = String::with_capacity(run_len * 3);
+    let mut simp_str = String::with_capacity(run_len * 3);
     let mut byte_offsets = Vec::with_capacity(run_len + 1);
-    for &ch in run_chars {
-        byte_offsets.push(run_str.len());
-        run_str.push(ch);
+    for &ch in &simp_chars {
+        byte_offsets.push(simp_str.len());
+        simp_str.push(ch);
     }
-    byte_offsets.push(run_str.len());
+    byte_offsets.push(simp_str.len());
 
+    // Optional jieba-rs segmentation + POS tags when `zh-jieba` feature is enabled
+    let mut pos_tags: Vec<String> = Vec::new();
+    if has_jieba_segmenter() {
+        let segs = segment_hanzi_with_pos(&simp_str);
+        if !segs.is_empty() {
+            pos_tags = vec![String::new(); run_len];
+            let mut cursor = 0usize;
+            for (word, pos) in segs {
+                let wlen = word.chars().count();
+                if wlen == 0 || cursor + wlen > run_len {
+                    break;
+                }
+                word_finals[cursor + wlen - 1] = true;
+                for k in 0..wlen {
+                    pos_tags[cursor + k] = pos.clone();
+                }
+                // Word-aligned phrase lookup first so word boundaries guide polyphone selection
+                if wlen >= 2 && wlen <= 4 {
+                    if let Some(py_arr) = phrase_dict.get(word.as_str()) {
+                        if py_arr.len() == wlen {
+                            for k in 0..wlen {
+                                pinyins[cursor + k] = py_arr[k].clone();
+                                locked[cursor + k] = true;
+                            }
+                        }
+                    }
+                }
+                cursor += wlen;
+            }
+        }
+    }
+
+    // O(1) longest-match phrase dictionary pass (4 -> 3 -> 2 chars) over unlocked positions
     let mut pos = 0;
     while pos < run_len {
-        let tail = &run_str[byte_offsets[pos]..];
-        let mut matched_phrase: Option<&str> = None;
-        for pk in phrase_keys {
-            if tail.starts_with(pk.as_str()) {
-                matched_phrase = Some(pk.as_str());
-                break;
-            }
+        if locked[pos] {
+            pos += 1;
+            continue;
         }
-        if let Some(pk) = matched_phrase {
-            if let Some(py_arr) = phrase_dict.get(pk) {
-                let p_len = pk.chars().count();
-                for k in 0..p_len {
-                    pinyins[pos + k] = py_arr[k].clone();
-                    locked[pos + k] = true;
-                }
-                pos += p_len;
+        let mut matched_len = 0usize;
+        for cand_len in [4usize, 3, 2] {
+            if pos + cand_len > run_len {
                 continue;
             }
+            if locked[pos..pos + cand_len].iter().any(|&lk| lk) {
+                continue;
+            }
+            let slice = &simp_str[byte_offsets[pos]..byte_offsets[pos + cand_len]];
+            if let Some(py_arr) = phrase_dict.get(slice) {
+                if py_arr.len() == cand_len {
+                    for k in 0..cand_len {
+                        pinyins[pos + k] = py_arr[k].clone();
+                        locked[pos + k] = true;
+                    }
+                    if !has_jieba_segmenter() {
+                        word_finals[pos + cand_len - 1] = true;
+                    }
+                    matched_len = cand_len;
+                    break;
+                }
+            }
+        }
+        if matched_len > 0 {
+            pos += matched_len;
+            continue;
         }
 
-        let c = run_chars[pos];
-        if c == '〇' {
+        let orig_c = run_chars[pos];
+        let simp_c = simp_chars[pos];
+        if simp_c == '〇' {
             pinyins[pos] = "ling2".to_string();
             locked[pos] = true;
         } else if lexical_neutral_tone
-            && c == '过'
+            && simp_c == '过'
             && pos > 0
-            && RESULTATIVE_VERBS_BEFORE_GUO.contains(&run_chars[pos - 1])
+            && RESULTATIVE_VERBS_BEFORE_GUO.contains(&simp_chars[pos - 1])
         {
             pinyins[pos] = "guo4".to_string();
             locked[pos] = true;
-        } else if let Some(&py) = char_map.get(&c) {
+        } else if let Some(py) = lookup_builtin_hanzi_char(char_map, orig_c) {
             pinyins[pos] = py.to_string();
+            if !pos_tags.is_empty() && !pos_tags[pos].is_empty() {
+                apply_jieba_pos_polyphone_hint(simp_c, &pos_tags[pos], &mut pinyins[pos]);
+            }
         } else {
             locked[pos] = true;
         }
         pos += 1;
     }
 
-    apply_contextual_polyphone_rules(run_chars, &mut pinyins, &locked);
-    pinyins
+    apply_contextual_polyphone_rules(&simp_chars, &mut pinyins, &locked);
+    let no_user_locks = vec![false; run_len];
+    apply_hanzi_run_post_fixups(&simp_chars, &mut pinyins, &no_user_locks, lexical_neutral_tone);
+    (pinyins, word_finals)
+}
+
+pub(crate) fn resolve_contiguous_hanzi_run(
+    run_chars: &[char],
+    lexical_neutral_tone: bool,
+) -> Vec<String> {
+    resolve_contiguous_hanzi_run_with_boundaries(run_chars, lexical_neutral_tone).0
 }
 
 fn get_dictionary_candidates(ch: char, lexical_neutral_tone: bool) -> Vec<PolyphoneCandidateOption> {
+    let simp_ch = trad_to_simp_char(ch);
     let mut raw_list: Vec<&str> = Vec::new();
-    if let Some(poly) = get_polyphone_candidates(ch) {
+    if let Some(poly) = get_polyphone_candidates(simp_ch) {
         raw_list.extend_from_slice(poly);
     }
-    if let Some(&base_py) = get_builtin_hanzi_map(lexical_neutral_tone).get(&ch) {
+    if let Some(base_py) = lookup_builtin_hanzi_char(get_builtin_hanzi_map(lexical_neutral_tone), ch) {
         if !raw_list.contains(&base_py) {
             raw_list.insert(0, base_py);
         }
-    } else if ch == '〇' {
+    } else if simp_ch == '〇' {
         raw_list.push("ling2");
     }
 
@@ -679,6 +1085,46 @@ fn trim_non_alnum_pinyin_edges(s: &str) -> String {
     cleaned
 }
 
+pub(crate) fn is_mandarin_numeric_token(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let body = trimmed
+        .strip_suffix('%')
+        .or_else(|| trimmed.strip_suffix('％'))
+        .unwrap_or(trimmed);
+    let body = body
+        .strip_prefix('-')
+        .or_else(|| body.strip_prefix('−'))
+        .or_else(|| body.strip_prefix('+'))
+        .unwrap_or(body);
+    if is_arabic_decimal_or_int(body) {
+        return true;
+    }
+    // Time HH:MM
+    if let Some((hh, mm)) = body.split_once(':') {
+        if !hh.is_empty()
+            && hh.len() <= 2
+            && mm.len() == 2
+            && hh.bytes().all(|b| b.is_ascii_digit())
+            && mm.bytes().all(|b| b.is_ascii_digit())
+        {
+            if let (Ok(h), Ok(m)) = (hh.parse::<u64>(), mm.parse::<u64>()) {
+                return h <= 24 && m <= 59;
+            }
+        }
+    }
+    // Fraction A/B
+    if let Some((num_s, den_s)) = body.split_once('/') {
+        return !num_s.is_empty()
+            && !den_s.is_empty()
+            && num_s.bytes().all(|b| b.is_ascii_digit())
+            && den_s.bytes().all(|b| b.is_ascii_digit());
+    }
+    false
+}
+
 fn parse_non_hanzi_segment(
     segment: &str,
     out_items: &mut Vec<UtteranceResolvedItem>,
@@ -695,12 +1141,14 @@ fn parse_non_hanzi_segment(
             }
             let raw_tok = std::mem::take(buf);
 
-            if is_arabic_decimal_or_int(&raw_tok) {
+            if is_mandarin_numeric_token(&raw_tok) {
                 let is_year = is_at_segment_end
                     && next_hanzi == Some('年')
                     && raw_tok.len() == 4
                     && raw_tok.bytes().all(|b| b.is_ascii_digit());
-                let num_syls = convert_arabic_number_to_syllables(&raw_tok, is_year);
+                let next_hz = if is_at_segment_end { next_hanzi } else { None };
+                let num_syls =
+                    convert_arabic_number_to_syllables_with_next(&raw_tok, is_year, next_hz);
                 for ns in num_syls {
                     out.push(UtteranceResolvedItem {
                         index: -1,
@@ -732,7 +1180,13 @@ fn parse_non_hanzi_segment(
                         && s_idx + 1 == sub_parts.len()
                         && next_hanzi == Some('年')
                         && cleaned.len() == 4;
-                    let num_syls = convert_arabic_number_to_syllables(&cleaned, is_year);
+                    let next_hz = if is_at_segment_end && s_idx + 1 == sub_parts.len() {
+                        next_hanzi
+                    } else {
+                        None
+                    };
+                    let num_syls =
+                        convert_arabic_number_to_syllables_with_next(&cleaned, is_year, next_hz);
                     for ns in num_syls {
                         out.push(UtteranceResolvedItem {
                             index: -1,
@@ -788,11 +1242,45 @@ fn parse_non_hanzi_segment(
 
     for i in 0..chars.len() {
         let ch = chars[i];
+        // Decimal point inside number
         if ch == '.'
             && !token_buf.is_empty()
-            && token_buf.bytes().all(|b| b.is_ascii_digit())
+            && token_buf
+                .strip_prefix('-')
+                .or_else(|| token_buf.strip_prefix('−'))
+                .unwrap_or(&token_buf)
+                .bytes()
+                .all(|b| b.is_ascii_digit())
             && i + 1 < chars.len()
             && chars[i + 1].is_ascii_digit()
+        {
+            token_buf.push(ch);
+            continue;
+        }
+        // Fraction slash inside number (e.g. 1/3, 2/5)
+        if ch == '/'
+            && !token_buf.is_empty()
+            && token_buf
+                .strip_prefix('-')
+                .or_else(|| token_buf.strip_prefix('−'))
+                .unwrap_or(&token_buf)
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+            && i + 1 < chars.len()
+            && chars[i + 1].is_ascii_digit()
+        {
+            token_buf.push(ch);
+            continue;
+        }
+        // Time colon inside number (e.g. 3:30, 14:05)
+        if ch == ':'
+            && !token_buf.is_empty()
+            && token_buf.len() <= 2
+            && token_buf.bytes().all(|b| b.is_ascii_digit())
+            && i + 2 < chars.len()
+            && chars[i + 1].is_ascii_digit()
+            && chars[i + 2].is_ascii_digit()
+            && !chars.get(i + 3).map_or(false, |c| c.is_ascii_digit())
         {
             token_buf.push(ch);
             continue;
@@ -820,128 +1308,13 @@ fn parse_non_hanzi_segment(
     flush_token(&mut token_buf, true, out_items);
 }
 
-const LIANG4_NOUN_FIRST_CHARS: &[char] = &[
-    '轻', '重', '容', '能', '音', '流', '质', '数', '力', '产', '销', '热', '电', '雨', '分', '定',
-    '变', '微', '批', '海', '大', '高', '低', '小',
-];
-
-fn apply_compound_polyphone_fixups(items: &mut [UtteranceResolvedItem]) {
-    for i in 0..items.len().saturating_sub(1) {
-        if items[i].kind != UtteranceItemKind::Hanzi
-            || items[i + 1].kind != UtteranceItemKind::Hanzi
-        {
-            continue;
-        }
-        let prev_ch = items[i].char_str.chars().next().unwrap_or('\0');
-        if items[i + 1].char_str == "量"
-            && !items[i + 1].overridden
-            && LIANG4_NOUN_FIRST_CHARS.contains(&prev_ch)
-        {
-            items[i + 1].pinyin_num = "liang4".to_string();
-            items[i + 1].pinyin_marked = "liàng".to_string();
-            items[i + 1].default_num = "liang4".to_string();
-            if !items[i + 1].candidates.iter().any(|c| c.num == "liang4") {
-                items[i + 1].candidates.insert(
-                    0,
-                    PolyphoneCandidateOption {
-                        num: "liang4".to_string(),
-                        marked: "liàng".to_string(),
-                    },
-                );
-            }
-        }
-    }
+fn apply_compound_polyphone_fixups(_items: &mut [UtteranceResolvedItem]) {
+    // Unified inside `apply_hanzi_run_post_fixups` (called in `resolve_contiguous_hanzi_run_with_boundaries`).
 }
 
 fn apply_lexical_neutral_tones_to_items(items: &mut [UtteranceResolvedItem]) {
+    // Re-sync clause-final modal particles across multi-run pauses / user overrides
     let len = items.len();
-    for i in 0..len {
-        if i + 1 < len
-            && items[i].kind == UtteranceItemKind::Hanzi
-            && items[i + 1].kind == UtteranceItemKind::Hanzi
-            && !items[i + 1].overridden
-        {
-            let pair = format!("{}{}", items[i].char_str, items[i + 1].char_str);
-            if let Some((_, target_py)) = lookup_neutral_tone_word(&pair) {
-                if let Some(norm) = normalize_syllable(target_py, false) {
-                    items[i + 1].pinyin_num = norm.num.clone();
-                    items[i + 1].pinyin_marked = norm.marked.clone();
-                    items[i + 1].default_num = norm.num.clone();
-                    if !items[i + 1].candidates.iter().any(|c| c.num == norm.num) {
-                        items[i + 1].candidates.insert(
-                            0,
-                            PolyphoneCandidateOption {
-                                num: norm.num,
-                                marked: norm.marked,
-                            },
-                        );
-                    }
-                }
-            } else if (pair == "妈妈" || pair == "爸爸") && !items[i + 1].overridden {
-                let target_py = if pair == "妈妈" { "ma5" } else { "ba5" };
-                let marked = if pair == "妈妈" { "ma" } else { "ba" };
-                items[i + 1].pinyin_num = target_py.to_string();
-                items[i + 1].pinyin_marked = marked.to_string();
-                items[i + 1].default_num = target_py.to_string();
-            }
-        }
-
-        if i + 1 < len
-            && items[i].kind == UtteranceItemKind::Hanzi
-            && items[i + 1].kind == UtteranceItemKind::Hanzi
-            && items[i + 1].char_str == "儿"
-            && items[i].char_str != "儿"
-            && !items[i + 1].overridden
-        {
-            let pair = format!("{}{}", items[i].char_str, items[i + 1].char_str);
-            if !NON_ERHUA_DISYLLABLES.contains(&pair.as_str()) {
-                items[i + 1].pinyin_num = "er5".to_string();
-                items[i + 1].pinyin_marked = "er".to_string();
-                items[i + 1].default_num = "er5".to_string();
-            }
-        }
-
-        if i + 2 < len
-            && items[i].kind == UtteranceItemKind::Hanzi
-            && items[i + 1].kind == UtteranceItemKind::Hanzi
-            && items[i + 2].kind == UtteranceItemKind::Hanzi
-            && items[i + 1].char_str == "不"
-            && !items[i + 1].overridden
-        {
-            let tri = format!(
-                "{}{}{}",
-                items[i].char_str,
-                items[i + 1].char_str,
-                items[i + 2].char_str
-            );
-            if matches!(
-                tri.as_str(),
-                "看不见"
-                    | "听不见"
-                    | "对不起"
-                    | "来不及"
-                    | "差不多"
-                    | "了不起"
-                    | "说不定"
-                    | "买不起"
-            ) || items[i].char_str == items[i + 2].char_str
-            {
-                items[i + 1].pinyin_num = "bu5".to_string();
-                items[i + 1].pinyin_marked = "bu".to_string();
-                items[i + 1].default_num = "bu5".to_string();
-                if !items[i + 1].candidates.iter().any(|c| c.num == "bu5") {
-                    items[i + 1].candidates.insert(
-                        0,
-                        PolyphoneCandidateOption {
-                            num: "bu5".to_string(),
-                            marked: "bu".to_string(),
-                        },
-                    );
-                }
-            }
-        }
-    }
-
     let mut grp_start = 0;
     for idx in 0..=len {
         let is_end = idx == len || items[idx].kind == UtteranceItemKind::Pause;
@@ -953,11 +1326,13 @@ fn apply_lexical_neutral_tones_to_items(items: &mut [UtteranceResolvedItem]) {
                     && !last.overridden
                     && matches!(
                         last.char_str.as_str(),
-                        "呀" | "啊" | "吧" | "呢" | "吗" | "啦" | "嘛"
+                        "呀" | "啊" | "吧" | "呢" | "吗" | "啦" | "嘛" | "呐" | "咯" | "喽" | "呗"
                     )
                     && !last.pinyin_num.ends_with('5')
                 {
-                    let stem = last.pinyin_num.trim_end_matches(|c: char| ('0'..='5').contains(&c));
+                    let stem = last
+                        .pinyin_num
+                        .trim_end_matches(|c: char| ('0'..='5').contains(&c));
                     if !stem.is_empty() {
                         let marked = format_marked_pinyin(stem, 5);
                         let num = format!("{stem}5");
@@ -1146,9 +1521,7 @@ pub fn hanzi_to_pinyin(input: &str) -> String {
     if contains_hanzi(trimmed) {
         return resolve_utterance_input(trimmed, None, None).pinyin;
     }
-    if is_arabic_decimal_or_int(trimmed)
-        || (trimmed.starts_with('-') && is_arabic_decimal_or_int(&trimmed[1..]))
-    {
+    if is_mandarin_numeric_token(trimmed) {
         return convert_arabic_number_to_mandarin(trimmed);
     }
     let parsed = parse_pinyin_sequence(trimmed, true);
@@ -1226,7 +1599,7 @@ pub fn resolve_singing_hanzi_sequence(chars: &[String]) -> Vec<Option<String>> {
         if slots.is_empty() {
             return;
         }
-        let c_chars: Vec<char> = slots.iter().map(|s| s.ch).collect();
+        let c_chars: Vec<char> = slots.iter().map(|s| trad_to_simp_char(s.ch)).collect();
         let n = c_chars.len();
         let mut pinyins: Vec<String> = Vec::with_capacity(n);
         let mut unknown_flags = vec![false; n];
@@ -1236,7 +1609,7 @@ pub fn resolve_singing_hanzi_sequence(chars: &[String]) -> Vec<Option<String>> {
             if let Some(exp) = &slot.explicit_py {
                 pinyins.push(exp.clone());
                 locked[k] = true;
-            } else if let Some(&py) = singing_map.get(&slot.ch) {
+            } else if let Some(py) = lookup_builtin_hanzi_char(singing_map, slot.ch) {
                 pinyins.push(py.to_string());
             } else if slot.ch == '〇' {
                 pinyins.push("ling2".to_string());

@@ -1,9 +1,9 @@
-# klatt-lf-synth (v0.6.0)
+# klatt-lf-synth (v0.6.8)
 
 **Zero-Dependency Physical Vocal-Tract Speech & Singing Synthesizer — Unified Pure-Rust Monorepo for Python (PyPI) & JavaScript/TypeScript (npm/WASM)**  
 **零第三方依赖物理声道语音与歌唱合成器 —— 纯 Rust 统一单仓驱动 Python 零拷贝原生扩展与 JS/TS 单文件同步 WebAssembly 包**
 
-[![Version](https://img.shields.io/badge/version-0.6.0-blue.svg)](./Cargo.toml)
+[![Version](https://img.shields.io/badge/version-0.6.8-blue.svg)](./Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![Python: 3.11+ abi3](https://img.shields.io/badge/Python-3.11%2B%20abi3-3776AB.svg)](./crates/klatt-py)
 [![JavaScript: Single-File Sync ESM](https://img.shields.io/badge/ESM-Zero--Dep%20Sync%20WASM-F7DF1E.svg)](./crates/klatt-wasm)
@@ -12,7 +12,7 @@
 
 ## English
 
-`klatt-lf-synth` v0.6.0 unifies the entire physical vocal-tract speech and singing synthesis stack into a **single zero-third-party-dependency Rust workspace (`klatt-core`)**, simultaneously targeting:
+`klatt-lf-synth` v0.6.8 unifies the entire physical vocal-tract speech and singing synthesis stack into a **single zero-third-party-dependency Rust workspace (`klatt-core`)**, simultaneously targeting:
 
 1. **Python (`pip install klatt-lf-synth` — `crates/klatt-py`)**: Prebuilt `abi3-py311` native Wheel with **zero `Requires-Dist` runtime dependencies**, **GIL-free multi-threaded synthesis**, and a **PEP 3118 zero-copy `AudioSamples` buffer** (`memoryview(res.pcm)` in the standard library and zero-copy `np.asarray(res.pcm)` in NumPy sharing the exact same memory address).
 2. **JavaScript / TypeScript (`npm install klatt-lf-synth` — `crates/klatt-wasm`)**: **Zero-dependency single-file synchronous ESM (`dist/index.js` + `dist/index.d.ts`)** with Base64-inlined `wasm-opt -Oz` WebAssembly and lazy `initSync()` initialization—no `await init()`, no bundler WASM plugins, and native `Float32Array` PCM + `Uint8Array` WAV outputs across Node.js, Browsers, Vite, Next.js, Deno, and Bun.
@@ -224,7 +224,7 @@ npm test        # runs node --test ./test/*.test.mjs
 
 ## 中文说明
 
-`klatt-lf-synth` v0.6.0 将完整的物理声道语音与歌唱合成技术栈统一重构为**单一零第三方依赖的纯 Rust 工作区（`klatt-core`）**，一套核心代码同时编译交付两大生态：
+`klatt-lf-synth` v0.6.8 将完整的物理声道语音与歌唱合成技术栈统一重构为**单一零第三方依赖的纯 Rust 工作区（`klatt-core`）**，一套核心代码同时编译交付两大生态：
 
 1. **Python 原生包（`pip install klatt-lf-synth` —— `crates/klatt-py`）**：基于 PyO3 `abi3-py311` 构建的**零外部依赖（零 `Requires-Dist`）**预编译 Wheel，内置 **PEP 3118 零拷贝 `AudioSamples` 缓冲协议**（标准库 `memoryview(res.pcm)` 即开即用，安装 NumPy 时 `np.asarray(res.pcm)` 直接零拷贝共享同一块 Rust 内存地址），并在合成期间完全释放 GIL 支持 Python 多线程真并发渲染。
 2. **JavaScript / TypeScript 单文件包（`npm install klatt-lf-synth` —— `crates/klatt-wasm`）**：基于 `wasm-bindgen` + Binaryen `wasm-opt -Oz` 瘦身并将 `.wasm` Base64 内联封装的**零依赖单文件同步 ESM（`dist/index.js` + `dist/index.d.ts`）**。内部通过懒加载 `ensureInit()` 自动执行 `initSync()`，在 Node.js、浏览器、Vite、Next.js、Deno 与 Bun 中**无需任何 `await init()`、无需任何打包器 WASM 插件**，一行 `import { speak, sing } from 'klatt-lf-synth'` 即可同步返回原生 `Float32Array` 波形与 `Uint8Array` WAV 字节流。

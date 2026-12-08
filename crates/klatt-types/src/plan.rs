@@ -88,6 +88,35 @@ impl PhoneticsPrinciples {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SpanProsodyContext {
+    pub is_clause_initial: bool,
+    pub is_clause_final: bool,
+    pub declination_offset_st: f64,
+    pub in_question: bool,
+    pub is_wh_question: bool,
+}
+
+impl Default for SpanProsodyContext {
+    fn default() -> Self {
+        Self::standalone()
+    }
+}
+
+impl SpanProsodyContext {
+    #[inline]
+    pub const fn standalone() -> Self {
+        Self {
+            is_clause_initial: true,
+            is_clause_final: true,
+            declination_offset_st: 0.0,
+            in_question: false,
+            is_wh_question: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SynthesisKnot {
@@ -128,6 +157,32 @@ pub struct SynthesisKnot {
     pub bw3: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bw4: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breathy_ah: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nas_pole_hz: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nas_zero_bw: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nas_pole2_hz: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nas_zero2_hz: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nas_zero_direct: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lat_zero_hz: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lat_pole_hz: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub f5: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bw5: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oq_override: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creak_irregularity: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subharmonic_mix: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -135,6 +190,12 @@ pub struct SynthesisKnot {
 pub struct StopClosureInterval {
     pub start: f64,
     pub end: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade_in_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade_out_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atten_db: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -220,6 +281,20 @@ pub struct ConsonantDescriptor {
     pub amp_rel: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voice_mod: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transient_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak3: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bw3: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub w3: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trill_mod_hz: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trill_mod_depth: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implosive_crescendo_db: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

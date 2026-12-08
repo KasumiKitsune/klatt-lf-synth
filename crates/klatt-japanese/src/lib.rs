@@ -1,6 +1,7 @@
 //! `klatt-japanese` — Japanese Phonetics Frontend for `klatt-lf-synth`.
 
 pub mod acoustic_tables;
+pub mod analyzer;
 pub mod compiler;
 pub mod lexicon;
 pub(crate) mod lexicon_tables;
@@ -12,6 +13,10 @@ pub use acoustic_tables::{
     japanese_consonant_spec_female, japanese_vowel_formant, japanese_vowel_formant_by_gender,
     japanese_vowel_formant_male, select_consonant_spec_key, select_vowel_key,
     CONSONANT_SPECS_FEMALE_ENTRIES, FEMALE_VOWEL_FORMANTS, MALE_VOWEL_FORMANTS,
+};
+pub use analyzer::{
+    clear_japanese_dict, has_japanese_dict, is_jpreprocess_enabled, load_japanese_dict_bytes,
+    load_japanese_dict_dir, pack_japanese_dict_dir,
 };
 pub use compiler::{
     compile_japanese_utterance, compile_utterance, try_compile_japanese_utterance,

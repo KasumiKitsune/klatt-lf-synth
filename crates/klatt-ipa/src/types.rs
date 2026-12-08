@@ -1,4 +1,6 @@
-use klatt_types::{GroundTruth, PhoneticsVoice, SynthesisPlan, VowelFormantShift};
+use klatt_types::{
+    GroundTruth, PhoneticsVoice, SpanProsodyContext, SynthesisPlan, VowelFormantShift,
+};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
@@ -25,6 +27,20 @@ pub const DEFAULT_IPA_MODIFIERS: IpaSegmentModifiers = IpaSegmentModifiers {
     advanced: false,
     retracted: false,
     length_mul: 1.0,
+    ejective: false,
+    nasal_release: false,
+    lateral_release: false,
+    raised: false,
+    lowered: false,
+    more_rounded: false,
+    less_rounded: false,
+    mid_centralized: false,
+    atr: false,
+    rtr: false,
+    apical: false,
+    laminal: false,
+    linguolabial: false,
+    voiced_override: false,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -308,6 +324,34 @@ pub struct IpaSegmentModifiers {
     pub advanced: bool,
     pub retracted: bool,
     pub length_mul: f64,
+    #[serde(default)]
+    pub ejective: bool,
+    #[serde(default)]
+    pub nasal_release: bool,
+    #[serde(default)]
+    pub lateral_release: bool,
+    #[serde(default)]
+    pub raised: bool,
+    #[serde(default)]
+    pub lowered: bool,
+    #[serde(default)]
+    pub more_rounded: bool,
+    #[serde(default)]
+    pub less_rounded: bool,
+    #[serde(default)]
+    pub mid_centralized: bool,
+    #[serde(default)]
+    pub atr: bool,
+    #[serde(default)]
+    pub rtr: bool,
+    #[serde(default)]
+    pub apical: bool,
+    #[serde(default)]
+    pub laminal: bool,
+    #[serde(default)]
+    pub linguolabial: bool,
+    #[serde(default)]
+    pub voiced_override: bool,
 }
 
 impl Default for IpaSegmentModifiers {
@@ -412,6 +456,8 @@ pub struct IpaCompileOverrides {
     pub declination: Option<bool>,
     pub sandhi_mode: Option<IpaSandhiMode>,
     pub formant_shift: Option<VowelFormantShift>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prosody_context: Option<SpanProsodyContext>,
 }
 
 impl IpaCompileOverrides {
@@ -522,6 +568,8 @@ pub struct IpaProsodyOptions {
     pub tone_range_st: Option<f64>,
     pub declination: Option<bool>,
     pub sandhi_mode: Option<IpaSandhiMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prosody_context: Option<SpanProsodyContext>,
 }
 
 impl Default for IpaProsodyOptions {
@@ -531,6 +579,7 @@ impl Default for IpaProsodyOptions {
             tone_range_st: None,
             declination: None,
             sandhi_mode: None,
+            prosody_context: None,
         }
     }
 }
@@ -557,6 +606,14 @@ pub struct IpaVowelAcousticTarget {
     pub ah_min: f64,
     pub creak_min: f64,
     pub duration_mul: f64,
+    #[serde(default)]
+    pub breathy_ah: f64,
+    #[serde(default)]
+    pub nas_zero_direct: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nas_pole2_hz: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nas_zero2_hz: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -609,6 +666,32 @@ pub struct IpaConsonantAcousticSpec {
     pub lp_stages: u32,
     pub soft_lp_hz: f64,
     pub step_mix: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lat_zero_hz: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lat_pole_hz: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transient_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak3: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bw3: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub w3: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trill_mod_hz: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trill_mod_depth: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implosive_crescendo_db: Option<f64>,
+    #[serde(default)]
+    pub breathy_ah: f64,
+    #[serde(default)]
+    pub ejective: bool,
+    #[serde(default)]
+    pub nasal_release: bool,
+    #[serde(default)]
+    pub lateral_release: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

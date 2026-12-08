@@ -4,9 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+en-cmudict-full = ["dep:cmudict-fast"]
+
 [dependencies]
 klatt-types.workspace = true
 serde.workspace = true
+cmudict-fast = { version = "0.8", optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true

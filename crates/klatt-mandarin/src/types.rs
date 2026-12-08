@@ -1,4 +1,4 @@
-use klatt_types::{GroundTruth, PhoneticsVoice, SynthesisPlan, VowelFormantShift};
+use klatt_types::{GroundTruth, PhoneticsVoice, SpanProsodyContext, SynthesisPlan, VowelFormantShift};
 use serde::{Deserialize, Serialize};
 
 pub type FormantTuple = [f64; 4];
@@ -183,6 +183,8 @@ pub struct ParsedPinyinToken {
     pub downstep_level: Option<i32>,
     #[serde(default, skip_serializing)]
     pub overridden: bool,
+    #[serde(default, skip_serializing)]
+    pub word_final: bool,
 }
 
 impl ParsedPinyinToken {
@@ -206,6 +208,7 @@ impl ParsedPinyinToken {
             phrase_pos: None,
             downstep_level: None,
             overridden: false,
+            word_final: false,
         }
     }
 }
@@ -273,6 +276,8 @@ pub struct MandarinCompileOverrides {
     pub noise_floor_db: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seed: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prosody_context: Option<SpanProsodyContext>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

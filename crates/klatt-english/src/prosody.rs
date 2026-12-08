@@ -372,11 +372,16 @@ pub fn eval_english_pitch_contour(
             tilt_db = if is_reduced_vowel { 3.35 } else { 2.75 };
         }
     } else if syl.is_nuclear {
+        let non_init_tame = if syl.is_span_non_initial && accent_rank == 0 {
+            -0.35
+        } else {
+            0.0
+        };
         let nuclear_base = if accent_rank == 0 {
             if clause_is_wh {
-                2.45
+                2.45 + non_init_tame
             } else {
-                2.10
+                2.10 + non_init_tame
             }
         } else if clause_is_wh {
             1.52
@@ -384,7 +389,13 @@ pub fn eval_english_pitch_contour(
             (2.08 - 0.16 * (accent_rank as f64)).max(1.58)
         };
 
-        if !is_major_boundary {
+        if syl.suppress_final_boundary {
+            // Code-switched medial span end: smooth neutral H* arch without L-L% drop or fake comma H- rise
+            st = eval_skewed_arch(cu, nuclear_base - 0.45, nuclear_base + 0.36, -0.18, 0.36);
+            rd_mod = -0.02 + 0.02 * cu;
+            tilt_db = eval_skewed_arch(cu, -1.85, -2.35, 0.35, 0.36);
+            creak = 0.0;
+        } else if !is_major_boundary {
             if syl.is_phrase_final || !has_post_nuclear_tail {
                 let peak_u = if has_voiceless_coda { 0.18 } else { 0.24 };
                 let dip_u = if has_voiceless_coda { 0.48 } else { 0.56 };
@@ -426,7 +437,13 @@ pub fn eval_english_pitch_contour(
                 tilt_db = smooth_cosine_interp(3.65, 4.75, t_frac);
             }
             rd_mod = -0.02 + 0.05 * cu;
-            creak = 0.0;
+            // L-L% declarative phrase-final creak (engages smoothly on low falling tail)
+            creak = if cu > 0.55 {
+                let c_frac = ((cu - 0.55) / 0.45).clamp(0.0, 1.0);
+                smooth_cosine_interp(0.0, 0.15, c_frac)
+            } else {
+                0.0
+            };
         } else {
             st = eval_skewed_arch(cu, nuclear_base - 0.65, nuclear_base + 0.58, -0.35, 0.34);
             rd_mod = -0.03 + 0.04 * cu;
@@ -436,7 +453,17 @@ pub fn eval_english_pitch_contour(
         let p_count = syl.post_nuclear_count.max(1);
         let p_idx = syl.post_nuclear_idx;
 
-        if !is_major_boundary {
+        if syl.suppress_final_boundary {
+            // Code-switched medial span post-nuclear syllables stay level/gently falling without L-L% plunge or creak
+            let p_count_f = p_count as f64;
+            let p_idx_f = p_idx as f64;
+            let seg_start = -0.15 - (0.35 * p_idx_f) / p_count_f;
+            let seg_end = -0.15 - (0.35 * (p_idx_f + 1.0)) / p_count_f;
+            st = smooth_cosine_interp(seg_start, seg_end, cu);
+            tilt_db = smooth_cosine_interp(1.65, 2.25, cu);
+            rd_mod = 0.01 + 0.015 * cu;
+            creak = 0.0;
+        } else if !is_major_boundary {
             let lift_span = if has_voiceless_coda { 0.76 } else { 0.86 };
             if p_count == 1 {
                 st = smooth_cosine_interp(-0.35, 0.92, (cu / lift_span).min(1.0));
@@ -472,14 +499,35 @@ pub fn eval_english_pitch_contour(
             let t_seg1 = tilt_top + ((tilt_bottom - tilt_top) * (p_idx_f + 1.0)) / p_count_f;
             tilt_db = smooth_cosine_interp(t_seg0, t_seg1, cu);
             rd_mod = 0.02 + 0.03 * cu;
-            creak = 0.0;
+            // L-L% declarative phrase-final creak on post-nuclear tail
+            creak = if syl.is_phrase_final && cu > 0.45 {
+                let c_frac = ((cu - 0.45) / 0.55).clamp(0.0, 1.0);
+                smooth_cosine_interp(0.0, 0.16, c_frac)
+            } else {
+                0.0
+            };
         }
+    } else if syl.is_alt_choice_rise && syl.stress == 1 {
+        // Alternative-question first choice ("Coffee↑ or tea↓?"): clear H* H- rise
+        st = smooth_cosine_interp(0.35, 3.15, cu.powf(0.85));
+        rd_mod = -0.02;
+        tilt_db = smooth_cosine_interp(-1.40, -2.35, cu);
+    } else if syl.is_alt_choice_rise && syl.stress == 0 && accent_rank >= 1 {
+        // Post-accent unstressed syllable of first choice ("Cof-fee↑ or tea?") continues rising
+        st = smooth_cosine_interp(2.35, 3.65, cu);
+        rd_mod = -0.01;
+        tilt_db = smooth_cosine_interp(-1.20, -1.90, cu);
     } else if syl.stress == 1 && !syl.is_medial_weak_prep {
         let is_initial_wh_focus = clause_is_wh && accent_rank == 0;
+        let non_init_tame = if syl.is_span_non_initial && accent_rank == 0 {
+            -0.35
+        } else {
+            0.0
+        };
         let head_base = if is_initial_wh_focus {
-            2.72
+            2.72 + non_init_tame
         } else if accent_rank == 0 {
-            2.06
+            2.06 + non_init_tame
         } else {
             1.36 + 0.68 * 0.74_f64.powi(accent_rank as i32)
         };
@@ -540,7 +588,7 @@ pub fn eval_english_pitch_contour(
         tilt_db = (if is_reduced_vowel { 3.50 } else { 2.85 }) + 0.45 * (PI * global_u).sin();
     }
 
-    let mut out_st = st + decl;
+    let mut out_st = st + decl + syl.span_declination_offset_st;
     let carry_span = if is_connected { 0.20 } else { 0.16 };
     let carry_w = if is_connected { 0.22 } else { 0.18 };
     if let Some(prev_st) = prev_end_st {
@@ -580,6 +628,8 @@ pub fn eval_english_subglottal_arch(
         .clamp(0.0, 1.0);
     let end_target = if syl.clause_is_yes_no {
         0.99
+    } else if syl.suppress_final_boundary {
+        0.96
     } else if syl.is_major_boundary {
         0.84
     } else {
@@ -612,11 +662,12 @@ pub fn eval_english_subglottal_arch(
 
     let gain_mul = (breath_arch * role_gain).clamp(0.74, 1.10);
     let effort_db = 20.0 * gain_mul.max(0.65).log10();
-    let tail_exhale = if !syl.clause_is_yes_no && syl.is_major_boundary && u_phr > 0.70 {
-        smooth_cosine_interp(0.0, 1.0, (u_phr - 0.70) / 0.30)
-    } else {
-        0.0
-    };
+    let tail_exhale =
+        if !syl.clause_is_yes_no && !syl.suppress_final_boundary && syl.is_major_boundary && u_phr > 0.70 {
+            smooth_cosine_interp(0.0, 1.0, (u_phr - 0.70) / 0.30)
+        } else {
+            0.0
+        };
 
     let tilt_delta_db =
         (-0.48 * effort_db + 0.92 * tail_exhale + role_tilt_bias).clamp(-0.65, 1.75);

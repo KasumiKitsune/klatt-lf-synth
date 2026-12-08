@@ -1,5 +1,5 @@
 /**
- * klatt-lf-synth v0.6.0 — Browser WebAudio Playback Runtime & Async Synthesis Declarations
+ * klatt-lf-synth v0.6.8 — Browser WebAudio Playback Runtime & Async Synthesis Declarations
  */
 
 export * from './index.js';

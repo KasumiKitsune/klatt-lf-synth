@@ -4,9 +4,29 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+jpreprocess = [
+    "dep:jpreprocess",
+    "dep:jpreprocess-core",
+    "dep:jpreprocess-dictionary",
+    "dep:jpreprocess-njd",
+    "dep:lindera-dictionary",
+    "dep:rkyv",
+    "dep:serde_json",
+]
+jpreprocess-embedded = ["jpreprocess", "jpreprocess/naist-jdic"]
+
 [dependencies]
 klatt-types.workspace = true
 serde.workspace = true
+jpreprocess = { version = "0.15", default-features = false, features = ["tokenizer"], optional = true }
+jpreprocess-core = { version = "0.15", optional = true }
+jpreprocess-dictionary = { version = "0.15", optional = true }
+jpreprocess-njd = { version = "0.15", optional = true }
+lindera-dictionary = { version = "~3.0.7", default-features = false, optional = true }
+rkyv = { version = "0.8", optional = true }
+serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true

@@ -947,6 +947,7 @@ fn gate_3_singing_flutter_continuity_safety_and_over_40x_realtime_throughput() {
             stop_closures: vec![StopClosureInterval {
                 start: 0.01,
                 end: 0.045,
+                ..Default::default()
             }],
             consonants: vec![
                 ConsonantDescriptor {
@@ -1077,6 +1078,7 @@ fn gate_3_singing_flutter_continuity_safety_and_over_40x_realtime_throughput() {
             bench_closures.push(StopClosureInterval {
                 start: t0 + 0.005,
                 end: t0 + 0.042,
+                ..Default::default()
             });
             bench_consonants.push(ConsonantDescriptor {
                 kind: Some("burst".to_string()),
@@ -1451,4 +1453,220 @@ fn gate_4_anti_vocoder_mechanics_affricates_ambient_and_persona_ordering() {
     };
     let diff_db = 20.0 * (rms_head(&s_amb.pcm) / rms_head(&s_quiet.pcm).max(1e-12)).log10();
     assert!(diff_db > 10.0);
+}
+
+#[test]
+fn test_p1_full_ipa_dsp_primitives() {
+    let sr = 24000u32;
+
+    // 1. Widened LF Rd [0.35, 3.0] produces valid finite cycle params
+    let lf_stiff = klatt_dsp::solve_lf_cycle_params(0.38);
+    let lf_breathy = klatt_dsp::solve_lf_cycle_params(2.85);
+    assert!(lf_stiff.te < lf_breathy.te);
+    assert!(lf_stiff.ta < lf_breathy.ta);
+
+    // 2. Breathy_ah bypasses modal adduct_gate and injects real breathiness
+    let make_vowel = |breathy_ah: Option<f64>, rd: f64, creak: f64| SynthesisPlan {
+        duration: 0.30,
+        voice: PhoneticsVoice::Female,
+        f0_ref: 210.0,
+        vt_scale: 1.0,
+        seed: 42,
+        knots: vec![
+            SynthesisKnot {
+                t: 0.0,
+                f0: Some(210.0),
+                av: Some(0.0),
+                rd: Some(rd),
+                f1: Some(800.0),
+                f2: Some(1400.0),
+                f3: Some(2900.0),
+                f4: Some(4000.0),
+                ..Default::default()
+            },
+            SynthesisKnot {
+                t: 0.04,
+                f0: Some(210.0),
+                av: Some(0.86),
+                rd: Some(rd),
+                breathy_ah,
+                creak: Some(creak),
+                creak_irregularity: if creak > 0.0 { Some(0.6) } else { None },
+                subharmonic_mix: if creak > 0.0 { Some(0.5) } else { None },
+                f1: Some(800.0),
+                f2: Some(1400.0),
+                f3: Some(2900.0),
+                f4: Some(4000.0),
+                ..Default::default()
+            },
+            SynthesisKnot {
+                t: 0.26,
+                f0: Some(205.0),
+                av: Some(0.84),
+                rd: Some(rd),
+                breathy_ah,
+                creak: Some(creak),
+                creak_irregularity: if creak > 0.0 { Some(0.6) } else { None },
+                subharmonic_mix: if creak > 0.0 { Some(0.5) } else { None },
+                f1: Some(800.0),
+                f2: Some(1400.0),
+                f3: Some(2900.0),
+                f4: Some(4000.0),
+                ..Default::default()
+            },
+            SynthesisKnot {
+                t: 0.30,
+                f0: Some(200.0),
+                av: Some(0.0),
+                rd: Some(rd),
+                f1: Some(800.0),
+                f2: Some(1400.0),
+                f3: Some(2900.0),
+                f4: Some(4000.0),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+
+    let modal_out = synthesize_from_plan(
+        &make_vowel(None, 0.95, 0.0),
+        Some(&SynthesizePlanOptions { sample_rate: Some(sr), ..Default::default() }),
+    );
+    let breathy_out = synthesize_from_plan(
+        &make_vowel(Some(0.45), 1.75, 0.0),
+        Some(&SynthesizePlanOptions { sample_rate: Some(sr), ..Default::default() }),
+    );
+    let creaky_out = synthesize_from_plan(
+        &make_vowel(None, 0.72, 0.55),
+        Some(&SynthesizePlanOptions { sample_rate: Some(sr), ..Default::default() }),
+    );
+    assert!(modal_out.pcm.iter().all(|v| v.is_finite()));
+    assert!(breathy_out.pcm.iter().all(|v| v.is_finite()));
+    assert!(creaky_out.pcm.iter().all(|v| v.is_finite()));
+    assert!(modal_out.pcm != breathy_out.pcm);
+    assert!(modal_out.pcm != creaky_out.pcm);
+
+    // 3. Fast tap closure mask honors custom fade_in_ms/fade_out_ms/atten_db
+    let fast_att = klatt_dsp::build_closure_atten_db(
+        &[StopClosureInterval {
+            start: 0.050,
+            end: 0.060,
+            fade_in_ms: Some(1.5),
+            fade_out_ms: Some(1.5),
+            atten_db: Some(-24.0),
+        }],
+        (0.12 * sr as f64) as usize,
+        sr,
+    );
+    let mid_idx = (0.055 * sr as f64) as usize;
+    assert!((fast_att[mid_idx] - (-24.0)).abs() < 1e-6);
+
+    // 4. Direct nasal/lateral pole-zero + click/ejective/implosive + trill AM + peak3
+    let exotic_plan = SynthesisPlan {
+        duration: 0.45,
+        voice: PhoneticsVoice::Female,
+        f0_ref: 215.0,
+        vt_scale: 1.0,
+        seed: 77,
+        knots: vec![
+            SynthesisKnot {
+                t: 0.0,
+                f0: Some(215.0),
+                av: Some(0.0),
+                f1: Some(500.0),
+                f2: Some(1500.0),
+                f3: Some(2700.0),
+                f4: Some(3900.0),
+                ..Default::default()
+            },
+            SynthesisKnot {
+                t: 0.08,
+                f0: Some(215.0),
+                av: Some(0.84),
+                w_nas: Some(0.45),
+                nas_zero_hz: Some(1050.0),
+                nas_pole_hz: Some(290.0),
+                nas_zero_direct: Some(true),
+                nas_pole2_hz: Some(1150.0),
+                nas_zero2_hz: Some(1800.0),
+                w_lat: Some(0.5),
+                lat_zero_hz: Some(1650.0),
+                lat_pole_hz: Some(2450.0),
+                f1: Some(640.0),
+                f2: Some(1150.0),
+                f3: Some(2680.0),
+                f4: Some(3920.0),
+                f5: Some(4850.0),
+                bw5: Some(320.0),
+                ..Default::default()
+            },
+            SynthesisKnot {
+                t: 0.40,
+                f0: Some(200.0),
+                av: Some(0.80),
+                f1: Some(640.0),
+                f2: Some(1150.0),
+                f3: Some(2680.0),
+                f4: Some(3920.0),
+                ..Default::default()
+            },
+            SynthesisKnot {
+                t: 0.45,
+                f0: Some(195.0),
+                av: Some(0.0),
+                f1: Some(640.0),
+                f2: Some(1150.0),
+                f3: Some(2680.0),
+                f4: Some(3920.0),
+                ..Default::default()
+            },
+        ],
+        stop_closures: vec![StopClosureInterval {
+            start: 0.01,
+            end: 0.05,
+            ..Default::default()
+        }],
+        consonants: vec![
+            ConsonantDescriptor {
+                kind: Some("burst".to_string()),
+                transient_mode: Some("click".to_string()),
+                start: 0.050,
+                end: 0.060,
+                bp_low: Some(800.0),
+                bp_high: Some(7200.0),
+                peak1: Some(2200.0),
+                peak2: Some(4200.0),
+                peak3: Some(6200.0),
+                w3: Some(0.24),
+                burst_peak_mul: Some(4.8),
+                amp_rel: Some(0.62),
+                ..Default::default()
+            },
+            ConsonantDescriptor {
+                kind: Some("fricative".to_string()),
+                start: 0.20,
+                end: 0.30,
+                bp_low: Some(650.0),
+                bp_high: Some(3800.0),
+                peak1: Some(1150.0),
+                peak2: Some(2400.0),
+                peak3: Some(3400.0),
+                trill_mod_hz: Some(28.0),
+                trill_mod_depth: Some(0.55),
+                amp_rel: Some(0.14),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let ex_out = synthesize_from_plan(
+        &exotic_plan,
+        Some(&SynthesizePlanOptions { sample_rate: Some(sr), ..Default::default() }),
+    );
+    assert!(ex_out.pcm.iter().all(|v| v.is_finite()));
+    let click_peak = ex_out.pcm[(0.048 * sr as f64) as usize..(0.068 * sr as f64) as usize]
+        .iter()
+        .fold(0.0_f32, |a, &b| a.max(b.abs()));
+    assert!(click_peak > 0.25, "click peak too weak: {click_peak}");
 }

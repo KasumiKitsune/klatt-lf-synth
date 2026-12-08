@@ -11,11 +11,15 @@ use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use klatt_core::{
-    SingOptions, SingToWavOptions, SingingScoreInput, SynthesizeIpaOptions,
-    SynthesizeIpaToWavOptions, SynthesizeOptions, SynthesizeToWavOptions, VocalScore,
-    ALL_PHONETICS_LANGUAGES,
+    IpaCompileOverrides, JapaneseLexiconResult, MultilingualCompileOverrides, SingOptions,
+    SingToWavOptions, SingingScoreInput, SynthesizeIpaOptions, SynthesizeIpaToWavOptions,
+    SynthesizeOptions, SynthesizeToWavOptions, VocalScore, ALL_PHONETICS_LANGUAGES,
 };
-use klatt_types::{ExtractVoicePrintOptions, WavEncodeOptions, SUPPORTED_VOICES};
+use klatt_types::{
+    ExtractVoicePrintOptions, GroundTruth, SingingGroundTruth, SynthesisOutput, SynthesisPlan,
+    SynthesizePlanOptions, TextGridExportOptions, TsvExportOptions, WavEncodeOptions,
+    SUPPORTED_VOICES,
+};
 use pyo3::exceptions::{PyIndexError, PyTypeError, PyValueError};
 use pyo3::ffi;
 use pyo3::gc::PyVisit;
@@ -644,6 +648,60 @@ impl SingWavResult {
     }
 }
 
+/// Low-level DSP synthesis output returned by `synthesize_from_plan()`.
+#[pyclass(frozen, module = "klatt_lf_synth")]
+pub struct PlanSynthResult {
+    #[pyo3(get)]
+    pub pcm: Py<AudioSamples>,
+    #[pyo3(get)]
+    pub sample_rate: u32,
+    #[pyo3(get)]
+    pub duration: f64,
+    curves: LazyCurvesDict,
+}
+
+impl PlanSynthResult {
+    fn from_output(py: Python<'_>, out: SynthesisOutput) -> PyResult<Self> {
+        Ok(Self {
+            pcm: Py::new(py, AudioSamples::from_vec(out.pcm))?,
+            sample_rate: out.sample_rate,
+            duration: out.duration,
+            curves: LazyCurvesDict::new(out.curves),
+        })
+    }
+}
+
+#[pymethods]
+impl PlanSynthResult {
+    #[getter]
+    pub fn curves<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        self.curves.get(py)
+    }
+
+    pub fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let d = PyDict::new(py);
+        d.set_item("pcm", self.pcm.bind(py))?;
+        d.set_item("sample_rate", self.sample_rate)?;
+        d.set_item("duration", self.duration)?;
+        d.set_item("curves", self.curves.get(py)?)?;
+        Ok(d)
+    }
+
+    pub fn __repr__(&self, py: Python<'_>) -> String {
+        let n = self.pcm.bind(py).get().__len__();
+        format!(
+            "PlanSynthResult(samples={}, sample_rate={}, duration={:.3}s)",
+            n, self.sample_rate, self.duration
+        )
+    }
+
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(&self.pcm)?;
+        self.curves.traverse(&visit)?;
+        Ok(())
+    }
+}
+
 // ============================================================================
 // 3. Pythonic Top-Level Synthesis, Singing, VoicePrint & Utility Functions
 // ============================================================================
@@ -1247,6 +1305,234 @@ pub fn singing_presets<'py>(py: Python<'py>, lang: Option<&str>) -> PyResult<Bou
     serialize_to_pylist(py, items)
 }
 
+/// Synthesize mono `float32` PCM directly from a pre-compiled `SynthesisPlan` dictionary.
+#[pyfunction]
+#[pyo3(signature = (
+    plan,
+    options = None,
+    *,
+    sample_rate = None,
+    oversample = None,
+    is_singing = None,
+    voice_print = None,
+    voice_slice = None,
+    **kwargs
+))]
+#[allow(clippy::too_many_arguments)]
+pub fn synthesize_from_plan(
+    py: Python<'_>,
+    plan: &Bound<'_, PyDict>,
+    options: Option<&Bound<'_, PyDict>>,
+    sample_rate: Option<&Bound<'_, PyAny>>,
+    oversample: Option<&Bound<'_, PyAny>>,
+    is_singing: Option<&Bound<'_, PyAny>>,
+    voice_print: Option<&Bound<'_, PyAny>>,
+    voice_slice: Option<&Bound<'_, PyAny>>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<PlanSynthResult> {
+    let plan_val = py_to_json_value(py, plan.as_any(), true)?;
+    let plan_struct: SynthesisPlan = serde_json::from_value(plan_val)
+        .map_err(|e| PyValueError::new_err(format!("Invalid SynthesisPlan dictionary: {e}")))?;
+    let explicit = [
+        ("sampleRate", sample_rate),
+        ("oversample", oversample),
+        ("isSinging", is_singing),
+        ("voicePrint", voice_print),
+        ("voiceSlice", voice_slice),
+    ];
+    let opts: Option<SynthesizePlanOptions> =
+        deserialize_merged_options(py, options, &explicit, kwargs)?;
+    let rendered = py.allow_threads(move || {
+        klatt_core::synthesize_from_plan(&plan_struct, opts.as_ref())
+    });
+    PlanSynthResult::from_output(py, rendered)
+}
+
+/// Compile any Mandarin, Japanese, English, universal IPA/X-SAMPA, or inline code-switched utterance
+/// into a `{plan, groundTruth, tokens, meta}` dictionary without rendering PCM audio.
+#[pyfunction]
+#[pyo3(signature = (
+    text,
+    options = None,
+    *,
+    lang = None,
+    voice = None,
+    speed = None,
+    **kwargs
+))]
+pub fn compile_multilingual_utterance<'py>(
+    py: Python<'py>,
+    text: &str,
+    options: Option<&Bound<'py, PyDict>>,
+    lang: Option<&Bound<'py, PyAny>>,
+    voice: Option<&Bound<'py, PyAny>>,
+    speed: Option<&Bound<'py, PyAny>>,
+    kwargs: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let explicit = [("lang", lang), ("voice", voice), ("speed", speed)];
+    let ov: Option<MultilingualCompileOverrides> =
+        deserialize_merged_options(py, options, &explicit, kwargs)?;
+    let text_owned = text.to_owned();
+    let compiled = py
+        .allow_threads(move || klatt_core::compile_multilingual_utterance(&text_owned, ov.as_ref()))
+        .map_err(PyValueError::new_err)?;
+    serialize_to_pydict(py, &compiled)
+}
+
+/// Compile universal tonal IPA / X-SAMPA directly into `{plan, groundTruth, tokens, meta}`.
+#[pyfunction]
+#[pyo3(signature = (
+    ipa_text,
+    options = None,
+    *,
+    format = None,
+    voice = None,
+    f0 = None,
+    vt_scale = None,
+    speed = None,
+    **kwargs
+))]
+#[allow(clippy::too_many_arguments)]
+pub fn compile_ipa_utterance<'py>(
+    py: Python<'py>,
+    ipa_text: &str,
+    options: Option<&Bound<'py, PyDict>>,
+    format: Option<&Bound<'py, PyAny>>,
+    voice: Option<&Bound<'py, PyAny>>,
+    f0: Option<&Bound<'py, PyAny>>,
+    vt_scale: Option<&Bound<'py, PyAny>>,
+    speed: Option<&Bound<'py, PyAny>>,
+    kwargs: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let explicit = [
+        ("format", format),
+        ("voice", voice),
+        ("f0", f0),
+        ("vtScale", vt_scale),
+        ("speed", speed),
+    ];
+    let ov: Option<IpaCompileOverrides> =
+        deserialize_merged_options(py, options, &explicit, kwargs)?;
+    let ipa_owned = ipa_text.to_owned();
+    let compiled = py
+        .allow_threads(move || klatt_core::try_compile_ipa_utterance(&ipa_owned, ov.as_ref()))
+        .map_err(PyValueError::new_err)?;
+    serialize_to_pydict(py, &compiled)
+}
+
+/// Serialize a speech or singing `ground_truth` dictionary into a Praat UTF-8 `.TextGrid`.
+#[pyfunction]
+#[pyo3(signature = (ground_truth, options = None, **kwargs))]
+pub fn ground_truth_to_textgrid(
+    py: Python<'_>,
+    ground_truth: &Bound<'_, PyDict>,
+    options: Option<&Bound<'_, PyDict>>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<String> {
+    let gt_val = py_to_json_value(py, ground_truth.as_any(), true)?;
+    let opts: TextGridExportOptions =
+        deserialize_merged_options(py, options, &[], kwargs)?.unwrap_or_default();
+    if let Ok(gt) = serde_json::from_value::<GroundTruth>(gt_val.clone()) {
+        return Ok(klatt_core::ground_truth_to_textgrid(&gt, opts));
+    }
+    if let Ok(sgt) = serde_json::from_value::<SingingGroundTruth>(gt_val) {
+        return Ok(klatt_core::singing_ground_truth_to_textgrid(&sgt, opts));
+    }
+    Err(PyValueError::new_err(
+        "Invalid ground_truth dictionary: expected GroundTruth or SingingGroundTruth",
+    ))
+}
+
+/// Export a speech or singing `ground_truth` dictionary into `start\tend\tlabel` TSV format.
+#[pyfunction]
+#[pyo3(signature = (ground_truth, options = None, **kwargs))]
+pub fn ground_truth_to_tsv(
+    py: Python<'_>,
+    ground_truth: &Bound<'_, PyDict>,
+    options: Option<&Bound<'_, PyDict>>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<String> {
+    let gt_val = py_to_json_value(py, ground_truth.as_any(), true)?;
+    let opts: TsvExportOptions =
+        deserialize_merged_options(py, options, &[], kwargs)?.unwrap_or_default();
+    if let Ok(gt) = serde_json::from_value::<GroundTruth>(gt_val.clone()) {
+        return Ok(klatt_core::ground_truth_to_tsv(&gt, opts));
+    }
+    if let Ok(sgt) = serde_json::from_value::<SingingGroundTruth>(gt_val) {
+        return Ok(klatt_core::singing_ground_truth_to_tsv(&sgt, opts));
+    }
+    Err(PyValueError::new_err(
+        "Invalid ground_truth dictionary: expected GroundTruth or SingingGroundTruth",
+    ))
+}
+
+/// Register custom runtime Japanese lexicon overrides (`{"表面形": "かな"}` or `{"表面形": {"kana": "かな", "accent": 0}}`).
+#[pyfunction]
+pub fn register_japanese_lexicon(
+    py: Python<'_>,
+    entries: &Bound<'_, PyDict>,
+) -> PyResult<()> {
+    let mut parsed: Vec<(String, JapaneseLexiconResult)> = Vec::with_capacity(entries.len());
+    for (k, v) in entries.iter() {
+        let surface: String = k.extract().map_err(|_| {
+            PyTypeError::new_err("register_japanese_lexicon keys must be strings")
+        })?;
+        let jv = py_to_json_value(py, &v, true)?;
+        let res: JapaneseLexiconResult = serde_json::from_value(jv).map_err(|e| {
+            PyValueError::new_err(format!("Invalid Japanese lexicon entry for {surface:?}: {e}"))
+        })?;
+        parsed.push((surface, res));
+    }
+    klatt_core::register_japanese_lexicon_map(parsed);
+    Ok(())
+}
+
+/// Clear all registered custom Japanese lexicon entries/resolvers.
+#[pyfunction]
+pub fn clear_japanese_lexicon() {
+    klatt_core::clear_japanese_lexicon();
+}
+
+/// Return `True` if custom runtime Japanese lexicon entries or resolvers are active.
+#[pyfunction]
+pub fn has_japanese_lexicon() -> bool {
+    klatt_core::has_japanese_lexicon()
+}
+
+/// Load a packed `KJPD` binary or POSIX `.tar` `jpreprocess` Japanese dictionary from raw bytes.
+#[pyfunction]
+pub fn load_japanese_dict_bytes(py: Python<'_>, dict_bytes: &[u8]) -> PyResult<()> {
+    let owned = dict_bytes.to_vec();
+    py.allow_threads(move || klatt_core::load_japanese_dict_bytes(&owned))
+        .map_err(PyValueError::new_err)
+}
+
+/// Load a compiled `jpreprocess` Japanese dictionary directory from disk.
+#[pyfunction]
+pub fn load_japanese_dict_dir(py: Python<'_>, path: &str) -> PyResult<()> {
+    let path_owned = path.to_owned();
+    py.allow_threads(move || klatt_core::load_japanese_dict_dir(&path_owned))
+        .map_err(PyValueError::new_err)
+}
+
+/// Clear any runtime-loaded `jpreprocess` Japanese dictionary.
+#[pyfunction]
+pub fn clear_japanese_dict() {
+    klatt_core::clear_japanese_dict();
+}
+
+/// Return `True` if a `jpreprocess` Japanese dictionary (embedded or runtime-loaded) is active.
+#[pyfunction]
+pub fn has_japanese_dict() -> bool {
+    klatt_core::has_japanese_dict()
+}
+
+/// Return `True` if this build includes the pure-Rust `jpreprocess` Japanese morphological analyzer.
+#[pyfunction]
+pub fn is_jpreprocess_enabled() -> bool {
+    klatt_core::is_jpreprocess_enabled()
+}
+
 // ============================================================================
 // 4. PyO3 Extension Module Registration
 // ============================================================================
@@ -1261,6 +1547,7 @@ fn klatt_lf_synth(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<SynthWavResult>()?;
     m.add_class::<SingResult>()?;
     m.add_class::<SingWavResult>()?;
+    m.add_class::<PlanSynthResult>()?;
 
     m.add_function(wrap_pyfunction!(speak, m)?)?;
     m.add_function(wrap_pyfunction!(synthesize, m)?)?;
@@ -1268,6 +1555,11 @@ fn klatt_lf_synth(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(synthesize_to_wav, m)?)?;
     m.add_function(wrap_pyfunction!(synthesize_ipa, m)?)?;
     m.add_function(wrap_pyfunction!(synthesize_ipa_to_wav, m)?)?;
+    m.add_function(wrap_pyfunction!(synthesize_from_plan, m)?)?;
+    m.add_function(wrap_pyfunction!(compile_multilingual_utterance, m)?)?;
+    m.add_function(wrap_pyfunction!(compile_ipa_utterance, m)?)?;
+    m.add_function(wrap_pyfunction!(ground_truth_to_textgrid, m)?)?;
+    m.add_function(wrap_pyfunction!(ground_truth_to_tsv, m)?)?;
     m.add_function(wrap_pyfunction!(sing, m)?)?;
     m.add_function(wrap_pyfunction!(sing_to_wav, m)?)?;
     m.add_function(wrap_pyfunction!(extract_voice_print, m)?)?;
@@ -1280,6 +1572,14 @@ fn klatt_lf_synth(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(supported_voices, m)?)?;
     m.add_function(wrap_pyfunction!(presets, m)?)?;
     m.add_function(wrap_pyfunction!(singing_presets, m)?)?;
+    m.add_function(wrap_pyfunction!(register_japanese_lexicon, m)?)?;
+    m.add_function(wrap_pyfunction!(clear_japanese_lexicon, m)?)?;
+    m.add_function(wrap_pyfunction!(has_japanese_lexicon, m)?)?;
+    m.add_function(wrap_pyfunction!(load_japanese_dict_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(load_japanese_dict_dir, m)?)?;
+    m.add_function(wrap_pyfunction!(clear_japanese_dict, m)?)?;
+    m.add_function(wrap_pyfunction!(has_japanese_dict, m)?)?;
+    m.add_function(wrap_pyfunction!(is_jpreprocess_enabled, m)?)?;
 
     Ok(())
 }

@@ -174,9 +174,14 @@ fn format_mandarin_sub(pinyin_str: &str) -> String {
     for tk in toks {
         if tk.kind == PinyinTokenKind::Pause {
             parts.push("/".to_string());
+        } else if let Some(ref marked) = tk.marked {
+            if !marked.is_empty() {
+                parts.push(marked.clone());
+            }
         } else if let Some(ref py) = tk.pinyin {
             if !py.is_empty() {
-                let marked = format_marked_pinyin(py, tk.tone.unwrap_or(0));
+                let base = py.trim_end_matches(|c: char| c.is_ascii_digit());
+                let marked = format_marked_pinyin(base, tk.tone.unwrap_or(0));
                 if !marked.is_empty() {
                     parts.push(marked);
                 }

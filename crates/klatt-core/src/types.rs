@@ -8,9 +8,9 @@ use klatt_mandarin::{
     CompileMandarinResult, MandarinCompileOverrides, ParsedPinyinToken, PinyinTokenKind,
 };
 use klatt_types::{
-    GroundTruth, PhoneticsPrinciplesPatch, PhoneticsVoice, SynthesisCurves, SynthesisPlan,
-    SynthesizePlanOptions, TextGridExportOptions, TsvExportOptions, VoicePrintSetting,
-    VoiceSliceInput, VowelFormantShift, WavEncodeOptions,
+    GroundTruth, PhoneticsPrinciplesPatch, PhoneticsVoice, SpanProsodyContext, SynthesisCurves,
+    SynthesisPlan, SynthesizePlanOptions, TextGridExportOptions, TsvExportOptions,
+    VoicePrintSetting, VoiceSliceInput, VowelFormantShift, WavEncodeOptions,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
@@ -197,6 +197,8 @@ pub struct MultilingualCompileOverrides {
     pub sandhi_mode: Option<IpaSandhiMode>,
     pub noise_floor_db: Option<f64>,
     pub seed: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prosody_context: Option<SpanProsodyContext>,
 }
 
 impl MultilingualCompileOverrides {
@@ -216,6 +218,7 @@ impl MultilingualCompileOverrides {
             noise_floor_db: self.noise_floor_db,
             seed: self.seed,
             lang: Some("zh".to_string()),
+            prosody_context: self.prosody_context,
         }
     }
 
@@ -234,6 +237,7 @@ impl MultilingualCompileOverrides {
             noise_floor_db: self.noise_floor_db,
             seed: self.seed,
             lang: Some("ja".to_string()),
+            prosody_context: self.prosody_context,
         }
     }
 
@@ -251,6 +255,7 @@ impl MultilingualCompileOverrides {
             noise_floor_db: self.noise_floor_db,
             seed: self.seed,
             lang: Some("en".to_string()),
+            prosody_context: self.prosody_context,
         }
     }
 
@@ -271,6 +276,7 @@ impl MultilingualCompileOverrides {
             declination: self.declination,
             sandhi_mode: self.sandhi_mode,
             formant_shift: self.formant_shift.or(self.vowel_formant_shift),
+            prosody_context: self.prosody_context,
         }
     }
 }
@@ -469,6 +475,7 @@ impl SynthesizeOptions {
             sandhi_mode: self.sandhi_mode,
             noise_floor_db: self.noise_floor_db,
             seed: self.seed,
+            prosody_context: None,
         }
     }
 
@@ -649,6 +656,7 @@ impl SynthesizeIpaOptions {
             declination: self.declination,
             sandhi_mode: self.sandhi_mode,
             formant_shift: self.formant_shift,
+            prosody_context: None,
         }
     }
 

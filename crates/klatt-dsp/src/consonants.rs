@@ -283,10 +283,52 @@ pub fn synthesize_consonant_track(
         let turb_seed = seed.wrapping_add((c_idx as u32).wrapping_mul(7919)) ^ 0x243f_6a88;
         let mut raw = build_klatt_turbulence_excitation(work_len, sr_f, turb_seed);
 
+        let t_mode = c.transient_mode.as_deref().unwrap_or("pulmonic");
+        let is_click = t_mode == "click";
+        let is_ejective = t_mode == "ejective";
+        let is_implosive = t_mode == "implosive";
+        let trill_mod_hz = c
+            .trill_mod_hz
+            .filter(|v| v.is_finite() && *v >= 8.0 && *v <= 75.0)
+            .unwrap_or(0.0);
+        let trill_mod_depth = c
+            .trill_mod_depth
+            .filter(|v| v.is_finite())
+            .map(|v| clamp(v, 0.0, 0.96))
+            .unwrap_or(0.0);
+        let trill_phase0 = (((seed ^ ((c_idx as u32).wrapping_mul(0x9e37_79b1))) & 0xFFFF) as f64
+            / 65536.0)
+            * TWO_PI;
+        let eval_trill_am = |k: usize| -> f64 {
+            if trill_mod_hz > 0.0 && trill_mod_depth > 1e-4 {
+                let ph = trill_phase0 + TWO_PI * trill_mod_hz * ((k as f64) / sr_f);
+                1.0 - trill_mod_depth * 0.5 * (1.0 - ph.cos())
+            } else {
+                1.0
+            }
+        };
+
         if kind == "burst" {
             let core_len = len.saturating_sub(ring_extra).max(4);
-            let atk_n = ((c.attack_ms.unwrap_or(1.2) * 0.001 * sr_f).round() as usize).max(4);
-            let tau = ((core_len as f64) * c.decay_frac.unwrap_or(0.46)).max(2.5);
+            let default_atk_ms = if is_click {
+                0.28
+            } else if is_ejective {
+                0.55
+            } else if is_implosive {
+                1.6
+            } else {
+                1.2
+            };
+            let atk_n = ((c.attack_ms.unwrap_or(default_atk_ms) * 0.001 * sr_f).round() as usize)
+                .max(if is_click { 2 } else { 4 });
+            let default_decay = if is_click {
+                0.34
+            } else if is_ejective {
+                0.40
+            } else {
+                0.46
+            };
+            let tau = ((core_len as f64) * c.decay_frac.unwrap_or(default_decay)).max(2.0);
             for (k, slot) in raw.iter_mut().enumerate() {
                 let kk = (k as isize) - (pad as isize);
                 let env = if kk < 0 {
@@ -298,17 +340,40 @@ pub fn synthesize_consonant_track(
                 };
                 *slot *= env;
             }
-            let step_scale = c.step_mix.unwrap_or(0.32) * 0.58;
-            let step_atk = ((0.0011 * sr_f).round() as usize).max(4);
-            let step_span = ((0.0042 * sr_f).round() as usize).max(step_atk * 2 + 2);
-            for k in 0..step_span {
-                if pad + k >= work_len {
-                    break;
+            if is_click {
+                // Rarefaction impulse: sharp negative-pressure cavity pop + damped resonant ring
+                let raref_scale = c.step_mix.unwrap_or(0.75) * 2.4;
+                let raref_span = ((0.0028 * sr_f).round() as usize).max(10);
+                for k in 0..raref_span {
+                    if pad + k >= work_len {
+                        break;
+                    }
+                    let u = (k as f64) / (raref_span as f64);
+                    let env_d = (-2.6 * u).exp() * (0.5 - 0.5 * (TWO_PI * u.min(0.5)).cos());
+                    let asym = -(std::f64::consts::PI * u * 1.5).sin()
+                        + 0.55 * (TWO_PI * u * 1.8).sin();
+                    raw[pad + k] += raref_scale * env_d * asym;
                 }
-                let u = (k as f64) / (step_span as f64);
-                let win = 0.5 - 0.5 * (TWO_PI * u).cos();
-                let bipolar = (TWO_PI * u).sin();
-                raw[pad + k] += step_scale * win * bipolar;
+            } else {
+                let step_polarity = if is_implosive {
+                    -0.72
+                } else if is_ejective {
+                    1.85
+                } else {
+                    1.0
+                };
+                let step_scale = c.step_mix.unwrap_or(0.32) * 0.58 * step_polarity;
+                let step_atk = ((0.0011 * sr_f).round() as usize).max(4);
+                let step_span = ((0.0042 * sr_f).round() as usize).max(step_atk * 2 + 2);
+                for k in 0..step_span {
+                    if pad + k >= work_len {
+                        break;
+                    }
+                    let u = (k as f64) / (step_span as f64);
+                    let win = 0.5 - 0.5 * (TWO_PI * u).cos();
+                    let bipolar = (TWO_PI * u).sin();
+                    raw[pad + k] += step_scale * win * bipolar;
+                }
             }
         }
 
@@ -460,11 +525,34 @@ pub fn synthesize_consonant_track(
                 + if p1_start >= 3600.0 { 0.18 } else { 0.12 })
                 * front_scale;
 
+            let r3_and_gain = c.peak3.filter(|v| v.is_finite() && *v > 220.0).map(|p3_raw| {
+                let p3 = clamp(p3_raw, 320.0, 0.455 * sr_f);
+                let bw3 = (p3 * 0.18).max(c.bw3.unwrap_or(p3 * 0.22));
+                let mut r3 = vec![0.0; work_len];
+                run_normal_form_resonator(
+                    &bp,
+                    ParamTrack::Const(p3),
+                    ParamTrack::Const(bw3),
+                    sr_f,
+                    &mut r3,
+                    None,
+                    None,
+                    0.0,
+                    None,
+                );
+                let g3 = rms_normalize_slice(&r3, pad, len);
+                let w3 = c.w3.unwrap_or(0.22) * front_scale;
+                (r3, g3, w3)
+            });
+
             let mut shaped = vec![0.0; len];
             for k in 0..len {
                 let mut s = w1 * r1[k + pad] * g1
                     + w2 * r2[k + pad] * g2
                     + w_j * jet_buf[k + pad] * g_j;
+                if let Some((ref r3, g3, w3)) = r3_and_gain {
+                    s += w3 * r3[k + pad] * g3;
+                }
                 if let Some((ref bank, g_par)) = par_bank_and_gain {
                     s += w_par * bank[k + pad] * g_par;
                 }
@@ -636,7 +724,8 @@ pub fn synthesize_consonant_track(
                 } else {
                     klatt_mod
                 };
-                out[idx] += shaped[k] * env[k] * gain * fl * vm;
+                let tam = eval_trill_am(k);
+                out[idx] += shaped[k] * env[k] * gain * fl * vm * tam;
             }
             continue;
         }
@@ -759,11 +848,34 @@ pub fn synthesize_consonant_track(
         let mix_air = (if kind == "burst" { 0.28 } else { 0.24 }) * front_scale;
         let mix1 = (1.0 - 0.55 * mix2 - 0.5 * mix_air - 0.4 * w_par).max(0.22);
 
+        let r3_and_gain = c.peak3.filter(|v| v.is_finite() && *v > 220.0).map(|p3_raw| {
+            let p3 = clamp(p3_raw, 300.0, 0.455 * sr_f);
+            let bw3 = (p3 * 0.19).max(c.bw3.unwrap_or((p3 * 0.22).max(260.0)));
+            let mut r3 = vec![0.0; work_len];
+            run_normal_form_resonator(
+                &bp,
+                ParamTrack::Const(p3),
+                ParamTrack::Const(bw3),
+                sr_f,
+                &mut r3,
+                None,
+                None,
+                0.0,
+                None,
+            );
+            let g3 = rms_normalize_slice(&r3, pad, len);
+            let w3 = c.w3.unwrap_or(0.22) * front_scale;
+            (r3, g3, w3)
+        });
+
         let mut shaped = vec![0.0; len];
         for k in 0..len {
             let mut s = mix1 * r1[k + pad] * g1
                 + mix2 * r2[k + pad] * g2
                 + mix_air * bp[k + pad] * g_air;
+            if let Some((ref r3, g3, w3)) = r3_and_gain {
+                s += w3 * r3[k + pad] * g3;
+            }
             if let Some((ref bank, g_par)) = par_bank_and_gain {
                 s += w_par * bank[k + pad] * g_par;
             }
@@ -795,9 +907,32 @@ pub fn synthesize_consonant_track(
                     peak_abs = a;
                 }
             }
-            let peak_mul = clamp(c.burst_peak_mul.unwrap_or(0.8), 0.25, 2.8);
+            // Compress extreme single-sample noise crests on clicks/ejectives so peak normalization
+            // preserves genuinely high perceived burst energy (+8..12 dB click pop / +6 dB ejective).
+            if is_click || is_ejective {
+                let drive = if is_click { 2.8 } else { 2.1 };
+                let inv_ref = drive / peak_abs;
+                peak_abs = 1e-9;
+                for slot in shaped.iter_mut() {
+                    *slot = (*slot * inv_ref).tanh();
+                    let a = slot.abs();
+                    if a > peak_abs {
+                        peak_abs = a;
+                    }
+                }
+            }
+            let peak_cap = if is_click {
+                10.0
+            } else if is_ejective {
+                5.8
+            } else {
+                2.8
+            };
+            let peak_mul = clamp(c.burst_peak_mul.unwrap_or(0.8), 0.25, peak_cap);
             let burst_gain = (amp_rel * ref_rms * peak_mul) / peak_abs;
-            let head_fade = if c.burst_peak_mul.unwrap_or(0.0) > 1.0 {
+            let head_fade = if is_click {
+                ((0.00022 * sr_f).round() as usize).max(2)
+            } else if is_ejective || c.burst_peak_mul.unwrap_or(0.0) > 1.0 {
                 ((0.00045 * sr_f).round() as usize).max(2)
             } else {
                 ((0.0008 * sr_f).round() as usize).max(3)
@@ -864,7 +999,8 @@ pub fn synthesize_consonant_track(
                 } else {
                     klatt_mod
                 };
-                out[idx] += shaped[k] * target_scale * env * fl * vm;
+                let tam = eval_trill_am(k);
+                out[idx] += shaped[k] * target_scale * env * fl * vm * tam;
             }
         } else {
             let atk_n = ((c.attack_ms.unwrap_or(20.0) * 0.001 * sr_f).round() as usize)
@@ -897,7 +1033,8 @@ pub fn synthesize_consonant_track(
                 } else {
                     klatt_mod
                 };
-                out[idx] += shaped[k] * target_scale * env * fl * vm;
+                let tam = eval_trill_am(k);
+                out[idx] += shaped[k] * target_scale * env * fl * vm * tam;
             }
         }
     }

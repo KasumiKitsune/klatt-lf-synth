@@ -191,6 +191,19 @@ fn is_strong_universal_ipa_marker(c: char) -> bool {
                 | 'ᵐ'
                 | 'ⁿ'
                 | 'ᵑ'
+                | 'ʼ'
+                | 'ˡ'
+                | '\u{031D}'
+                | '\u{031E}'
+                | '\u{0339}'
+                | '\u{031C}'
+                | '\u{033D}'
+                | '\u{0318}'
+                | '\u{0319}'
+                | '\u{033A}'
+                | '\u{033B}'
+                | '\u{033C}'
+                | '\u{032C}'
         )
 }
 
@@ -304,6 +317,13 @@ fn is_non_en_universal_ipa_glyph(c: char) -> bool {
             | 'ʡ'
             | 'ʜ'
             | 'ʢ'
+            | 'ʘ'
+            | 'ǀ'
+            | 'ǃ'
+            | 'ǂ'
+            | 'ǁ'
+            | 'ɧ'
+            | 'ᶑ'
     )
 }
 
@@ -651,6 +671,19 @@ struct MutableModifiers {
     advanced: bool,
     retracted: bool,
     length_mul: f64,
+    ejective: bool,
+    nasal_release: bool,
+    lateral_release: bool,
+    raised: bool,
+    lowered: bool,
+    more_rounded: bool,
+    less_rounded: bool,
+    mid_centralized: bool,
+    atr: bool,
+    rtr: bool,
+    apical: bool,
+    laminal: bool,
+    linguolabial: bool,
 }
 
 impl Default for MutableModifiers {
@@ -675,6 +708,19 @@ impl Default for MutableModifiers {
             advanced: false,
             retracted: false,
             length_mul: 1.0,
+            ejective: false,
+            nasal_release: false,
+            lateral_release: false,
+            raised: false,
+            lowered: false,
+            more_rounded: false,
+            less_rounded: false,
+            mid_centralized: false,
+            atr: false,
+            rtr: false,
+            apical: false,
+            laminal: false,
+            linguolabial: false,
         }
     }
 }
@@ -685,6 +731,7 @@ impl MutableModifiers {
             && !self.breathy
             && !self.creaky
             && !self.voiceless
+            && !self.voiced_override
             && !self.nasalized
             && !self.labialized
             && !self.palatalized
@@ -698,6 +745,19 @@ impl MutableModifiers {
             && !self.dental
             && !self.advanced
             && !self.retracted
+            && !self.ejective
+            && !self.nasal_release
+            && !self.lateral_release
+            && !self.raised
+            && !self.lowered
+            && !self.more_rounded
+            && !self.less_rounded
+            && !self.mid_centralized
+            && !self.atr
+            && !self.rtr
+            && !self.apical
+            && !self.laminal
+            && !self.linguolabial
             && (self.length_mul - 1.0).abs() < 1e-12
         {
             return DEFAULT_IPA_MODIFIERS;
@@ -721,6 +781,20 @@ impl MutableModifiers {
             advanced: self.advanced,
             retracted: self.retracted,
             length_mul: self.length_mul,
+            ejective: self.ejective,
+            nasal_release: self.nasal_release,
+            lateral_release: self.lateral_release,
+            raised: self.raised,
+            lowered: self.lowered,
+            more_rounded: self.more_rounded,
+            less_rounded: self.less_rounded,
+            mid_centralized: self.mid_centralized,
+            atr: self.atr,
+            rtr: self.rtr,
+            apical: self.apical,
+            laminal: self.laminal,
+            linguolabial: self.linguolabial,
+            voiced_override: self.voiced_override,
         }
     }
 
@@ -749,6 +823,19 @@ impl MutableModifiers {
             } else {
                 a.length_mul
             },
+            ejective: a.ejective || b.ejective,
+            nasal_release: a.nasal_release || b.nasal_release,
+            lateral_release: a.lateral_release || b.lateral_release,
+            raised: a.raised || b.raised,
+            lowered: a.lowered || b.lowered,
+            more_rounded: a.more_rounded || b.more_rounded,
+            less_rounded: a.less_rounded || b.less_rounded,
+            mid_centralized: a.mid_centralized || b.mid_centralized,
+            atr: a.atr || b.atr,
+            rtr: a.rtr || b.rtr,
+            apical: a.apical || b.apical,
+            laminal: a.laminal || b.laminal,
+            linguolabial: a.linguolabial || b.linguolabial,
         }
     }
 }
@@ -839,6 +926,58 @@ fn apply_modifier_char(ch: char, mods: &mut MutableModifiers) -> bool {
             mods.length_mul = 0.58;
             true
         }
+        'ʼ' => {
+            mods.ejective = true;
+            true
+        }
+        'ⁿ' => {
+            mods.nasal_release = true;
+            true
+        }
+        'ˡ' => {
+            mods.lateral_release = true;
+            true
+        }
+        '\u{031D}' => {
+            mods.raised = true;
+            true
+        }
+        '\u{031E}' => {
+            mods.lowered = true;
+            true
+        }
+        '\u{0339}' => {
+            mods.more_rounded = true;
+            true
+        }
+        '\u{031C}' => {
+            mods.less_rounded = true;
+            true
+        }
+        '\u{033D}' => {
+            mods.mid_centralized = true;
+            true
+        }
+        '\u{0318}' => {
+            mods.atr = true;
+            true
+        }
+        '\u{0319}' => {
+            mods.rtr = true;
+            true
+        }
+        '\u{033A}' => {
+            mods.apical = true;
+            true
+        }
+        '\u{033B}' => {
+            mods.laminal = true;
+            true
+        }
+        '\u{033C}' => {
+            mods.linguolabial = true;
+            true
+        }
         _ => false,
     }
 }
@@ -892,7 +1031,6 @@ fn resolve_base_info(
     } else if base == "ɚ" {
         mods.rhotic = true;
     } else if base == "ɝ" {
-        base = "ɜ".to_string();
         mods.rhotic = true;
     }
 
@@ -1085,6 +1223,10 @@ fn scan_word_atoms(word: &str) -> Vec<WordAtom> {
                 i += 1;
                 continue;
             }
+            // Do not treat 'ⁿ' as post-base nasal release when it prefixes 'd' (prenasalized ⁿd)
+            if mc == 'ⁿ' && cps.get(i + 1) == Some(&'d') {
+                break;
+            }
             if apply_modifier_char(mc, &mut mods) {
                 raw_str.push(mc);
                 i += 1;
@@ -1224,6 +1366,36 @@ fn scan_word_atoms(word: &str) -> Vec<WordAtom> {
                     let mut pair_base = String::with_capacity(cur.base.len() + nxt.base.len());
                     pair_base.push_str(&cur.base);
                     pair_base.push_str(&nxt.base);
+                    let is_click_accomp = matches!(cur.base.as_str(), "k" | "ɡ" | "ŋ" | "q")
+                        && matches!(nxt.base.as_str(), "ʘ" | "ǀ" | "ǃ" | "ǂ" | "ǁ");
+                    if is_click_accomp {
+                        let merged_mods = MutableModifiers::merge(&cur.mods, &nxt.mods);
+                        let (_, info_voiced) = lookup_consonant_info(&pair_base)
+                            .unwrap_or((IpaSegmentCategory::Stop, false));
+                        let voiced = if merged_mods.voiceless {
+                            false
+                        } else if merged_mods.voiced_override {
+                            true
+                        } else {
+                            info_voiced
+                        };
+                        let mut raw_pair = String::with_capacity(cur.raw.len() + nxt.raw.len());
+                        raw_pair.push_str(&cur.raw);
+                        raw_pair.push_str(&nxt.raw);
+                        let mut td = cur.tone_diacritics.clone();
+                        td.extend_from_slice(&nxt.tone_diacritics);
+                        out.push(WordAtom::Seg(ScannedSegmentAtom {
+                            raw: raw_pair,
+                            base: pair_base,
+                            category: IpaSegmentCategory::Stop,
+                            voiced,
+                            mods: merged_mods,
+                            tied_to_next: false,
+                            tone_diacritics: td,
+                        }));
+                        j += 2;
+                        continue;
+                    }
                     if is_homorganic_affricate(&pair_base) {
                         let has_aspiration =
                             cur.mods.aspirated || nxt.mods.aspirated || nxt.mods.breathy;
@@ -1892,6 +2064,9 @@ fn format_canonical_segment(seg: &ParsedIpaSegment) -> String {
     if m.voiceless {
         s.push('\u{0325}');
     }
+    if m.voiced_override {
+        s.push('\u{032C}');
+    }
     if m.breathy && seg.category == IpaSegmentCategory::Vowel {
         s.push('\u{0324}');
     }
@@ -1907,10 +2082,40 @@ fn format_canonical_segment(seg: &ParsedIpaSegment) -> String {
     if m.centralized {
         s.push('\u{0308}');
     }
+    if m.mid_centralized {
+        s.push('\u{033D}');
+    }
+    if m.raised {
+        s.push('\u{031D}');
+    }
+    if m.lowered {
+        s.push('\u{031E}');
+    }
+    if m.more_rounded {
+        s.push('\u{0339}');
+    }
+    if m.less_rounded {
+        s.push('\u{031C}');
+    }
+    if m.atr {
+        s.push('\u{0318}');
+    }
+    if m.rtr {
+        s.push('\u{0319}');
+    }
+    if m.apical {
+        s.push('\u{033A}');
+    }
+    if m.laminal {
+        s.push('\u{033B}');
+    }
+    if m.linguolabial {
+        s.push('\u{033C}');
+    }
     if m.nasalized {
         s.push('\u{0303}');
     }
-    if m.rhotic && seg.base != "ɚ" {
+    if m.rhotic && seg.base != "ɚ" && seg.base != "ɝ" {
         s.push('˞');
     }
     if m.aspirated {
@@ -1918,6 +2123,15 @@ fn format_canonical_segment(seg: &ParsedIpaSegment) -> String {
     }
     if m.breathy && seg.category != IpaSegmentCategory::Vowel {
         s.push('ʱ');
+    }
+    if m.ejective {
+        s.push('ʼ');
+    }
+    if m.nasal_release {
+        s.push('ⁿ');
+    }
+    if m.lateral_release {
+        s.push('ˡ');
     }
     if m.labialized {
         s.push('ʷ');

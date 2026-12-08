@@ -159,6 +159,21 @@ class SingWavResult:
     def to_dict(self) -> dict[str, Any]: ...
     def __repr__(self) -> str: ...
 
+@final
+class PlanSynthResult:
+    """Output of `synthesize_from_plan()`."""
+
+    @property
+    def pcm(self) -> AudioSamples: ...
+    @property
+    def sample_rate(self) -> int: ...
+    @property
+    def duration(self) -> float: ...
+    @property
+    def curves(self) -> dict[str, list[float]]: ...
+    def to_dict(self) -> dict[str, Any]: ...
+    def __repr__(self) -> str: ...
+
 def speak(
     text: str,
     options: Mapping[str, Any] | None = None,
@@ -304,3 +319,61 @@ def studio_voice_prints() -> dict[str, dict[str, Any]]: ...
 def supported_voices() -> list[str]: ...
 def presets(lang: str | None = None) -> dict[str, Any]: ...
 def singing_presets(lang: str | None = None) -> list[dict[str, Any]]: ...
+
+def synthesize_from_plan(
+    plan: Mapping[str, Any],
+    options: Mapping[str, Any] | None = None,
+    *,
+    sample_rate: int | None = None,
+    oversample: int | None = None,
+    is_singing: bool | None = None,
+    voice_print: Mapping[str, Any] | bool | None = None,
+    voice_slice: Mapping[str, Any] | None = None,
+    **kwargs: Any,
+) -> PlanSynthResult: ...
+
+def compile_multilingual_utterance(
+    text: str,
+    options: Mapping[str, Any] | None = None,
+    *,
+    lang: LanguageCode | str | None = None,
+    voice: VoiceId | str | None = None,
+    speed: float | None = None,
+    **kwargs: Any,
+) -> dict[str, Any]: ...
+
+def compile_ipa_utterance(
+    ipa_text: str,
+    options: Mapping[str, Any] | None = None,
+    *,
+    format: IpaFormatId | str | None = None,
+    voice: VoiceId | str | None = None,
+    f0: float | None = None,
+    vt_scale: float | None = None,
+    speed: float | None = None,
+    **kwargs: Any,
+) -> dict[str, Any]: ...
+
+def ground_truth_to_textgrid(
+    ground_truth: Mapping[str, Any],
+    options: Mapping[str, Any] | None = None,
+    **kwargs: Any,
+) -> str: ...
+
+def ground_truth_to_tsv(
+    ground_truth: Mapping[str, Any],
+    options: Mapping[str, Any] | None = None,
+    **kwargs: Any,
+) -> str: ...
+
+def register_japanese_lexicon(
+    entries: Mapping[str, str | Mapping[str, Any]],
+) -> None: ...
+
+def clear_japanese_lexicon() -> None: ...
+def has_japanese_lexicon() -> bool: ...
+def load_japanese_dict_bytes(dict_bytes: bytes) -> None: ...
+def load_japanese_dict_dir(path: str) -> None: ...
+def clear_japanese_dict() -> None: ...
+def has_japanese_dict() -> bool: ...
+def is_jpreprocess_enabled() -> bool: ...

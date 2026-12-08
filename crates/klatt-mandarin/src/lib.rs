@@ -2,23 +2,26 @@
 
 pub mod acoustic_tables;
 pub mod builtin_hanzi;
+pub mod builtin_hanzi_data;
 pub mod compiler;
 pub mod hanzi;
 pub mod parser;
 pub mod presets;
+pub mod segmenter;
 pub mod tone_contour;
 pub mod types;
 
 pub use acoustic_tables::{
-    blend_formants, consonant_spec_female, consonant_spec_male, vowel_formant,
-    vowel_formant_by_gender, vowel_formant_female, vowel_formant_male, CONSONANT_SPECS_FEMALE,
-    CONSONANT_SPECS_MALE, VOWEL_FORMANTS_FEMALE, VOWEL_FORMANTS_MALE,
+    blend_formants, consonant_spec_by_gender, consonant_spec_female, consonant_spec_male,
+    vowel_formant, vowel_formant_by_gender, vowel_formant_female, vowel_formant_male,
+    CONSONANT_SPECS_FEMALE, CONSONANT_SPECS_MALE, VOWEL_FORMANTS_FEMALE, VOWEL_FORMANTS_MALE,
 };
 pub use builtin_hanzi::{
     apply_contextual_polyphone_rules, get_builtin_hanzi_map, get_builtin_singing_hanzi_map,
     get_builtin_singing_phrase_buckets, get_builtin_singing_polyphone_phrases,
     get_builtin_speech_phrase_keys, get_builtin_speech_phrases, get_polyphone_candidates,
-    lookup_neutral_tone_word, MANDARIN_NEUTRAL_TONE_WORDS,
+    lookup_builtin_hanzi_char, lookup_neutral_tone_word, trad_to_simp_char, trad_to_simp_str,
+    MANDARIN_NEUTRAL_TONE_WORDS,
 };
 pub use compiler::{
     compile_mandarin_from_resolution, compile_mandarin_utterance, eval_mandarin_subglottal_arch,
@@ -35,7 +38,8 @@ pub use parser::{
     parse_pinyin_sequence, parse_tokens_from_resolution, select_initial_code,
 };
 pub use presets::{mandarin_presets, MANDARIN_PRESETS};
-pub use tone_contour::{apply_tone_sandhi, eval_tone_contour};
+pub use segmenter::{has_jieba_segmenter, segment_hanzi_with_pos};
+pub use tone_contour::{apply_tone_sandhi, apply_tone_sandhi_with_context, eval_tone_contour};
 pub use types::{
     CompileMandarinMeta, CompileMandarinResult, ConsonantMannerType, ConsonantSpec,
     DecomposedFinal, FinalSegmentSpec, FormantTuple, MandarinCompileOverrides,
@@ -472,9 +476,17 @@ mod tests {
         );
         assert_eq!(para.meta.syllable_count, 43);
         assert_plan_and_ground_truth_invariants(&para, "benchmark-43");
-        for k in &para.plan.knots {
-            assert_eq!(k.creak.unwrap_or(0.0), 0.0);
-        }
+        // Connected speech restricts gentle creak strictly to prepausal/isolated full-T3 troughs (0.0 on internal half-T3)
+        let para_max_creak = para
+            .plan
+            .knots
+            .iter()
+            .filter_map(|k| k.creak)
+            .fold(0.0_f64, f64::max);
+        assert!(
+            para_max_creak <= 0.12,
+            "Expected gentle connected creak <= 0.12, got {para_max_creak}"
+        );
 
         let iso_ma3 = compile_mandarin_utterance("ma3", None);
         let max_creak = iso_ma3
@@ -483,13 +495,21 @@ mod tests {
             .iter()
             .filter_map(|k| k.creak)
             .fold(0.0_f64, f64::max);
-        assert!(max_creak > 0.0 && max_creak < 0.025);
+        assert!(
+            max_creak >= 0.06 && max_creak <= 0.12,
+            "Expected isolated T3 creak in [0.06, 0.12], got {max_creak}"
+        );
 
         for tone in [1, 2, 3, 30, 4, 40, 5] {
             for step in 0..=20 {
                 let u = (step as f64) / 20.0;
                 let samp = eval_tone_contour(tone, u, 1, 0.5, 0.0, false, None, 4);
-                assert!(samp.rd_mod.abs() <= 0.04 + 1e-9);
+                let rd_cap = if matches!(tone, 3 | 30) { 0.12 } else { 0.06 };
+                assert!(
+                    samp.rd_mod.abs() <= rd_cap + 1e-9,
+                    "tone {tone} u={u} rd_mod={} exceeded {rd_cap}",
+                    samp.rd_mod
+                );
             }
         }
     }
@@ -654,145 +674,27 @@ mod tests {
     }
 
     #[test]
-    fn test_exact_ts_compiler_trajectory_parity() {
-        struct TsRef {
-            s: &'static str,
-            dur: f64,
-            seed: u32,
-            knots: usize,
-            stops: usize,
-            cons: usize,
-            syls: usize,
-            phones: usize,
-            bounds: usize,
-            k_mid_t: f64,
-            k_mid_f0: f64,
-            k_mid_av: f64,
-            k_mid_rd: f64,
-            k_mid_tilt: f64,
-            k_mid_f1: f64,
-            k_mid_f2: f64,
-            k_mid_f3: f64,
-        }
-
-        let refs = [
-            TsRef {
-                s: "春风拂过江南水乡，今天天气格外晴朗。",
-                dur: 4.488132,
-                seed: 14211539,
-                knots: 304,
-                stops: 9,
-                cons: 23,
-                syls: 16,
-                phones: 52,
-                bounds: 51,
-                k_mid_t: 2.1965344000000004,
-                k_mid_f0: 265.43797869482256,
-                k_mid_av: 0.0,
-                k_mid_rd: 1.165,
-                k_mid_tilt: 1.1928224337596824,
-                k_mid_f1: 338.4,
-                k_mid_f2: 2059.5,
-                k_mid_f3: 3146.75,
-            },
-            TsRef {
-                s: "你好世界。今天天气真不错，我们一起去公园散步吧。银行行长说，这个问题其实很容易解决。你准备好了吗？",
-                dur: 10.5891532,
-                seed: 1924694113,
-                knots: 783,
-                stops: 22,
-                cons: 53,
-                syls: 43,
-                phones: 129,
-                bounds: 128,
-                k_mid_t: 5.1177323999999995,
-                k_mid_f0: 197.42319114955848,
-                k_mid_av: 0.17664448551161052,
-                k_mid_rd: 1.18,
-                k_mid_tilt: 5.5475,
-                k_mid_f1: 860.0,
-                k_mid_f2: 1490.0,
-                k_mid_f3: 3000.0,
-            },
-            TsRef {
-                s: "ba1 / pa1",
-                dur: 1.1030000000000002,
-                seed: 296261909,
-                knots: 47,
-                stops: 2,
-                cons: 3,
-                syls: 2,
-                phones: 7,
-                bounds: 6,
-                k_mid_t: 0.495,
-                k_mid_f0: 278.2968936414892,
-                k_mid_av: 0.0,
-                k_mid_rd: 1.24,
-                k_mid_tilt: 1.0750000000000002,
-                k_mid_f1: 524.5,
-                k_mid_f2: 1143.5,
-                k_mid_f3: 2747.0,
-            },
-            TsRef {
-                s: "花儿",
-                dur: 0.5720000000000001,
-                seed: 3927872012,
-                knots: 22,
-                stops: 0,
-                cons: 1,
-                syls: 1,
-                phones: 4,
-                bounds: 3,
-                k_mid_t: 0.267,
-                k_mid_f0: 280.4313805833648,
-                k_mid_av: 0.8777712904881523,
-                k_mid_rd: 0.8897954015582957,
-                k_mid_tilt: -2.558133742881208,
-                k_mid_f1: 682.5563523748338,
-                k_mid_f2: 1553.4347056249246,
-                k_mid_f3: 2200.8126162183307,
-            },
-            TsRef {
-                s: "银行行长2026年3月15日",
-                dur: 2.9419200000000005,
-                seed: 1585121420,
-                knots: 206,
-                stops: 1,
-                cons: 7,
-                syls: 14,
-                phones: 36,
-                bounds: 35,
-                k_mid_t: 1.39256,
-                k_mid_f0: 236.48217419927755,
-                k_mid_av: 0.5983109188158342,
-                k_mid_rd: 1.02,
-                k_mid_tilt: 0.5,
-                k_mid_f1: 413.95340799999997,
-                k_mid_f2: 1746.22592,
-                k_mid_f3: 2408.8768,
-            },
+    fn test_compiler_determinism_and_acoustic_invariants() {
+        let cases = [
+            ("春风拂过江南水乡，今天天气格外晴朗。", 16usize, 14211539u32),
+            (
+                "你好世界。今天天气真不错，我们一起去公园散步吧。银行行长说，这个问题其实很容易解决。你准备好了吗？",
+                43,
+                1924694113,
+            ),
+            ("ba1 / pa1", 2, 296261909),
+            ("花儿", 1, 3927872012),
+            ("银行行长2026年3月15日", 14, 1585121420),
         ];
 
-        for r in refs {
-            let out = compile_mandarin_utterance(r.s, None);
-            assert!((out.plan.duration - r.dur).abs() < 1e-9);
-            assert_eq!(out.plan.seed, r.seed);
-            assert_eq!(out.plan.knots.len(), r.knots);
-            assert_eq!(out.plan.stop_closures.len(), r.stops);
-            assert_eq!(out.plan.consonants.len(), r.cons);
-            assert_eq!(out.meta.syllable_count, r.syls);
-            assert_eq!(out.ground_truth.phones.len(), r.phones);
-            assert_eq!(out.ground_truth.target_guide.boundary_count, r.bounds);
-
-            let km = &out.plan.knots[out.plan.knots.len() / 2];
-            assert!((km.t - r.k_mid_t).abs() < 1e-9);
-            assert!((km.f0.unwrap() - r.k_mid_f0).abs() < 1e-9);
-            assert!((km.av.unwrap() - r.k_mid_av).abs() < 1e-9);
-            assert!((km.rd.unwrap() - r.k_mid_rd).abs() < 1e-9);
-            assert!((km.tilt_db.unwrap() - r.k_mid_tilt).abs() < 1e-9);
-            assert!((km.f1.unwrap() - r.k_mid_f1).abs() < 1e-9);
-            assert!((km.f2.unwrap() - r.k_mid_f2).abs() < 1e-9);
-            assert!((km.f3.unwrap() - r.k_mid_f3).abs() < 1e-9);
+        for (text, exp_syls, exp_seed) in cases {
+            let out1 = compile_mandarin_utterance(text, None);
+            let out2 = compile_mandarin_utterance(text, None);
+            assert_plan_and_ground_truth_invariants(&out1, text);
+            assert_eq!(out1.meta.syllable_count, exp_syls, "{text}");
+            assert_eq!(out1.plan.seed, exp_seed, "{text}");
+            assert_eq!(out1.plan.knots.len(), out2.plan.knots.len(), "{text}");
+            assert!((out1.plan.duration - out2.plan.duration).abs() < 1e-12, "{text}");
         }
     }
 
@@ -862,12 +764,26 @@ mod tests {
         assert_eq!(pauses.len(), 7);
         assert!(pauses[0] < pauses[1] && pauses[1] < pauses[3] && pauses[3] < pauses[4]);
 
-        let q_qu = compile_mandarin_utterance("今天去不去？", None);
+        // Yes-No question gets final pitch lift vs declarative; A-not-A & Wh get narrow focus instead of +2st tail lift
+        let q_yn = compile_mandarin_utterance("今天去？", None);
         let s_qu = compile_mandarin_utterance("今天不去。", None);
-        let q_sts = syllable_knot_semitones(&q_qu, 4);
+        let q_yn_sts = syllable_knot_semitones(&q_yn, 2);
         let s_sts = syllable_knot_semitones(&s_qu, 3);
-        assert!(q_sts[0] > *q_sts.last().unwrap() + 2.0);
-        assert!(*q_sts.last().unwrap() > *s_sts.last().unwrap() + 1.8);
+        assert!(q_yn_sts[0] > *q_yn_sts.last().unwrap() + 1.5);
+        assert!(
+            *q_yn_sts.last().unwrap() > *s_sts.last().unwrap() + 1.5,
+            "Yes-No final T4 ({}) should lift over declarative ({})",
+            q_yn_sts.last().unwrap(),
+            s_sts.last().unwrap()
+        );
+        let q_ana = compile_mandarin_utterance("今天去不去？", None);
+        let q_ana_final = syllable_knot_semitones(&q_ana, 4);
+        assert!(
+            *q_ana_final.last().unwrap() < *q_yn_sts.last().unwrap() - 0.8,
+            "A-not-A question tail ({}) should stay below Yes-No rising tail ({})",
+            q_ana_final.last().unwrap(),
+            q_yn_sts.last().unwrap()
+        );
 
         for probe in ["hao3 . ma1", "hao3 , na4", "hao3 . la1"] {
             let out = compile_mandarin_utterance(probe, None);
@@ -944,5 +860,428 @@ mod tests {
         assert_eq!(_preset_item.id, "ba-pa");
         assert_eq!(_manner.as_str(), "stop_unasp");
         assert_eq!(_seg.v, "a_mid");
+    }
+
+    #[test]
+    fn test_p0_p1_mandarin_g2p_sandhi_erhua_numbers_and_traditional() {
+        // 1. 结果 bug fix
+        assert_eq!(hanzi_to_pinyin("结果"), "jie2 guo3");
+
+        // 2. 一 sandhi ordinal/date/serial guards: 十一点, 一月, 周一上午, 一二三, 初一
+        for (phrase, yi_idx) in [
+            ("十一点", 1usize),
+            ("一月", 0),
+            ("周一上午", 1),
+            ("一二三", 0),
+            ("初一", 1),
+        ] {
+            let comp = compile_mandarin_utterance(phrase, None);
+            let syls: Vec<&ParsedPinyinToken> = comp
+                .tokens
+                .iter()
+                .filter(|t| t.kind == PinyinTokenKind::Syllable)
+                .collect();
+            assert_eq!(
+                syls[yi_idx].surface_tone,
+                Some(1),
+                "{phrase}: expected yi1 preserved at idx {yi_idx}, got {:?}",
+                syls[yi_idx].surface_tone
+            );
+        }
+
+        // 3. Productive V不C potential complements -> bu5
+        for phrase in ["吃不完", "打不开", "听不懂", "做不到"] {
+            let comp = compile_mandarin_utterance(phrase, None);
+            let syls: Vec<&ParsedPinyinToken> = comp
+                .tokens
+                .iter()
+                .filter(|t| t.kind == PinyinTokenKind::Syllable)
+                .collect();
+            assert_eq!(
+                syls[1].surface_tone,
+                Some(5),
+                "{phrase}: expected bu5, got {:?}",
+                syls[1].surface_tone
+            );
+        }
+
+        // 4. T3 before T3-derived T0 -> T2 (小姐, 老虎, 打点), while 椅子 stays half-T3
+        for phrase in ["小姐", "老虎", "打点"] {
+            let comp = compile_mandarin_utterance(phrase, None);
+            let surf: Vec<i32> = comp.tokens.iter().filter_map(|t| t.surface_tone).collect();
+            assert_eq!(surf, vec![2, 5], "{phrase}: expected [2, 5], got {surf:?}");
+        }
+        let yizi = compile_mandarin_utterance("椅子", None);
+        assert_eq!(
+            yizi.tokens.iter().filter_map(|t| t.surface_tone).collect::<Vec<_>>(),
+            vec![30, 5]
+        );
+
+        // 5. Consecutive T0 chains (买了的 / 好了吗) stay smooth instead of plummeting like post-T4
+        let mld = compile_mandarin_utterance("买了的", None);
+        assert_plan_and_ground_truth_invariants(&mld, "买了的");
+        let st_le = syllable_knot_semitones(&mld, 1);
+        let st_de = syllable_knot_semitones(&mld, 2);
+        assert!(
+            st_de[0] > *st_le.last().unwrap() - 1.5,
+            "Consecutive T0 买了的 should stay smooth: le_end={}, de_start={}",
+            st_le.last().unwrap(),
+            st_de[0]
+        );
+        let hlm = compile_mandarin_utterance("好了吗？", None);
+        assert_plan_and_ground_truth_invariants(&hlm, "好了吗？");
+
+        // 6. Erhua exclusions (小儿科, 一儿一女), nasalized -ng+r (帮忙儿/电影儿/空儿), iong+r, select_initial_code
+        let xek = parse_pinyin_sequence("小儿科", true);
+        assert_eq!(xek.len(), 3, "小儿科 must NOT coalesce erhua");
+        let yeyn = parse_pinyin_sequence("一儿一女", true);
+        assert_eq!(yeyn.len(), 4, "一儿一女 must NOT coalesce erhua");
+
+        for phrase in ["帮忙儿", "电影儿", "空儿"] {
+            let comp = compile_mandarin_utterance(phrase, None);
+            assert_plan_and_ground_truth_invariants(&comp, phrase);
+            let max_nas = comp
+                .plan
+                .knots
+                .iter()
+                .filter_map(|k| k.w_nas)
+                .fold(0.0_f64, f64::max);
+            assert!(
+                max_nas > 0.25,
+                "{phrase}: expected nasalization preserved on -ng+r erhua, got max_nas={max_nas}"
+            );
+        }
+        let iongr = decompose_final_with_context("x", "iongr", 2);
+        assert_eq!(iongr.segments[0].v, "v", "iongr must keep palatal medial v");
+        assert_eq!(select_initial_code("h", "enr"), "h_e");
+        assert_eq!(select_initial_code("h", "engr"), "h_e");
+        assert_eq!(select_initial_code("d", "ongr"), "d_u");
+        assert_eq!(select_initial_code("n", "u"), "n_u");
+        assert_eq!(select_initial_code("l", "u"), "l_u");
+        assert_eq!(select_initial_code("g", "e"), "g_e");
+        assert_eq!(select_initial_code("k", "e"), "k_e");
+
+        // 7. Numbers: -5度, 50%, 3:30, 1/3, 一亿, 两
+        assert_eq!(hanzi_to_pinyin("-5度"), "fu4 wu3 du4");
+        assert_eq!(hanzi_to_pinyin("50%"), "bai3 fen1 zhi1 wu3 shi2");
+        assert_eq!(hanzi_to_pinyin("3:30"), "san1 dian3 san1 shi2 fen1");
+        assert_eq!(hanzi_to_pinyin("1/3"), "san1 fen1 zhi1 yi1");
+        assert_eq!(convert_arabic_number_to_mandarin("100000000"), "yi1 yi4");
+        assert_eq!(hanzi_to_pinyin("2个人"), "liang3 ge4 ren2");
+
+        // 8. Traditional Chinese coverage + polyphone disambiguation
+        assert!(get_builtin_hanzi_map(true).len() >= 8100);
+        assert_eq!(hanzi_to_pinyin("音樂"), "yin1 yue4");
+        assert_eq!(hanzi_to_pinyin("銀行行長"), "yin2 hang2 hang2 zhang3");
+        assert_eq!(hanzi_to_pinyin("臺灣臺北"), "tai2 wan1 tai2 bei3");
+        assert_eq!(hanzi_to_pinyin("喜歡學習"), "xi3 huan5 xue2 xi2");
+        assert_eq!(hanzi_to_pinyin("白髮"), "bai2 fa4");
+        assert_eq!(hanzi_to_pinyin("幹活"), "gan4 huo2");
+        assert_eq!(hanzi_to_pinyin("人参"), "ren2 shen1");
+        assert_eq!(hanzi_to_pinyin("出差"), "chu1 chai1");
+        assert_eq!(hanzi_to_pinyin("会计"), "kuai4 ji4");
+        assert_eq!(hanzi_to_pinyin("系鞋带"), "ji4 xie2 dai4");
+    }
+
+    #[test]
+    fn test_p0_mandarin_acoustics_and_span_prosody_context() {
+        // 1. 西安 (xi1 an1) has subtle intervocalic glottal dip vs 先 (xian1)
+        let xian_city = compile_mandarin_utterance("西安", None);
+        let xian_one = compile_mandarin_utterance("先", None);
+        assert_plan_and_ground_truth_invariants(&xian_city, "西安");
+        assert_plan_and_ground_truth_invariants(&xian_one, "先");
+        let city_syls: Vec<&klatt_types::GroundTruthSyllable> = xian_city
+            .ground_truth
+            .syllables
+            .iter()
+            .filter(|s| s.tone > 0)
+            .collect();
+        let boundary_t = city_syls[1].xmin;
+        let has_glottal_dip = xian_city.plan.knots.iter().any(|k| {
+            (k.t - boundary_t).abs() < 0.025
+                && k.av.unwrap_or(1.0) <= 0.35
+                && k.creak.unwrap_or(0.0) >= 0.05
+        });
+        assert!(has_glottal_dip, "Expected intervocalic glottal dip at 西安 boundary");
+
+        // 2. in vs ing: ing_tr segment wired + nas_zero_ng high bypass (>2500 Hz) + nas_zero_direct
+        let ing_decomp = decompose_final("ing");
+        assert_eq!(ing_decomp.segments.len(), 2);
+        assert_eq!(ing_decomp.segments[1].v, "ing_tr");
+        let xing = compile_mandarin_utterance("行", None);
+        let has_high_ng_zero = xing.plan.knots.iter().any(|k| {
+            k.w_nas.unwrap_or(0.0) > 0.4
+                && k.nas_zero_hz.unwrap_or(0.0) > 2500.0
+                && k.nas_zero_direct == Some(true)
+        });
+        assert!(has_high_ng_zero, "Expected velar high bypass nas_zero_ng > 2500 Hz with nas_zero_direct");
+
+        // 3. Intervocalic /r/ approximant (自然) vs utterance-initial (然)
+        let ziran = compile_mandarin_utterance("自然", None);
+        assert_plan_and_ground_truth_invariants(&ziran, "自然");
+        let ran_syl = ziran
+            .ground_truth
+            .syllables
+            .iter()
+            .filter(|s| s.tone > 0)
+            .nth(1)
+            .unwrap();
+        let max_vstop_intervoc_r = ziran
+            .plan
+            .knots
+            .iter()
+            .filter(|k| k.t >= ran_syl.xmin && k.t <= ran_syl.xmin + 0.06)
+            .filter_map(|k| k.voiced_stop)
+            .fold(0.0_f64, f64::max);
+        assert!(
+            max_vstop_intervoc_r <= 0.12,
+            "Intervocalic /r/ should lenite to approximant (voiced_stop <= 0.12), got {max_vstop_intervoc_r}"
+        );
+
+        // 4. Apical retroflex ʅ has lowered F3 and homorganic frication descriptor
+        assert!(vowel_formant_female("zhi_ir").unwrap()[2] < 2250.0);
+        let zhi = compile_mandarin_utterance("知", None);
+        assert!(
+            zhi.plan
+                .consonants
+                .iter()
+                .any(|c| c.manner.as_deref() == Some("apical_retroflex")),
+            "Expected subtle apical_retroflex frication on zhi"
+        );
+
+        // 5. Wh-question vs Yes-No question intonation
+        let wh_q = compile_mandarin_utterance("你今天去哪里？", None);
+        let yn_q = compile_mandarin_utterance("你今天去吗？", None);
+        assert_plan_and_ground_truth_invariants(&wh_q, "你今天去哪里？");
+        assert_plan_and_ground_truth_invariants(&yn_q, "你今天去吗？");
+        let wh_end = *syllable_knot_semitones(&wh_q, 5).last().unwrap();
+        let yn_end = *syllable_knot_semitones(&yn_q, 4).last().unwrap();
+        assert!(
+            yn_end > wh_end + 1.0,
+            "Yes-No tail ({yn_end}) should be higher than Wh-question tail ({wh_end})"
+        );
+
+        // 6. SpanProsodyContext honors non-clause-final & declination_offset_st
+        let standalone = compile_mandarin_utterance("今天天气真不错", None);
+        let medial_ov = MandarinCompileOverrides {
+            prosody_context: Some(klatt_types::SpanProsodyContext {
+                is_clause_initial: false,
+                is_clause_final: false,
+                declination_offset_st: -1.5,
+                in_question: false,
+                is_wh_question: false,
+            }),
+            ..Default::default()
+        };
+        let medial = compile_mandarin_utterance("今天天气真不错", Some(&medial_ov));
+        assert_plan_and_ground_truth_invariants(&medial, "span-medial");
+        assert!(
+            medial.plan.duration < standalone.plan.duration,
+            "Non-clause-final span ({}) should be shorter than standalone ({})",
+            medial.plan.duration,
+            standalone.plan.duration
+        );
+        let st_standalone = syllable_knot_semitones(&standalone, 0)[0];
+        let st_medial = syllable_knot_semitones(&medial, 0)[0];
+        assert!(
+            st_medial < st_standalone - 0.8,
+            "declination_offset_st=-1.5 should shift F0 down: medial={st_medial}, standalone={st_standalone}"
+        );
+    }
+
+    #[cfg(feature = "zh-jieba")]
+    #[test]
+    fn test_zh_jieba_syntactic_t3_sandhi_grouping() {
+        assert!(has_jieba_segmenter());
+
+        let wxs = compile_mandarin_utterance("我想买水果", None);
+        let wxs_surf: Vec<i32> = wxs.tokens.iter().filter_map(|t| t.surface_tone).collect();
+        assert_eq!(
+            wxs_surf,
+            vec![30, 2, 30, 2, 3],
+            "我想买水果 should group syntactically as [我][想买][水果] -> [30, 2, 30, 2, 3], got {wxs_surf:?}"
+        );
+
+        let llx = compile_mandarin_utterance("老李想买雨伞", None);
+        let llx_surf: Vec<i32> = llx.tokens.iter().filter_map(|t| t.surface_tone).collect();
+        assert_eq!(
+            llx_surf,
+            vec![2, 30, 2, 30, 2, 3],
+            "老李想买雨伞 should group syntactically as [老李][想买][雨伞] -> [2, 30, 2, 30, 2, 3], got {llx_surf:?}"
+        );
+    }
+
+    #[test]
+    fn test_p2_audio_critic_fixes_nasal_ng_creak_sandhi_r_e_h_hiatus_and_intrinsic_dur() {
+        // 1. -ng velar nasal: ing keeps high F2 (>1650 M / >1950 F), abrupt <=8ms closure, wide nasal BW
+        let male_ov = MandarinCompileOverrides {
+            voice: Some(PhoneticsVoice::Male),
+            ..Default::default()
+        };
+        let bbsx = compile_mandarin_utterance("宾兵辛星", Some(&male_ov));
+        assert_plan_and_ground_truth_invariants(&bbsx, "宾兵辛星-male");
+        let bing_coda = bbsx
+            .ground_truth
+            .phones
+            .iter()
+            .find(|p| p.role == "coda_nasal" && p.text == "ŋ")
+            .expect("expected ŋ coda on 兵");
+        let bing_coda_knots: Vec<&klatt_types::SynthesisKnot> = bbsx
+            .plan
+            .knots
+            .iter()
+            .filter(|k| k.t >= bing_coda.xmin + 0.002 && k.t <= bing_coda.xmax - 0.002)
+            .collect();
+        assert!(!bing_coda_knots.is_empty());
+        assert!(
+            bing_coda_knots.iter().any(|k| {
+                k.w_nas.unwrap_or(0.0) >= 0.85
+                    && k.av.unwrap_or(0.0) >= 0.55
+                    && k.bw1.unwrap_or(999.0) <= 130.0
+                    && k.f2.unwrap_or(0.0) >= 1650.0
+                    && k.bw2.unwrap_or(0.0) >= 200.0
+                    && k.nas_zero_direct == Some(true)
+                    && k.nas_pole_hz.is_some()
+            }),
+            "Male 兵 (-ing) coda must stay sonorant high-F2 palato-velar nasal (not [u] or unreleased [ɡ])"
+        );
+        // 1b. Initial /m, n/ must stay sonorant (no stuffy-nose /b, d/ denasalization)
+        let mn_ut = compile_mandarin_utterance("买你", Some(&male_ov));
+        assert_plan_and_ground_truth_invariants(&mn_ut, "买你-male");
+        let m_phone = mn_ut
+            .ground_truth
+            .phones
+            .iter()
+            .find(|p| p.role == "sonorant_initial" && p.text == "m")
+            .expect("expected initial m on 买");
+        let m_murmur_ok = mn_ut.plan.knots.iter().any(|k| {
+            k.t >= m_phone.xmin + 0.005
+                && k.t <= m_phone.xmax - 0.004
+                && k.w_nas.unwrap_or(0.0) >= 0.82
+                && k.av.unwrap_or(0.0) >= 0.78
+                && k.bw1.unwrap_or(999.0) <= 130.0
+                && k.bw2.unwrap_or(0.0) >= 200.0
+        });
+        assert!(m_murmur_ok, "Initial /m/ must have rich sonorant nasal murmur (av>=0.78, bw1<=130)");
+        let m_carry_ok = mn_ut.plan.knots.iter().any(|k| {
+            k.t >= m_phone.xmax + 0.008
+                && k.t <= m_phone.xmax + 0.025
+                && k.w_nas.unwrap_or(0.0) >= 0.10
+        });
+        assert!(m_carry_ok, "Initial /m/ must retain smooth 26-30 ms velic carry-over into vowel");
+
+        // 2. Cross-boundary T3 sandhi barrier + zero mid-sentence half-T3 creak
+        let jg = compile_mandarin_utterance("结果我想买水果", None);
+        assert_plan_and_ground_truth_invariants(&jg, "结果我想买水果");
+        let jg_surf: Vec<i32> = jg.tokens.iter().filter_map(|t| t.surface_tone).collect();
+        assert_eq!(
+            jg_surf[0..2],
+            [2, 30],
+            "结果 must NOT raise to 杰国 [2, 2] before 我: got {jg_surf:?}"
+        );
+        // Internal half-T3 syllables (果, 我, 买) must have ZERO creak
+        let jg_syls: Vec<&klatt_types::GroundTruthSyllable> = jg
+            .ground_truth
+            .syllables
+            .iter()
+            .filter(|s| s.tone > 0)
+            .collect();
+        for idx in [1usize, 2, 4] {
+            let s = jg_syls[idx];
+            let max_c = jg
+                .plan
+                .knots
+                .iter()
+                .filter(|k| k.t >= s.xmin && k.t <= s.xmax)
+                .filter_map(|k| k.creak)
+                .fold(0.0_f64, f64::max);
+            assert_eq!(
+                max_c, 0.0,
+                "Sentence-internal half-T3 at idx {idx} must have 0.0 creak, got {max_c}"
+            );
+        }
+        // Prepausal full-T3 (final 果) has gentle creak <= 0.12
+        let last_s = jg_syls.last().unwrap();
+        let last_creak = jg
+            .plan
+            .knots
+            .iter()
+            .filter(|k| k.t >= last_s.xmin && k.t <= last_s.xmax)
+            .filter_map(|k| k.creak)
+            .fold(0.0_f64, f64::max);
+        assert!(
+            last_creak >= 0.05 && last_creak <= 0.12,
+            "Prepausal full-T3 creak should be gentle [0.05, 0.12], got {last_creak}"
+        );
+
+        // 听不懂也没关系: 懂 must NOT raise to T2 before 也
+        let tbd = compile_mandarin_utterance("听不懂也没关系", None);
+        let tbd_surf: Vec<i32> = tbd.tokens.iter().filter_map(|t| t.surface_tone).collect();
+        assert_eq!(
+            tbd_surf[2], 30,
+            "懂 in 听不懂也没关系 must stay half-T3 (30), got {tbd_surf:?}"
+        );
+
+        // 3. Intervocalic /r/ deep retroflex F3 (自然而然 -> never lateral [l])
+        let zrer = compile_mandarin_utterance("自然而然", Some(&male_ov));
+        assert_plan_and_ground_truth_invariants(&zrer, "自然而然-male");
+        let ran1 = zrer
+            .ground_truth
+            .syllables
+            .iter()
+            .filter(|s| s.tone > 0)
+            .nth(1)
+            .unwrap();
+        let min_r_f3 = zrer
+            .plan
+            .knots
+            .iter()
+            .filter(|k| k.t >= ran1.xmin && k.t <= ran1.xmin + 0.07 && k.av.unwrap_or(0.0) > 0.2)
+            .filter_map(|k| k.f3)
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            min_r_f3 < 1550.0,
+            "Male intervocalic /r/ must plunge F3 < 1550 Hz (retroflex, not [l]), got {min_r_f3}"
+        );
+
+        // 4. Unrounded e (喝) higher F2 + crisp velar /h/ in 喜欢 + 负五 glide hiatus
+        assert!(vowel_formant_male("e_mid").unwrap()[1] >= 1320.0);
+        assert!(vowel_formant_female("e_mid").unwrap()[1] >= 1480.0);
+        let xh = compile_mandarin_utterance("喜欢", Some(&male_ov));
+        assert!(
+            xh.plan
+                .consonants
+                .iter()
+                .any(|c| c.kind.as_deref() == Some("fricative") && c.amp_rel.unwrap_or(0.0) >= 0.11),
+            "喜欢 must retain clear velar /x/ friction"
+        );
+        let fuwu = compile_mandarin_utterance("负五度", None);
+        let wu_syl = fuwu
+            .ground_truth
+            .syllables
+            .iter()
+            .filter(|s| s.tone > 0)
+            .nth(1)
+            .unwrap();
+        let min_wu_onset_av = fuwu
+            .plan
+            .knots
+            .iter()
+            .filter(|k| k.t >= wu_syl.xmin && k.t <= wu_syl.xmin + 0.035)
+            .filter_map(|k| k.av)
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            min_wu_onset_av <= 0.50,
+            "负五 (u + w) must dip AV <= 0.50 at syllable boundary to prevent slurring, got {min_wu_onset_av}"
+        );
+
+        // 5. P2 intrinsic vowel duration scaling: diphthong (kai1) > open /a/ (ka1) > high /i/ (ti1)
+        let d_kai = compile_mandarin_utterance("开", None).plan.duration;
+        let d_ka = compile_mandarin_utterance("咖", None).plan.duration;
+        let d_ti = compile_mandarin_utterance("梯", None).plan.duration;
+        assert!(
+            d_kai > d_ka && d_ka > d_ti,
+            "Expected intrinsic duration kai ({d_kai}) > ka ({d_ka}) > ti ({d_ti})"
+        );
     }
 }

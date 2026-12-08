@@ -1,8 +1,10 @@
 use crate::acoustic_tables::{english_consonant_spec, english_vowel_def};
 use crate::lexicon::{
-    fallback_english_word_to_arpabet, is_arpabet_consonant, is_arpabet_vowel, is_known_acronym,
-    lookup_clause_final_enclitic, lookup_connected_reduction, lookup_english_lexicon_exact,
-    lookup_letter_name, lookup_weak_form, resolve_external_english_g2p,
+    english_number_to_word_arpabets, fallback_english_word_to_arpabet, is_arpabet_consonant,
+    is_arpabet_vowel, is_known_acronym, is_numeric_literal_str, lookup_clause_final_enclitic,
+    lookup_connected_reduction, lookup_english_lexicon_owned, lookup_letter_name,
+    lookup_pronounceable_acronym, lookup_weak_form, resolve_external_english_g2p,
+    spell_acronym_to_word_arpabets,
 };
 use crate::types::{EnglishG2PResult, EnglishStructuredInput, ParsedEnglishToken};
 
@@ -960,8 +962,424 @@ fn lookup_verb_heteronym(w: &str) -> Option<&'static str> {
         "decrease" => Some("D IH0 K R IY1 S"),
         "export" => Some("EH0 K S P AO1 R T"),
         "import" => Some("IH0 M P AO1 R T"),
+        "protest" => Some("P R AX0 T EH1 S T"),
+        "rebel" => Some("R IH0 B EH1 L"),
+        "refuse" => Some("R IH0 F Y UW1 Z"),
+        "insult" => Some("IH0 N S AH1 L T"),
+        "progress" => Some("P R AX0 G R EH1 S"),
+        "refund" => Some("R IH0 F AH1 N D"),
+        "reject" => Some("R IH0 JH EH1 K T"),
+        "convert" => Some("K AX0 N V ER1 T"),
+        "desert" => Some("D IH0 Z ER1 T"),
+        "digest" => Some("D AY0 JH EH1 S T"),
+        "separate" => Some("S EH1 P AXR0 EY2 T"),
+        "estimate" => Some("EH1 S T AX0 M EY2 T"),
+        "graduate" => Some("G R AE1 JH UW0 EY2 T"),
+        "close" => Some("K L OW1 Z"),
+        "house" => Some("HH AW1 Z"),
+        "excuse" => Some("IH0 K S K Y UW1 Z"),
+        "wind" => Some("W AY1 N D"),
+        "tear" => Some("T EH1 R"),
         _ => None,
     }
+}
+
+fn is_infinitive_to_preceder(w: &str) -> bool {
+    matches!(
+        w,
+        "want" | "wants" | "wanted" | "need" | "needs" | "needed" | "try" | "tries" | "tried"
+            | "like" | "likes" | "liked" | "love" | "loves" | "loved" | "hate" | "hates"
+            | "hope" | "hopes" | "hoped" | "plan" | "plans" | "planned" | "have" | "has"
+            | "had" | "going" | "able" | "ready" | "easy" | "hard" | "time" | "how" | "where"
+            | "what" | "used" | "ought" | "seem" | "seems" | "seemed" | "decide" | "decided"
+            | "begin" | "began" | "start" | "started" | "learn" | "learned" | "help" | "helped"
+            | "ask" | "asked" | "tell" | "told" | "expect" | "wish" | "prefer" | "choose"
+            | "chose" | "fail" | "failed" | "manage" | "managed" | "continue"
+            | "order" | "in" | "enough" | "too" | "willing" | "eager" | "supposed"
+    )
+}
+
+fn is_subject_pronoun(w: &str) -> bool {
+    matches!(w, "i" | "you" | "we" | "they")
+}
+
+fn is_nn_compound_head(w: &str) -> bool {
+    matches!(
+        w,
+        "shop" | "store" | "room" | "house" | "station" | "stop" | "card" | "number" | "book"
+            | "bag" | "box" | "cup" | "cake" | "pie" | "juice" | "tea" | "park" | "lot" | "pool"
+            | "bus" | "car" | "truck" | "train" | "plane" | "boat" | "ship" | "lamp" | "table"
+            | "chair" | "desk" | "door" | "wall" | "board" | "screen" | "phone" | "code" | "file"
+            | "list" | "map" | "model" | "engine" | "system" | "server" | "client" | "tool" | "app"
+            | "page" | "site" | "bar" | "club" | "team" | "game" | "show" | "zone" | "rate"
+            | "plan" | "test" | "check" | "point" | "place" | "bridge" | "tower" | "center"
+            | "office" | "school" | "class" | "band" | "paper" | "report" | "letter" | "note"
+            | "print" | "wave" | "learning" | "engineer" | "anchor" | "driver" | "maker"
+            | "keeper" | "holder" | "owner" | "manager" | "leader" | "player" | "worker"
+            | "teacher" | "student" | "doctor" | "nurse" | "guard" | "agent" | "cream" | "dog"
+    )
+}
+
+fn is_non_noun_modifier(w: &str) -> bool {
+    matches!(
+        w,
+        "hot" | "cold" | "big" | "small" | "good" | "bad" | "new" | "old" | "red" | "blue"
+            | "green" | "white" | "black" | "dark" | "bright" | "clear" | "warm" | "cool" | "nice"
+            | "great" | "fine" | "sweet" | "fresh" | "fast" | "slow" | "hard" | "soft" | "long"
+            | "short" | "high" | "low" | "full" | "empty" | "open" | "close" | "real" | "true"
+            | "free" | "safe" | "clean" | "dry" | "wet" | "rich" | "poor" | "young" | "strong"
+            | "weak" | "heavy" | "light" | "deep" | "wide" | "tall" | "loud" | "quiet" | "quick"
+            | "smart" | "brave" | "calm" | "tiny" | "huge" | "rural" | "noisy" | "complex"
+            | "strange" | "sixth" | "first" | "second" | "third" | "fourth" | "fifth" | "every"
+            | "each" | "many" | "much" | "more" | "most" | "some" | "any" | "all" | "no" | "this"
+            | "that" | "these" | "those" | "my" | "your" | "our" | "their" | "his" | "her" | "its"
+            | "very" | "really" | "truly" | "strictly" | "just" | "only" | "even" | "still"
+            | "never" | "always" | "not" | "one" | "two" | "three" | "four" | "five" | "six"
+            | "seven" | "eight" | "nine" | "ten" | "can" | "could" | "will" | "would" | "should"
+            | "may" | "might" | "must" | "do" | "does" | "did" | "have" | "has" | "had" | "make"
+            | "take" | "give" | "get" | "got" | "see" | "saw" | "know" | "find" | "keep" | "let"
+            | "put" | "run" | "set" | "play" | "read" | "write" | "buy" | "sell" | "use" | "need"
+            | "want" | "like" | "love" | "watch" | "hold" | "check" | "meet" | "call" | "visit"
+            | "enter" | "leave" | "start" | "stop" | "build" | "send" | "bring" | "carry" | "pass"
+            | "show" | "tell" | "ask" | "help" | "feel" | "seem" | "look" | "hear" | "wait"
+            | "work" | "live" | "go" | "come" | "stay" | "walk" | "drive" | "move" | "turn"
+            | "pick" | "pull" | "push" | "drop" | "cut" | "hit" | "beat" | "eat" | "drink"
+    )
+}
+
+fn is_lexicalized_adj_noun_compound(w1: &str, w2: &str) -> bool {
+    matches!(
+        (w1, w2),
+        ("high", "school")
+            | ("white", "house")
+            | ("green", "house")
+            | ("hot", "dog")
+            | ("black", "board")
+            | ("ice", "cream")
+            | ("dark", "room")
+            | ("hard", "drive")
+            | ("soft", "drink")
+    )
+}
+
+fn apply_nn_compound_stress(clause_tokens: &mut [ParsedEnglishToken]) {
+    // Group token indices by word within the clause (excluding pauses)
+    let mut word_spans: Vec<(String, Vec<usize>)> = Vec::new();
+    for (idx, tok) in clause_tokens.iter().enumerate() {
+        if !tok.is_syllable() {
+            continue;
+        }
+        let cw = tok
+            .word
+            .to_ascii_lowercase()
+            .trim_matches(|c: char| !(c.is_ascii_lowercase() || c == '\''))
+            .to_string();
+        if tok.word_initial || word_spans.is_empty() {
+            word_spans.push((cw, vec![idx]));
+        } else {
+            word_spans.last_mut().unwrap().1.push(idx);
+        }
+    }
+    if word_spans.len() < 2 {
+        return;
+    }
+    for i in 0..(word_spans.len() - 1) {
+        let (ref w1, ref idxs1) = word_spans[i];
+        let (ref w2, ref idxs2) = word_spans[i + 1];
+        if w1.len() < 3 || w2.len() < 3 {
+            continue;
+        }
+        let w1_has_primary = idxs1.iter().any(|&k| clause_tokens[k].stress == 1);
+        let w2_has_primary = idxs2.iter().any(|&k| clause_tokens[k].stress == 1);
+        if !w1_has_primary || !w2_has_primary {
+            continue;
+        }
+        let is_compound = is_lexicalized_adj_noun_compound(w1, w2)
+            || (!is_non_noun_modifier(w1) && is_nn_compound_head(w2));
+        if is_compound {
+            for &k in idxs2 {
+                if clause_tokens[k].stress == 1 {
+                    clause_tokens[k].stress = 2;
+                    clause_tokens[k].ipa = clause_tokens[k].ipa.replacen('ˈ', "ˌ", 1);
+                    clause_tokens[k].arpabet = clause_tokens[k].arpabet.replace('1', "2");
+                }
+            }
+        }
+    }
+}
+
+fn is_tag_question_aux(w: &str) -> bool {
+    matches!(
+        w,
+        "isn't" | "aren't" | "wasn't" | "weren't" | "don't" | "doesn't" | "didn't" | "can't"
+            | "couldn't" | "won't" | "wouldn't" | "shouldn't" | "haven't" | "hasn't" | "hadn't"
+            | "is" | "are" | "was" | "were" | "do" | "does" | "did" | "can" | "could" | "will"
+            | "would" | "should" | "have" | "has" | "had"
+    )
+}
+
+fn is_tag_question_pronoun(w: &str) -> bool {
+    matches!(w, "it" | "you" | "we" | "they" | "he" | "she" | "i" | "there")
+}
+
+fn is_wh_leading_filler(w: &str) -> bool {
+    matches!(
+        w,
+        "and" | "but" | "so" | "or" | "well" | "now" | "then" | "wait" | "hey" | "oh" | "um"
+            | "uh" | "okay" | "ok" | "actually" | "basically" | "honestly" | "please" | "sorry"
+            | "in" | "on" | "at" | "to" | "for" | "from" | "with" | "by" | "about" | "of"
+            | "into" | "over" | "under"
+    )
+}
+
+fn resolve_contextual_heteronym(
+    lower: &str,
+    words: &[String],
+    w_idx: usize,
+) -> Option<&'static str> {
+    let prev = clean_lower_word_at(words, (w_idx as isize) - 1);
+    let next = clean_lower_word_at(words, (w_idx as isize) + 1);
+    let is_verb_ctx = is_verb_heteronym_context(words, w_idx);
+
+    match lower {
+        "read" => {
+            let perf_or_passive = matches!(
+                prev.as_str(),
+                "have" | "has" | "had" | "was" | "were" | "been" | "already" | "just" | "never"
+                    | "ever" | "recently" | "once" | "twice" | "being"
+            );
+            let third_sg_past = matches!(prev.as_str(), "he" | "she" | "it" | "who");
+            let has_past_marker = !matches!(
+                prev.as_str(),
+                "will" | "would" | "can" | "could" | "shall" | "should" | "may" | "might"
+                    | "must" | "to" | "don't" | "doesn't" | "didn't" | "won't" | "can't"
+            ) && words.iter().any(|tok| {
+                let cw = tok
+                    .to_ascii_lowercase()
+                    .trim_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '\''))
+                    .to_string();
+                matches!(
+                    cw.as_str(),
+                    "yesterday" | "ago" | "last" | "earlier" | "already" | "previously"
+                )
+            });
+            if perf_or_passive || third_sg_past || has_past_marker {
+                Some("R EH1 D")
+            } else {
+                Some("R IY1 D")
+            }
+        }
+        "live" => {
+            let adj_prev = matches!(
+                prev.as_str(),
+                "a" | "the" | "this" | "that" | "is" | "are" | "was" | "were" | "be" | "been"
+                    | "go" | "goes" | "went" | "going" | "stay" | "watch" | "watching" | "play"
+                    | "playing" | "stream" | "streaming" | "broadcast" | "perform" | "performing"
+                    | "on" | "very" | "real" | "our" | "my" | "your" | "their" | "its"
+            );
+            let adj_next = matches!(
+                next.as_str(),
+                "music" | "show" | "shows" | "concert" | "concerts" | "stream" | "streaming"
+                    | "broadcast" | "tv" | "television" | "event" | "events" | "performance"
+                    | "audience" | "action" | "wire" | "ammo" | "demo" | "feed" | "video"
+                    | "audio" | "radio" | "stage" | "band" | "chat" | "session" | "coverage"
+                    | "data" | "update" | "updates" | "coding" | "recording" | "version"
+            );
+            if !is_verb_ctx && (adj_prev || adj_next) {
+                Some("L AY1 V")
+            } else {
+                Some("L IH1 V")
+            }
+        }
+        "lead" => {
+            let metal_ctx = |w: &str| {
+                matches!(
+                    w,
+                    "heavy" | "toxic" | "poison" | "poisoning" | "pipe" | "pipes" | "paint"
+                        | "pencil" | "pencils" | "bullet" | "bullets" | "weight" | "weights"
+                        | "shield" | "shielding" | "acid" | "battery" | "batteries" | "solder"
+                        | "metal" | "iron" | "copper" | "zinc" | "gold" | "silver" | "tin"
+                        | "free" | "based" | "lined" | "made" | "of" | "like"
+                )
+            };
+            if !is_verb_ctx && (metal_ctx(&prev) || metal_ctx(&next)) {
+                Some("L EH1 D")
+            } else {
+                Some("L IY1 D")
+            }
+        }
+        "wind" => {
+            if is_verb_ctx || matches!(next.as_str(), "up" | "down" | "around" | "through" | "back") {
+                Some("W AY1 N D")
+            } else {
+                Some("W IH1 N D")
+            }
+        }
+        "close" => {
+            let imperative_verb = w_idx == 0 && is_object_np_starter(&next);
+            if is_verb_ctx || imperative_verb {
+                Some("K L OW1 Z")
+            } else {
+                Some("K L OW1 S")
+            }
+        }
+        "use" => {
+            let noun_prev = matches!(
+                prev.as_str(),
+                "a" | "the" | "this" | "that" | "no" | "any" | "some" | "good" | "great"
+                    | "best" | "full" | "wide" | "daily" | "common" | "heavy" | "fair" | "free"
+                    | "safe" | "proper" | "public" | "personal" | "commercial" | "internal"
+                    | "external" | "practical" | "regular" | "single" | "multi" | "in" | "of"
+                    | "for" | "out" | "make" | "makes" | "made" | "making" | "put" | "its"
+                    | "my" | "your" | "his" | "her" | "our" | "their" | "what"
+            );
+            if !is_verb_ctx && noun_prev {
+                Some("Y UW1 S")
+            } else {
+                Some("Y UW1 Z")
+            }
+        }
+        "tear" => {
+            if is_verb_ctx
+                || (w_idx == 0 && is_object_np_starter(&next))
+                || matches!(
+                    next.as_str(),
+                    "up" | "down" | "apart" | "off" | "out" | "open" | "through" | "away" | "it"
+                        | "them"
+                )
+            {
+                Some("T EH1 R")
+            } else {
+                Some("T IH1 R")
+            }
+        }
+        "bow" => {
+            let bow_ow_ctx = |w: &str| {
+                matches!(
+                    w,
+                    "arrow" | "arrows" | "tie" | "ties" | "ribbon" | "violin" | "cello" | "string"
+                        | "strings" | "rain" | "hair" | "red" | "blue" | "pretty" | "nice"
+                )
+            };
+            let next2 = clean_lower_word_at(words, (w_idx as isize) + 2);
+            if bow_ow_ctx(&prev)
+                || bow_ow_ctx(&next)
+                || (next == "and" && matches!(next2.as_str(), "arrow" | "arrows"))
+            {
+                Some("B OW1")
+            } else {
+                Some("B AW1")
+            }
+        }
+        "minute" => {
+            let tiny_prev = matches!(
+                prev.as_str(),
+                "very" | "so" | "too" | "extremely" | "tiny" | "most" | "in"
+            );
+            let tiny_next = matches!(
+                next.as_str(),
+                "detail" | "details" | "amount" | "amounts" | "difference" | "differences"
+                    | "change" | "changes" | "fraction" | "trace" | "traces" | "particle"
+                    | "particles" | "quantity" | "quantities" | "scale" | "error" | "errors"
+            );
+            if tiny_prev || tiny_next {
+                Some("M AY0 N UW1 T")
+            } else {
+                Some("M IH1 N AX0 T")
+            }
+        }
+        "house" => {
+            if is_verb_ctx {
+                Some("HH AW1 Z")
+            } else {
+                Some("HH AW1 S")
+            }
+        }
+        "excuse" => {
+            let imperative_verb =
+                matches!(next.as_str(), "me" | "us" | "him" | "her" | "them" | "my" | "our");
+            if is_verb_ctx || imperative_verb {
+                Some("IH0 K S K Y UW1 Z")
+            } else {
+                Some("IH0 K S K Y UW1 S")
+            }
+        }
+        "content" => {
+            let adj_prev = matches!(
+                prev.as_str(),
+                "am" | "is" | "are" | "was" | "were" | "be" | "been" | "being" | "feel" | "feels"
+                    | "felt" | "seem" | "seems" | "seemed" | "look" | "looks" | "looked"
+                    | "remain" | "stay" | "very" | "quite" | "perfectly" | "completely" | "truly"
+                    | "so" | "not" | "i'm" | "he's" | "she's" | "we're" | "they're" | "you're"
+            );
+            if adj_prev || matches!(next.as_str(), "with" | "to") {
+                Some("K AX0 N T EH1 N T")
+            } else {
+                Some("K AA1 N T EH2 N T")
+            }
+        }
+        "separate" => {
+            let imperative_verb = w_idx == 0 && is_object_np_starter(&next);
+            if is_verb_ctx || imperative_verb {
+                Some("S EH1 P AXR0 EY2 T")
+            } else {
+                Some("S EH1 P AXR0 AX0 T")
+            }
+        }
+        "estimate" => {
+            if is_verb_ctx {
+                Some("EH1 S T AX0 M EY2 T")
+            } else {
+                Some("EH1 S T AX0 M AX0 T")
+            }
+        }
+        "graduate" => {
+            if is_verb_ctx || matches!(next.as_str(), "from" | "in" | "with") {
+                Some("G R AE1 JH UW0 EY2 T")
+            } else {
+                Some("G R AE1 JH UW0 AX0 T")
+            }
+        }
+        _ => {
+            if let Some(vh) = lookup_verb_heteronym(lower) {
+                if is_verb_ctx {
+                    return Some(vh);
+                }
+            }
+            None
+        }
+    }
+}
+
+fn is_that_demonstrative(words: &[String], w_idx: usize, prev_clean: &str, next_clean: &str) -> bool {
+    if w_idx == 0 {
+        return true;
+    }
+    if matches!(
+        prev_clean,
+        "in" | "on" | "at" | "for" | "with" | "about" | "from" | "of" | "by" | "to" | "like"
+            | "after" | "before" | "during" | "without" | "beyond" | "than" | "as"
+    ) {
+        return true;
+    }
+    if matches!(
+        next_clean,
+        "one" | "is" | "was" | "will" | "would" | "can" | "could" | "should" | "way" | "kind"
+            | "time" | "day" | "thing" | "place" | "person" | "man" | "woman" | "book" | "car"
+            | "house" | "idea" | "case" | "point" | "part" | "word" | "much" | "many" | "long"
+            | "far" | "fast" | "good" | "bad" | "big" | "small" | "great" | "easy" | "hard"
+    ) && !matches!(
+        prev_clean,
+        "know" | "knows" | "knew" | "think" | "thinks" | "thought" | "say" | "says" | "said"
+            | "believe" | "believes" | "hope" | "hopes" | "feel" | "feels" | "felt" | "see"
+            | "saw" | "hear" | "heard" | "tell" | "told" | "sure" | "glad" | "true" | "so"
+            | "fact" | "reason" | "claim" | "means" | "mean" | "meant" | "show" | "shows"
+            | "showed" | "prove" | "proves" | "note" | "found" | "find" | "notice" | "noticed"
+    ) {
+        return true;
+    }
+    let _ = words;
+    false
 }
 
 fn is_modal_or_aux_trigger(w: &str) -> bool {
@@ -1156,8 +1574,10 @@ fn is_non_verbal_preceding_word(w: &str) -> bool {
 }
 
 fn preprocess_inline_english_symbols(piece: &str) -> String {
-    let chars1: Vec<char> = piece.chars().collect();
-    let mut s1 = String::with_capacity(piece.len() + 16);
+    // Normalize curly apostrophe first
+    let piece_norm = piece.replace('\u{2019}', "'");
+    let chars1: Vec<char> = piece_norm.chars().collect();
+    let mut s1 = String::with_capacity(piece_norm.len() + 16);
     let mut i = 0;
     while i < chars1.len() {
         if chars1[i].is_ascii_alphabetic()
@@ -1213,14 +1633,129 @@ fn preprocess_inline_english_symbols(piece: &str) -> String {
         }
     }
 
+    // Pass 4: Currency ($50, $12.50, -$50, €50, £20, ¥500), Time (3:30, 3:05, 3:00),
+    // Negative numbers (-5, -3.14), and Percent (100%, 98.6%)
     let chars4: Vec<char> = s3.chars().collect();
-    let mut s4 = String::with_capacity(s3.len() + 8);
+    let mut s4 = String::with_capacity(s3.len() + 24);
     i = 0;
     while i < chars4.len() {
+        let at_token_start = i == 0
+            || chars4[i - 1].is_whitespace()
+            || matches!(chars4[i - 1], '(' | '[' | '"' | '\'' | '/');
+
+        // Optional leading minus before currency or number
+        let has_leading_minus = at_token_start
+            && matches!(chars4[i], '-' | '\u{2212}')
+            && i + 1 < chars4.len()
+            && (chars4[i + 1].is_ascii_digit()
+                || matches!(chars4[i + 1], '$' | '€' | '£' | '¥'));
+        if has_leading_minus {
+            s4.push_str("minus ");
+            i += 1;
+            continue;
+        }
+
+        // Currency symbols: $, €, £, ¥ followed by digits (optional commas & decimal)
+        if matches!(chars4[i], '$' | '€' | '£' | '¥')
+            && i + 1 < chars4.len()
+            && chars4[i + 1].is_ascii_digit()
+        {
+            let cur_sym = chars4[i];
+            let mut j = i + 1;
+            while j < chars4.len() && (chars4[j].is_ascii_digit() || chars4[j] == ',') {
+                j += 1;
+            }
+            let int_str: String = chars4[i + 1..j].iter().filter(|c| c.is_ascii_digit()).collect();
+            let mut frac_str = String::new();
+            if j + 1 < chars4.len() && chars4[j] == '.' && chars4[j + 1].is_ascii_digit() {
+                let f_start = j + 1;
+                j += 1;
+                while j < chars4.len() && chars4[j].is_ascii_digit() {
+                    j += 1;
+                }
+                frac_str = chars4[f_start..j].iter().collect();
+            }
+            let (sg, pl, sub_sg, sub_pl) = match cur_sym {
+                '$' => ("dollar", "dollars", Some("cent"), Some("cents")),
+                '€' => ("euro", "euros", Some("cent"), Some("cents")),
+                '£' => ("pound", "pounds", Some("penny"), Some("pence")),
+                _ => ("yen", "yen", None, None),
+            };
+            let int_val = int_str.parse::<u64>().unwrap_or(0);
+            // Insert comma for 4-digit currency so 1999 reads as cardinal, not year
+            let fmt_int = if int_str.len() == 4 {
+                format!("{},{}", &int_str[..1], &int_str[1..])
+            } else {
+                int_str.clone()
+            };
+            if frac_str.is_empty() {
+                let unit = if int_val == 1 { sg } else { pl };
+                s4.push_str(&format!("{fmt_int} {unit}"));
+            } else if frac_str.len() == 2 && sub_sg.is_some() {
+                let cents_val = frac_str.parse::<u64>().unwrap_or(0);
+                let c_unit = if cents_val == 1 {
+                    sub_sg.unwrap()
+                } else {
+                    sub_pl.unwrap()
+                };
+                if int_val == 0 && cents_val > 0 {
+                    s4.push_str(&format!("{cents_val} {c_unit}"));
+                } else if cents_val == 0 {
+                    let unit = if int_val == 1 { sg } else { pl };
+                    s4.push_str(&format!("{fmt_int} {unit}"));
+                } else {
+                    let unit = if int_val == 1 { sg } else { pl };
+                    s4.push_str(&format!("{fmt_int} {unit} and {cents_val} {c_unit}"));
+                }
+            } else {
+                let unit = if int_val == 1 && frac_str.is_empty() { sg } else { pl };
+                s4.push_str(&format!("{int_str}.{frac_str} {unit}"));
+            }
+            i = j;
+            continue;
+        }
+
+        // Time literals: H:MM or HH:MM (e.g. 3:30, 3:05, 3:00, 12:45)
+        if chars4[i].is_ascii_digit() && at_token_start {
+            let mut j = i;
+            while j < chars4.len() && chars4[j].is_ascii_digit() {
+                j += 1;
+            }
+            let h_len = j - i;
+            if (1..=2).contains(&h_len)
+                && j + 2 < chars4.len()
+                && chars4[j] == ':'
+                && chars4[j + 1].is_ascii_digit()
+                && chars4[j + 2].is_ascii_digit()
+                && (j + 3 == chars4.len() || !chars4[j + 3].is_ascii_digit())
+            {
+                let h_str: String = chars4[i..j].iter().collect();
+                let m_str: String = chars4[j + 1..j + 3].iter().collect();
+                if let (Ok(hh), Ok(mm)) = (h_str.parse::<u32>(), m_str.parse::<u32>()) {
+                    if hh <= 23 && mm <= 59 {
+                        if mm == 0 {
+                            s4.push_str(&format!("{hh} o'clock"));
+                        } else if mm < 10 {
+                            s4.push_str(&format!("{hh} oh {mm}"));
+                        } else {
+                            s4.push_str(&format!("{hh} {mm}"));
+                        }
+                        i = j + 3;
+                        // Separate attached am/pm (e.g. 3:30pm -> 3 30 pm)
+                        if i < chars4.len() && chars4[i].is_ascii_alphabetic() {
+                            s4.push(' ');
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // Numbers followed by % or ％ (including decimals like 98.6% and commas like 1,000%)
         if chars4[i].is_ascii_digit() {
             let start = i;
             let mut j = i + 1;
-            while j < chars4.len() && chars4[j].is_ascii_digit() {
+            while j < chars4.len() && (chars4[j].is_ascii_digit() || chars4[j] == ',') {
                 j += 1;
             }
             if j + 1 < chars4.len() && chars4[j] == '.' && chars4[j + 1].is_ascii_digit() {
@@ -1310,13 +1845,22 @@ fn is_verb_heteronym_context(words: &[String], w_idx: usize) -> bool {
         prev_idx -= 1;
         prev = clean_lower_word_at(words, prev_idx);
     }
-    if is_modal_or_aux_trigger(&prev) {
+    if is_modal_or_aux_trigger(&prev) || is_subject_pronoun(&prev) {
         return true;
     }
     if prev == "to" {
         let before_to = clean_lower_word_at(words, prev_idx - 1);
         let next_w = clean_lower_word_at(words, (w_idx as isize) + 1);
-        if !is_prepositional_to_preceder(&before_to) && is_object_np_starter(&next_w) {
+        if !is_prepositional_to_preceder(&before_to)
+            && (is_object_np_starter(&next_w)
+                || is_infinitive_to_preceder(&before_to)
+                || next_w.is_empty()
+                || matches!(
+                    next_w.as_str(),
+                    "in" | "on" | "at" | "up" | "down" | "out" | "off" | "with" | "from" | "here"
+                        | "there" | "now" | "well" | "better" | "together" | "alone"
+                ))
+        {
             return true;
         }
     }
@@ -1341,8 +1885,7 @@ fn word_starts_with_vowel_sound(raw_next_word: &str) -> bool {
     if lower.is_empty() {
         return false;
     }
-    let arpa = lookup_english_lexicon_exact(&lower)
-        .map(str::to_string)
+    let arpa = lookup_english_lexicon_owned(&lower)
         .unwrap_or_else(|| fallback_english_word_to_arpabet(&lower));
     if arpa.is_empty() {
         return matches!(lower.as_bytes()[0], b'a' | b'e' | b'i' | b'o' | b'u');
@@ -1419,16 +1962,24 @@ fn split_clauses_preserving_delims(s: &str) -> Vec<(&str, bool)> {
         }
 
         if matched_end.is_none() && is_clause_punct(ch) {
-            let mut p1 = i + ch.len_utf8();
-            while p1 < s.len() {
-                let c1 = s[p1..].chars().next().unwrap();
-                if is_clause_punct(c1) {
-                    p1 += c1.len_utf8();
-                } else {
-                    break;
+            // Preserve commas inside numeric literals like 10,000 or 1,234,567
+            let is_numeric_comma = ch == ','
+                && i > 0
+                && s.as_bytes()[i - 1].is_ascii_digit()
+                && i + 1 < s.len()
+                && s.as_bytes()[i + 1].is_ascii_digit();
+            if !is_numeric_comma {
+                let mut p1 = i + ch.len_utf8();
+                while p1 < s.len() {
+                    let c1 = s[p1..].chars().next().unwrap();
+                    if is_clause_punct(c1) {
+                        p1 += c1.len_utf8();
+                    } else {
+                        break;
+                    }
                 }
+                matched_end = Some(p1);
             }
-            matched_end = Some(p1);
         }
 
         if matched_end.is_none() && ch == '.' {
@@ -1557,21 +2108,92 @@ fn parse_english_internal(
                     }
                     clause_start = j;
                 }
-                let first_clause_word = if clause_start < tokens.len() {
-                    tokens[clause_start]
+                let mut is_wh = false;
+                let mut words_checked = 0usize;
+                for tok in &tokens[clause_start..] {
+                    if !tok.is_syllable() || !tok.word_initial {
+                        continue;
+                    }
+                    let cw = tok
                         .word
                         .to_ascii_lowercase()
                         .trim_matches(|c: char| !(c.is_ascii_lowercase() || c == '\''))
-                        .to_string()
+                        .to_string();
+                    if cw.is_empty() {
+                        continue;
+                    }
+                    if is_wh_question_word(&cw) {
+                        is_wh = true;
+                        break;
+                    }
+                    words_checked += 1;
+                    if words_checked >= 3 || !is_wh_leading_filler(&cw) {
+                        break;
+                    }
+                }
+                // Alternative question detection ("Coffee or tea?", "Is it red or blue?")
+                let mut or_tok_pos: Option<usize> = None;
+                if !is_wh {
+                    for (rel_i, tok) in tokens[clause_start..].iter().enumerate() {
+                        if tok.is_syllable()
+                            && tok.word_initial
+                            && tok.word.eq_ignore_ascii_case("or")
+                        {
+                            let has_stress_before = tokens[clause_start..clause_start + rel_i]
+                                .iter()
+                                .any(|t| t.is_syllable() && t.stress == 1);
+                            let has_stress_after = tokens[clause_start + rel_i + 1..]
+                                .iter()
+                                .any(|t| t.is_syllable() && t.stress == 1);
+                            if has_stress_before && has_stress_after {
+                                or_tok_pos = Some(clause_start + rel_i);
+                                break;
+                            }
+                        }
+                    }
+                }
+                // Tag question stress normalization (", isn't it?", ", don't you?", ", are you?")
+                if !is_wh && or_tok_pos.is_none() {
+                    let word_starts: Vec<usize> = (clause_start..tokens.len())
+                        .filter(|&k| tokens[k].is_syllable() && tokens[k].word_initial)
+                        .collect();
+                    if word_starts.len() == 2 {
+                        let w0 = tokens[word_starts[0]].word.to_ascii_lowercase();
+                        let w1 = tokens[word_starts[1]].word.to_ascii_lowercase();
+                        if is_tag_question_aux(&w0) && is_tag_question_pronoun(&w1) {
+                            if tokens[word_starts[0]].stress == 0 {
+                                tokens[word_starts[0]].stress = 1;
+                            }
+                            for k in word_starts[1]..tokens.len() {
+                                if tokens[k].is_syllable() {
+                                    tokens[k].stress = 0;
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(or_idx) = or_tok_pos {
+                    // First choice rises (H* H-), final choice after `or` falls (H* L-L%)
+                    for tok in &mut tokens[clause_start..or_idx] {
+                        if tok.is_syllable() {
+                            tok.is_alt_choice_rise = true;
+                            tok.in_question_phrase = false;
+                            tok.is_wh_question = false;
+                        }
+                    }
+                    for tok in &mut tokens[or_idx..] {
+                        if tok.is_syllable() {
+                            tok.in_question_phrase = false;
+                            tok.is_wh_question = false;
+                        }
+                    }
                 } else {
-                    String::new()
-                };
-                let is_wh = is_wh_question_word(&first_clause_word);
-                for tok in &mut tokens[clause_start..] {
-                    if is_wh {
-                        tok.is_wh_question = true;
-                    } else {
-                        tok.in_question_phrase = true;
+                    for tok in &mut tokens[clause_start..] {
+                        if is_wh {
+                            tok.is_wh_question = true;
+                        } else {
+                            tok.in_question_phrase = true;
+                        }
                     }
                 }
             }
@@ -1702,19 +2324,14 @@ fn parse_english_internal(
                 stripped
             };
 
-            if let Some(ext_res) = resolve_external_english_g2p(stripped) {
-                let ext_syls = parse_external_g2p_result(&ext_res, disp);
-                if !ext_syls.is_empty() {
-                    tokens.extend(ext_syls);
-                    words_since_break += 1;
-                    continue;
-                }
-            }
+            let is_upper_acronym_in_mixed = clean_alpha.len() >= 2
+                && clean_alpha.bytes().all(|b| b.is_ascii_uppercase())
+                && clause_has_lower;
 
             let mut arpa: Option<String> = None;
             let is_clause_final = w_idx + 1 == words.len();
 
-            if is_connected_clause {
+            if is_connected_clause && !is_upper_acronym_in_mixed {
                 if let Some(red) = lookup_connected_reduction(&lower) {
                     arpa = Some(red.to_string());
                 } else if !is_clause_final {
@@ -1753,30 +2370,39 @@ fn parse_english_internal(
                             && is_wh_question_word(&prev_clean)
                             && matches!(next_clean.as_str(), "you" | "we" | "they");
 
-                        let chosen = if is_wh_copula_before_final_pronoun {
-                            "AA1 R"
-                        } else if w_idx == 0 && lower == "are" {
-                            "AA2 R"
-                        } else if lower == "are"
-                            && (is_clear_copula_preceder(&prev_clean) || prev_ended_vowel_or_rhotic)
+                        if lower == "that"
+                            && is_that_demonstrative(&words, w_idx, &prev_clean, &next_clean)
                         {
-                            "AA2 R"
-                        } else if w_idx == 0 && lower == "can" {
-                            "K AE0 N"
-                        } else if w_idx == 0 && lower == "do" {
-                            "D UW0"
-                        } else if lower == "the" && next_starts_with_vowel {
-                            "DH IY0"
-                        } else if lower == "to" && next_starts_with_vowel {
-                            "T UW0"
-                        } else if lower == "into" && next_starts_with_vowel {
-                            "IH0 N T UW0"
-                        } else if lower == "do" && next_starts_with_vowel {
-                            "D UW0"
+                            arpa = Some("DH AE1 T".to_string());
                         } else {
-                            weak
-                        };
-                        arpa = Some(chosen.to_string());
+                            let chosen = if is_wh_copula_before_final_pronoun {
+                                "AA1 R"
+                            } else if w_idx == 0 && lower == "are" {
+                                "AA2 R"
+                            } else if lower == "are"
+                                && (is_clear_copula_preceder(&prev_clean)
+                                    || prev_ended_vowel_or_rhotic)
+                            {
+                                "AA2 R"
+                            } else if w_idx == 0 && lower == "can" {
+                                "K AE0 N"
+                            } else if w_idx == 0 && lower == "do" {
+                                "D UW0"
+                            } else if lower == "and" && !next_starts_with_vowel {
+                                "AX0 N"
+                            } else if lower == "the" && next_starts_with_vowel {
+                                "DH IY0"
+                            } else if lower == "to" && next_starts_with_vowel {
+                                "T UW0"
+                            } else if lower == "into" && next_starts_with_vowel {
+                                "IH0 N T UW0"
+                            } else if lower == "do" && next_starts_with_vowel {
+                                "D UW0"
+                            } else {
+                                weak
+                            };
+                            arpa = Some(chosen.to_string());
+                        }
                     }
                 } else if is_clause_final
                     && w_idx >= 1
@@ -1816,28 +2442,61 @@ fn parse_english_internal(
                 }
             }
 
+            if arpa.is_none() && !is_upper_acronym_in_mixed {
+                if let Some(het) = resolve_contextual_heteronym(&lower, &words, w_idx) {
+                    arpa = Some(het.to_string());
+                }
+            }
+
+            // Custom/external G2P runs AFTER connected weak forms & heteronyms so registering
+            // a general dictionary does not strip function-word reduction or heteronyms.
             if arpa.is_none() {
-                if let Some(vh) = lookup_verb_heteronym(&lower) {
-                    if is_verb_heteronym_context(&words, w_idx) {
-                        arpa = Some(vh.to_string());
+                if let Some(ext_res) = resolve_external_english_g2p(stripped) {
+                    let ext_syls = parse_external_g2p_result(&ext_res, disp);
+                    if !ext_syls.is_empty() {
+                        tokens.extend(ext_syls);
+                        words_since_break += 1;
+                        continue;
                     }
                 }
             }
 
             if arpa.is_none() {
+                // Multi-word numbers (e.g. "3.14" -> "three", "point", "one", "four") and
+                // spelled acronyms (e.g. "g2p" -> "G", "2", "P") MUST emit separate word tokens
+                // so syllabification never resyllabifies `/t/ + /w/` across word boundaries ("poin-TWUN").
+                if is_numeric_literal_str(clean_alpha) {
+                    let word_pairs = english_number_to_word_arpabets(clean_alpha);
+                    if !word_pairs.is_empty() {
+                        for (w_disp, w_arpa) in word_pairs {
+                            tokens.extend(parse_arpabet_string(&w_arpa, Some(&w_disp)));
+                        }
+                        words_since_break += 1;
+                        continue;
+                    }
+                }
+
                 let is_upper_2_5 = (2..=5).contains(&clean_alpha.len())
                     && clean_alpha.bytes().all(|b| b.is_ascii_uppercase());
                 let has_upper_vowel = clean_alpha
                     .bytes()
                     .any(|b| matches!(b, b'A' | b'E' | b'I' | b'O' | b'U' | b'Y'));
 
-                if is_upper_2_5
+                if let Some(pron_acr) = lookup_pronounceable_acronym(&lower) {
+                    arpa = Some(pron_acr.to_string());
+                } else if let Some(acr_words) = spell_acronym_to_word_arpabets(clean_alpha) {
+                    for (w_disp, w_arpa) in acr_words {
+                        tokens.extend(parse_arpabet_string(&w_arpa, Some(&w_disp)));
+                    }
+                    words_since_break += 1;
+                    continue;
+                } else if is_upper_2_5
                     && (is_known_acronym(&lower) || !has_upper_vowel || clause_has_lower)
-                    && lookup_english_lexicon_exact(&lower).is_none()
+                    && lookup_english_lexicon_owned(&lower).is_none()
                 {
                     arpa = Some(fallback_english_word_to_arpabet(clean_alpha));
-                } else if let Some(hit) = lookup_english_lexicon_exact(&lower) {
-                    arpa = Some(hit.to_string());
+                } else if let Some(hit) = lookup_english_lexicon_owned(&lower) {
+                    arpa = Some(hit);
                 } else {
                     let g2p_input = if clause_has_lower {
                         clean_alpha
@@ -1854,6 +2513,9 @@ fn parse_english_internal(
                     words_since_break += 1;
                 }
             }
+        }
+        if !is_ipa_clause && tokens.len() > clause_token_start {
+            apply_nn_compound_stress(&mut tokens[clause_token_start..]);
         }
     }
 

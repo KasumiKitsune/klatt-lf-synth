@@ -283,15 +283,24 @@ pub fn build_ipa_prosody_plan(
     let tone_range_st = options.tone_range_st.unwrap_or(11.0);
     let enable_declination = options.declination.unwrap_or(true);
     let sandhi_mode = options.sandhi_mode.unwrap_or(IpaSandhiMode::None);
+    let prosody_ctx = options.prosody_context;
 
     let phrases = group_into_phrases(schedule);
     let mut spans: Vec<IpaSyllableProsodySpan> = Vec::new();
     let mut global_syl_index = 0usize;
 
     for (phrase_idx, phrase) in phrases.iter().enumerate() {
-        let is_continuation_phrase = phrase.trailing_boundary
-            == TrailingBoundary::Boundary(IpaBoundaryKind::Minor)
-            && phrase_idx + 1 < phrases.len();
+        let is_last_phrase = phrase_idx + 1 == phrases.len();
+        let ctx_non_final = is_last_phrase
+            && prosody_ctx.is_some_and(|c| !c.is_clause_final);
+        let ctx_question = is_last_phrase
+            && prosody_ctx.is_some_and(|c| c.in_question && !c.is_wh_question);
+        let ends_with_question = phrase.ends_with_question || ctx_question;
+        let is_exclamation =
+            phrase.trailing_boundary == TrailingBoundary::Boundary(IpaBoundaryKind::Exclamation);
+        let is_continuation_phrase = ctx_non_final
+            || (phrase.trailing_boundary == TrailingBoundary::Boundary(IpaBoundaryKind::Minor)
+                && !is_last_phrase);
         let surface_targets_list = resolve_phrase_surface_targets(&phrase.entries, sandhi_mode);
         let any_downstep_in_phrase = phrase
             .entries
@@ -299,7 +308,7 @@ pub fn build_ipa_prosody_plan(
             .any(|e| e.syl.tone.has_downstep_after());
         let any_stress_in_phrase = phrase.entries.iter().any(|e| e.syl.stress > 0);
 
-        let mut register_offset_st = 0.0;
+        let mut register_offset_st = prosody_ctx.map_or(0.0, |c| c.declination_offset_st);
         let mut qta_state: Option<QtaState> = None;
         let mut prev_last_chao_level = 3.0;
         let mut passed_nuclear_stress = false;
@@ -324,13 +333,17 @@ pub fn build_ipa_prosody_plan(
             );
             let decl_end = compute_declination_st(item.t_end, phrase, enable_declination);
 
-            let question_lift_end = if phrase.ends_with_question && is_phrase_final {
+            let question_lift_end = if ends_with_question && is_phrase_final {
                 3.4
+            } else if is_exclamation && is_phrase_final {
+                1.2
             } else {
                 0.0
             };
-            let question_lift_mid = if phrase.ends_with_question && is_phrase_final {
+            let question_lift_mid = if ends_with_question && is_phrase_final {
                 1.2
+            } else if is_exclamation && is_phrase_final {
+                0.6
             } else {
                 0.0
             };
@@ -494,7 +507,7 @@ pub fn build_ipa_prosody_plan(
                     amplitude_mul = 1.12;
                     passed_nuclear_stress = true;
 
-                    if is_phrase_final && !phrase.ends_with_question {
+                    if is_phrase_final && !ends_with_question && !is_continuation_phrase {
                         let d1 = 0.56 * dur;
                         let d2 = dur - d1;
                         let lam = if syl.tone.is_checked {
@@ -607,7 +620,7 @@ pub fn build_ipa_prosody_plan(
             } else {
                 let decl_scale = 0.20;
                 if is_phrase_final {
-                    if phrase.ends_with_question {
+                    if ends_with_question {
                         is_continuation_rise = true;
                         amplitude_mul = 1.08;
                         stages = vec![QtaStage {
@@ -702,7 +715,7 @@ pub fn build_ipa_prosody_plan(
                 let u_syl_center = idx as f64 / (phrase_syl_count - 1).max(1) as f64;
                 let syl_arch = eval_ipa_breath_group_arch(
                     u_syl_center,
-                    phrase.ends_with_question,
+                    ends_with_question,
                     is_continuation_phrase,
                 );
                 let post_accent_drop_mul =
@@ -716,15 +729,16 @@ pub fn build_ipa_prosody_plan(
                     && !any_downstep_in_phrase
                     && !any_stress_in_phrase
                     && is_phrase_final
-                    && !phrase.ends_with_question
+                    && !ends_with_question
                     && !is_continuation_phrase
                 {
                     0.945
                 } else {
                     1.0
                 };
+                let exclam_mul = if is_exclamation && is_phrase_final { 1.07 } else { 1.0 };
                 amplitude_mul = clamp(
-                    amplitude_mul * syl_arch * post_accent_drop_mul * final_exhale_unmarked_mul,
+                    amplitude_mul * syl_arch * post_accent_drop_mul * final_exhale_unmarked_mul * exclam_mul,
                     0.68,
                     1.22,
                 );
@@ -773,7 +787,7 @@ pub fn build_ipa_prosody_plan(
                     evaluate_qta_stage(stages[active_idx], stage_init_states[active_idx], local_tau);
 
                 let phrase_tail_factor =
-                    if is_phrase_final && !phrase.ends_with_question && !is_continuation_rise {
+                    if is_phrase_final && !ends_with_question && !is_continuation_rise {
                         clamp((u_syl - 0.35) / 0.65, 0.0, 1.0)
                             * if is_continuation_phrase { 0.35 } else { 1.0 }
                     } else {
@@ -786,11 +800,11 @@ pub fn build_ipa_prosody_plan(
                     let u_phr_inst = clamp((idx as f64 + u_syl) / phrase_syl_count as f64, 0.0, 1.0);
                     let inst_arch = eval_ipa_breath_group_arch(
                         u_phr_inst,
-                        phrase.ends_with_question,
+                        ends_with_question,
                         is_continuation_phrase,
                     );
                     let effort_db = 20.0 * inst_arch.max(0.70).log10();
-                    let exhale_tail = if !phrase.ends_with_question
+                    let exhale_tail = if !ends_with_question
                         && !is_continuation_phrase
                         && u_phr_inst > 0.70
                     {

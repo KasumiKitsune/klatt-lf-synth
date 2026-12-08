@@ -4,6 +4,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+ja-jpreprocess = ["klatt-japanese/jpreprocess"]
+ja-jpreprocess-embedded = ["ja-jpreprocess", "klatt-japanese/jpreprocess-embedded"]
+zh-jieba = ["klatt-mandarin/zh-jieba"]
+en-cmudict-full = ["klatt-english/en-cmudict-full"]
+
 [dependencies]
 klatt-types.workspace = true
 klatt-dsp.workspace = true

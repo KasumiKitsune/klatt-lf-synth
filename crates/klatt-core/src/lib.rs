@@ -36,7 +36,10 @@ pub use klatt_ipa::{
     DEFAULT_IPA_MODIFIERS, IPA_CONSONANT_TABLE_FEMALE, IPA_PRESETS, IPA_VOWEL_TABLE_FEMALE,
 };
 pub use klatt_japanese::{
-    compile_japanese_utterance, parse_japanese_sequence, try_compile_japanese_utterance,
+    clear_japanese_dict, clear_japanese_lexicon, compile_japanese_utterance, has_japanese_dict,
+    has_japanese_lexicon, is_jpreprocess_enabled, load_japanese_dict_bytes, load_japanese_dict_dir,
+    pack_japanese_dict_dir, parse_japanese_sequence, register_japanese_lexicon,
+    register_japanese_lexicon_entry, register_japanese_lexicon_map, try_compile_japanese_utterance,
     try_parse_japanese_sequence, CompileJapaneseMeta, CompileJapaneseResult,
     JapaneseCompileOverrides, JapaneseLexiconEntry, JapaneseLexiconResult, JapanesePauseToken,
     JapanesePresetGroup, JapanesePresetItem, JapaneseSyllableToken, ParsedJapaneseToken,

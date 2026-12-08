@@ -1,7 +1,8 @@
 use crate::detect::{
-    contains_kana, contains_script_han, detect_language, is_all_explicit_mandarin_pinyin_chunk,
-    is_inline_phonetic_span_candidate, is_kana_char, is_script_han,
-    is_universal_ipa_text_candidate, normalize_language_code,
+    contains_kana, contains_script_han, contains_strictly_japanese_kanji,
+    contains_strictly_simplified_zh, detect_language, is_all_explicit_mandarin_pinyin_chunk,
+    is_inline_phonetic_span_candidate, is_kana_char, is_script_han, is_strictly_japanese_kanji,
+    is_strictly_simplified_zh_char, is_universal_ipa_text_candidate, normalize_language_code,
 };
 use crate::types::{
     CodeSwitchSpan, CompileMultilingualMeta, CompileMultilingualResult,
@@ -13,8 +14,8 @@ use klatt_japanese::{try_compile_japanese_utterance, try_parse_japanese_sequence
 use klatt_mandarin::try_compile_mandarin_utterance;
 use klatt_types::{
     resolve_voice_profile, ConsonantDescriptor, GroundTruth, GroundTruthEvent, GroundTruthPhone,
-    GroundTruthSyllable, PhoneticsVoice, StopClosureInterval, SynthesisKnot, SynthesisPlan,
-    TargetGuide, TargetGuideSegment, VoiceGender,
+    GroundTruthSyllable, PhoneticsVoice, SpanProsodyContext, StopClosureInterval, SynthesisKnot,
+    SynthesisPlan, TargetGuide, TargetGuideSegment, VoiceGender,
 };
 use std::collections::HashSet;
 
@@ -195,7 +196,12 @@ fn split_into_clauses(protected_text: &str) -> Vec<(String, String)> {
             seg_start = i;
             continue;
         }
-        if ch == '.' && (i + 1 == n || chars[i + 1].1.is_whitespace()) {
+        if ch == '.'
+            && (i + 1 == n
+                || chars[i + 1].1.is_whitespace()
+                || is_script_han(chars[i + 1].1)
+                || is_kana_char(chars[i + 1].1))
+        {
             let body_slice = protected_text[byte_end(seg_start)..byte_end(i)].trim();
             if !body_slice.is_empty() {
                 clauses.push((body_slice.to_string(), String::new()));
@@ -265,6 +271,104 @@ fn extract_latin_chunks(text: &str) -> Vec<&str> {
     out
 }
 
+/// High-confidence Mandarin Chinese contextual cues used to distinguish genuine ZH+JA
+/// code-switching (e.g. `"今天去東京タワー"`, `"你好さくら"`) from pure Japanese sentences
+/// that contain pure-Kanji clauses (e.g. `"東京、大阪へ行きます"`).
+const HIGH_CONFIDENCE_ZH_PREFIXES: &[&str] = &[
+    "今天去",
+    "明天去",
+    "昨天去",
+    "今天用",
+    "今天在",
+    "今天是",
+    "我们去",
+    "我想去",
+    "我要去",
+    "我去",
+    "我们",
+    "你们",
+    "他们",
+    "你好",
+    "谢谢",
+    "喜欢",
+    "就是",
+    "不是",
+    "这是",
+    "那是",
+    "可以",
+    "但是",
+    "因为",
+    "所以",
+    "如果",
+    "然后",
+    "而且",
+    "或者",
+    "什么",
+    "怎么",
+    "为什么",
+    "一下",
+    "一个",
+    "一起",
+    "一些",
+    "已经",
+    "正在",
+    "不要",
+    "不能",
+    "没有",
+    "觉得",
+    "知道",
+    "看到",
+    "听到",
+    "想要",
+    "还有",
+    "以及",
+    "今天",
+];
+
+fn has_high_confidence_zh_context(s: &str) -> bool {
+    if contains_strictly_simplified_zh(s) {
+        return true;
+    }
+    HIGH_CONFIDENCE_ZH_PREFIXES.iter().any(|p| s.contains(p))
+}
+
+fn starts_with_high_confidence_zh_prefix(tok: &str) -> Option<usize> {
+    // Longest prefix match first (slice is ordered with 3-char prefixes before 2-char prefixes).
+    for &p in HIGH_CONFIDENCE_ZH_PREFIXES {
+        if let Some(rest) = tok.strip_prefix(p) {
+            if !rest.is_empty() && (contains_kana(rest) || contains_strictly_japanese_kanji(rest)) {
+                return Some(p.len());
+            }
+        }
+    }
+    // Check leading Simplified-Chinese-exclusive Hanzi run before a Japanese suffix.
+    if tok.chars().next().is_some_and(is_strictly_simplified_zh_char) {
+        let char_indices: Vec<(usize, char)> = tok.char_indices().collect();
+        for k in 1..char_indices.len() {
+            let byte_pos = char_indices[k].0;
+            let suffix = &tok[byte_pos..];
+            if is_kana_char(char_indices[k].1)
+                || is_strictly_japanese_kanji(char_indices[k].1)
+                || try_parse_japanese_sequence(suffix).is_ok()
+            {
+                return Some(byte_pos);
+            }
+        }
+    }
+    None
+}
+
+fn is_cjk_number_unit_token(tok: &str) -> bool {
+    let Some(first) = tok.chars().next() else {
+        return false;
+    };
+    matches!(
+        first,
+        '年' | '月' | '日' | '号' | '点' | '分' | '秒' | '元' | '块' | '万' | '亿'
+            | '个' | '倍' | '度' | '米' | '岁' | '次' | '天' | '人' | '本' | '時' | '円'
+    )
+}
+
 pub fn should_segment_as_mixed_string(raw_text: &str) -> bool {
     let s = raw_text.trim();
     if s.is_empty() {
@@ -295,18 +399,13 @@ pub fn should_segment_as_mixed_string(raw_text: &str) -> bool {
     }
 
     if has_han && has_kana {
-        let clauses = split_into_clauses(&text_without_spans);
-        if clauses.len() >= 2 {
-            let some_ja = clauses.iter().any(|(c, _)| contains_kana(c));
-            let some_pure_han = clauses
-                .iter()
-                .any(|(c, _)| contains_script_han(c) && !contains_kana(c));
-            if some_ja && some_pure_han {
-                return true;
-            }
-        } else if try_parse_japanese_sequence(&text_without_spans).is_err() {
+        // Utterance-level Japanese dominance: if the text has Kana and NO high-confidence
+        // Mandarin Chinese markers, keep pure-Kanji clauses (e.g. "東京、大阪へ行きます")
+        // in Japanese rather than splitting them to Mandarin.
+        if has_high_confidence_zh_context(&text_without_spans) {
             return true;
         }
+        return false;
     }
 
     if has_han && !has_kana && has_latin {
@@ -496,14 +595,17 @@ fn scan_clause_tokens(body: &str) -> Vec<&str> {
 }
 
 /// When an unspaced `Han+Kana` compound appears after Chinese context (e.g. `"和さくら"` in
-/// `"今天用 Klatt 模型合成 hello world 和さくら"`), peel off any leading Mandarin Hanzi prefix
-/// that is not part of a valid Japanese Kanji+Kana compound.
+/// `"今天用 Klatt 模型合成 hello world 和さくら"`) or begins with a high-confidence Mandarin prefix
+/// (e.g. `"今天去東京タワー"`), peel off the leading Mandarin Hanzi prefix before the Japanese run.
 fn peel_leading_zh_prefix_if_needed(tok: &str, has_prior_zh: bool) -> Option<(String, String)> {
-    if !has_prior_zh {
-        return None;
-    }
     let first_ch = tok.chars().next()?;
     if !is_script_han(first_ch) {
+        return None;
+    }
+    if let Some(byte_pos) = starts_with_high_confidence_zh_prefix(tok) {
+        return Some((tok[..byte_pos].to_string(), tok[byte_pos..].to_string()));
+    }
+    if !has_prior_zh {
         return None;
     }
     if try_parse_japanese_sequence(tok).is_ok() {
@@ -528,8 +630,10 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
         return Vec::new();
     }
 
-    let (_stripped, protected_text, saved_phonetic_spans) =
+    let (stripped, protected_text, saved_phonetic_spans) =
         strip_or_protect_inline_phonetic_spans(s);
+    let utterance_ja_dominant =
+        contains_kana(&stripped) && !has_high_confidence_zh_context(&stripped);
     let clauses = split_into_clauses(&protected_text);
     let mut spans: Vec<CodeSwitchSpan> = Vec::new();
 
@@ -576,19 +680,22 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
                 if clause_chunks
                     .last()
                     .is_some_and(|c| c.0 == PhoneticsLanguage::En)
-                    && ja_text.starts_with('は')
                 {
-                    let after_ha = &ja_text['は'.len_utf8()..];
-                    let should_wa = match after_ha.chars().next() {
-                        None => true,
-                        Some(nc) => {
-                            matches!(nc, '\u{30A0}'..='\u{30FF}')
-                                || is_script_han(nc)
-                                || nc.is_whitespace()
+                    if let Some(after_hewa) = ja_text.strip_prefix("へは") {
+                        ja_text = format!("えわ{after_hewa}");
+                    } else if let Some(after_ha) = ja_text.strip_prefix('は') {
+                        // After an English noun/topic (e.g. "Klatt は最高です", "Python はすごい"),
+                        // leading `は` is the topic particle `wa` (guarding interjection `はい`).
+                        let is_interj_hai = after_ha == "い" || after_ha.starts_with("い、");
+                        if !is_interj_hai {
+                            ja_text = format!("わ{after_ha}");
                         }
-                    };
-                    if should_wa {
-                        ja_text = format!("わ{after_ha}");
+                    } else if let Some(after_he) = ja_text.strip_prefix('へ') {
+                        // After an English noun/place (e.g. "Tokyo へ行く"), leading `へ` is particle `e`.
+                        let is_interj_hee = matches!(after_he, "え" | "ー" | "ぇ");
+                        if !is_interj_hee {
+                            ja_text = format!("え{after_he}");
+                        }
                     }
                 }
                 clause_chunks.push((PhoneticsLanguage::Ja, ja_text));
@@ -641,7 +748,16 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
                     if contains_kana(next_tok) {
                         num_lang = PhoneticsLanguage::Ja;
                     } else if contains_script_han(next_tok) {
-                        num_lang = PhoneticsLanguage::Zh;
+                        // Keep version/decimal numbers attached to a preceding English word
+                        // (e.g. "Python 3.12 版本") unless followed by a CJK counter/date unit ("2026年").
+                        if prev_lang == Some(PhoneticsLanguage::En)
+                            && tok.contains('.')
+                            && !is_cjk_number_unit_token(next_tok)
+                        {
+                            num_lang = PhoneticsLanguage::En;
+                        } else {
+                            num_lang = PhoneticsLanguage::Zh;
+                        }
                     } else if next_tok.bytes().any(|b| b.is_ascii_alphabetic()) {
                         num_lang = PhoneticsLanguage::En;
                     }
@@ -651,11 +767,22 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
             }
 
             if contains_script_han(tok) {
+                if contains_strictly_japanese_kanji(tok) && !contains_strictly_simplified_zh(tok) {
+                    clause_chunks.push((PhoneticsLanguage::Ja, tok.to_string()));
+                    continue;
+                }
+                if utterance_ja_dominant && !contains_strictly_simplified_zh(tok) {
+                    clause_chunks.push((PhoneticsLanguage::Ja, tok.to_string()));
+                    continue;
+                }
                 let clause_has_kana = contains_kana(body);
                 let next_is_kana =
                     m_idx + 1 < matches.len() && contains_kana(matches[m_idx + 1]);
                 if clause_has_kana && (prev_lang == Some(PhoneticsLanguage::Ja) || next_is_kana) {
-                    if has_prior_zh && try_parse_japanese_sequence(tok).is_err() {
+                    if has_prior_zh
+                        && !contains_strictly_japanese_kanji(tok)
+                        && try_parse_japanese_sequence(tok).is_err()
+                    {
                         clause_chunks.push((PhoneticsLanguage::Zh, tok.to_string()));
                     } else {
                         clause_chunks.push((PhoneticsLanguage::Ja, tok.to_string()));
@@ -690,14 +817,23 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
                         let prev_ends_alnum_pct = prev.1.chars().last().is_some_and(|c| {
                             c.is_ascii_alphanumeric() || matches!(c, '%' | '％')
                         });
+                        let prev_ends_digit_pct = prev.1.chars().last().is_some_and(|c| {
+                            c.is_ascii_digit() || matches!(c, '%' | '％')
+                        });
                         let next_starts_alnum = ch_text
                             .chars()
                             .next()
                             .is_some_and(|c| c.is_ascii_alphanumeric());
-                        let sep = if ch_lang == PhoneticsLanguage::En
-                            || prev_ends_alnum_pct
-                            || next_starts_alnum
-                        {
+                        let next_starts_cjk = ch_text
+                            .chars()
+                            .next()
+                            .is_some_and(|c| is_script_han(c) || is_kana_char(c));
+                        // Do NOT insert a space between digits and CJK units/years ("2026年") in ZH/JA!
+                        let sep = if ch_lang == PhoneticsLanguage::En {
+                            " "
+                        } else if prev_ends_digit_pct && next_starts_cjk {
+                            ""
+                        } else if prev_ends_alnum_pct || next_starts_alnum {
                             " "
                         } else {
                             ""
@@ -779,6 +915,184 @@ fn compile_single_frontend(
             try_compile_ipa_utterance(input, Some(&ov)).map(Into::into)
         }
     }
+}
+
+fn get_bws_from_knot(k: Option<&SynthesisKnot>, gender: VoiceGender) -> [f64; 4] {
+    let def = if gender == VoiceGender::Male {
+        [76.0, 95.0, 130.0, 190.0]
+    } else {
+        [84.0, 105.0, 144.0, 212.0]
+    };
+    [
+        k.and_then(|x| x.bw1).filter(|v| v.is_finite()).unwrap_or(def[0]),
+        k.and_then(|x| x.bw2).filter(|v| v.is_finite()).unwrap_or(def[1]),
+        k.and_then(|x| x.bw3).filter(|v| v.is_finite()).unwrap_or(def[2]),
+        k.and_then(|x| x.bw4).filter(|v| v.is_finite()).unwrap_or(def[3]),
+    ]
+}
+
+fn get_tilt_from_knot(k: Option<&SynthesisKnot>) -> f64 {
+    k.and_then(|x| x.tilt_db)
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0)
+}
+
+fn is_voiced_boundary_role(role: &str) -> bool {
+    matches!(
+        role,
+        "vowel"
+            | "nasal"
+            | "lateral"
+            | "glide"
+            | "approximant"
+            | "liquid"
+            | "tap"
+            | "voiced_fric"
+            | "voiced_fricative"
+            | "sonorant"
+            | "rhotic"
+    )
+}
+
+fn span_starts_with_stop_or_affricate(item: &CompiledSpanItem) -> bool {
+    let near_start = item.trim_start + 0.032;
+    if item
+        .res
+        .plan
+        .stop_closures
+        .iter()
+        .any(|sc| sc.start <= near_start)
+    {
+        return true;
+    }
+    let first_ph = item
+        .res
+        .ground_truth
+        .phones
+        .iter()
+        .find(|p| p.role != "silence" && !p.text.is_empty());
+    if let Some(ph) = first_ph {
+        if matches!(
+            ph.role.as_str(),
+            "stop" | "plosive" | "affricate" | "stop_closure" | "closure" | "burst"
+        ) {
+            return true;
+        }
+        let t = ph.text.trim();
+        // Catch stop/affricate phone labels across ZH/JA/EN/IPA even when role is generic ("initial"/"onset").
+        if matches!(
+            t,
+            "p" | "b"
+                | "t"
+                | "d"
+                | "k"
+                | "g"
+                | "ɡ"
+                | "q"
+                | "c"
+                | "z"
+                | "zh"
+                | "ch"
+                | "j"
+                | "ts"
+                | "dz"
+                | "tɕ"
+                | "tɕʰ"
+                | "dʑ"
+                | "tʃ"
+                | "dʒ"
+                | "tʂ"
+                | "tʂʰ"
+                | "pʰ"
+                | "tʰ"
+                | "kʰ"
+                | "P"
+                | "B"
+                | "T"
+                | "D"
+                | "K"
+                | "G"
+                | "CH"
+                | "JH"
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+fn span_has_wh_marker(lang: PhoneticsLanguage, text: &str) -> bool {
+    match lang {
+        PhoneticsLanguage::En => {
+            let lower = text.to_ascii_lowercase();
+            lower
+                .split(|c: char| !c.is_ascii_alphabetic())
+                .any(|w| matches!(w, "what" | "where" | "when" | "who" | "whom" | "whose" | "why" | "which" | "how"))
+        }
+        PhoneticsLanguage::Zh => {
+            ["什么", "怎么", "为什么", "谁", "哪", "多少", "几"]
+                .iter()
+                .any(|kw| text.contains(kw))
+        }
+        PhoneticsLanguage::Ja => {
+            ["どこ", "だれ", "誰", "なに", "なん", "何", "いつ", "どう", "なぜ", "どうして", "どちら", "どれ"]
+                .iter()
+                .any(|kw| text.contains(kw))
+        }
+        PhoneticsLanguage::Ipa => false,
+    }
+}
+
+/// Compute per-span [`SpanProsodyContext`] across code-switched clauses so medial spans
+/// avoid fake sentence-final drops/lengthening and clause-level question/Wh state propagates
+/// cleanly (e.g. `"Do you like 北京？"`).
+#[allow(dead_code)]
+pub(crate) fn compute_span_prosody_contexts(spans: &[CodeSwitchSpan]) -> Vec<SpanProsodyContext> {
+    let n = spans.len();
+    let mut out = vec![SpanProsodyContext::standalone(); n];
+    if n == 0 {
+        return out;
+    }
+
+    let mut clause_start = 0usize;
+    while clause_start < n {
+        let mut clause_end = clause_start;
+        while clause_end + 1 < n && spans[clause_end].pause_after_sec < 0.12 {
+            clause_end += 1;
+        }
+        let clause_slice = &spans[clause_start..=clause_end];
+        let last_text = clause_slice.last().map(|s| s.text.as_str()).unwrap_or("");
+        let in_question = last_text.contains('?')
+            || last_text.contains('？')
+            || last_text.ends_with('吗')
+            || last_text.ends_with("ですか")
+            || last_text.ends_with("ますか");
+        let is_wh_question = in_question
+            && clause_slice
+                .iter()
+                .any(|s| span_has_wh_marker(s.lang, &s.text));
+
+        let clause_len = clause_end - clause_start + 1;
+        for offset in 0..clause_len {
+            let idx = clause_start + offset;
+            let pos = if clause_len > 1 {
+                (offset as f64) / ((clause_len - 1) as f64)
+            } else {
+                0.0
+            };
+            out[idx] = SpanProsodyContext {
+                is_clause_initial: offset == 0,
+                is_clause_final: offset + 1 == clause_len,
+                declination_offset_st: if clause_len > 1 { -0.75 * pos } else { 0.0 },
+                in_question,
+                is_wh_question,
+            };
+        }
+
+        clause_start = clause_end + 1;
+    }
+
+    out
 }
 
 fn get_formants_from_knot(k: Option<&SynthesisKnot>, gender: VoiceGender) -> [f64; 4] {
@@ -873,6 +1187,7 @@ fn compile_mixed_language_utterance(
         }
     };
 
+    let span_contexts = compute_span_prosody_contexts(spans);
     let mut compiled_spans: Vec<CompiledSpanItem> = Vec::with_capacity(spans.len());
 
     for (i, sp) in spans.iter().enumerate() {
@@ -889,6 +1204,7 @@ fn compile_mixed_language_utterance(
         span_overrides.vt_scale = Some(vt_scale);
         span_overrides.speed = Some(speed);
         span_overrides.seed = Some(base_seed.wrapping_add((i as u32).wrapping_mul(7919)));
+        span_overrides.prosody_context = Some(span_contexts[i]);
         if sp.lang == PhoneticsLanguage::Ipa && overrides.f0.is_none() {
             span_overrides.f0 = Some(unified_f0_ref);
         }
@@ -920,10 +1236,28 @@ fn compile_mixed_language_utterance(
         let last_phone_max = active_phones[active_phones.len() - 1].xmax;
         let last_stop_max = res.plan.stop_closures.last().map_or(0.0, |s| s.end);
         let last_cons_max = res.plan.consonants.last().map_or(0.0, |c| c.end);
-        let raw_active_end = res
+        let last_active_knot_t = res
             .plan
-            .duration
-            .min(last_phone_max.max(last_stop_max).max(last_cons_max));
+            .knots
+            .iter()
+            .rev()
+            .find(|k| {
+                k.t <= last_phone_max + 0.045
+                    && (k.av.unwrap_or(0.0) > 0.005 || k.ah.unwrap_or(0.0) > 0.005)
+            })
+            .map_or(0.0, |k| k.t);
+        let base_active_end = last_phone_max
+            .max(last_stop_max)
+            .max(last_cons_max)
+            .max(last_active_knot_t);
+        // Preserve release/aspiration tails (e.g., final devoiced Japanese `ku[dev]` in `行く` or
+        // clause-final stop bursts) before a clause pause or utterance end.
+        let tail_release_pad = if i + 1 == spans.len() || sp.pause_after_sec >= 0.08 {
+            0.016
+        } else {
+            0.004
+        };
+        let raw_active_end = res.plan.duration.min(base_active_end + tail_release_pad);
 
         compiled_spans.push(CompiledSpanItem {
             span: sp.clone(),
@@ -986,6 +1320,75 @@ fn compile_mixed_language_utterance(
     });
 
     let mut last_exit_form = init_form;
+    let mut last_exit_bw = get_bws_from_knot(first_entry_knot, gender);
+    let mut last_exit_tilt = get_tilt_from_knot(first_entry_knot);
+
+    // Precompute voiced-boundary continuity flags for short intra-clause switches (`<= 25 ms`).
+    // Never voice-bridge into a stop/affricate onset (`Python 3.12 调用`), and never smear
+    // vowel-to-vowel hiatus across a cross-language boundary (`Tokyo へ行く` `oʊ -> e`).
+    let mut voiced_bridge_after: Vec<bool> = vec![false; compiled_spans.len()];
+    let mut boundary_gap_after: Vec<f64> = vec![0.0; compiled_spans.len()];
+    for i in 0..compiled_spans.len().saturating_sub(1) {
+        let cur_item = &compiled_spans[i];
+        let next_item = &compiled_spans[i + 1];
+        let next_starts_stop = span_starts_with_stop_or_affricate(next_item);
+        let base_gap = cur_item.span.pause_after_sec / speed;
+        let cross_lang = cur_item.span.lang != next_item.span.lang;
+
+        let cur_last_ph = cur_item
+            .res
+            .ground_truth
+            .phones
+            .iter()
+            .rev()
+            .find(|p| p.role != "silence" && !p.text.is_empty());
+        let next_first_ph = next_item
+            .res
+            .ground_truth
+            .phones
+            .iter()
+            .find(|p| p.role != "silence" && !p.text.is_empty());
+        let cur_voiced_role = cur_last_ph.is_some_and(|p| is_voiced_boundary_role(&p.role));
+        let next_voiced_role = next_first_ph.is_some_and(|p| is_voiced_boundary_role(&p.role));
+        let cross_lang_vowel_hiatus = cross_lang
+            && cur_last_ph.is_some_and(|p| p.role == "vowel")
+            && next_first_ph.is_some_and(|p| p.role == "vowel");
+        let cur_no_end_closure = !cur_item
+            .res
+            .plan
+            .stop_closures
+            .iter()
+            .any(|sc| sc.end >= cur_item.trim_end - 0.012);
+        let next_no_start_closure = !next_starts_stop
+            && !next_item
+                .res
+                .plan
+                .stop_closures
+                .iter()
+                .any(|sc| sc.start <= next_item.trim_start + 0.012);
+
+        if cur_item.span.pause_after_sec <= 0.025
+            && cur_voiced_role
+            && next_voiced_role
+            && !cross_lang_vowel_hiatus
+            && cur_no_end_closure
+            && next_no_start_closure
+        {
+            voiced_bridge_after[i] = true;
+            boundary_gap_after[i] = base_gap;
+        } else if cross_lang && cur_item.span.pause_after_sec < 0.08 {
+            // Protect span-initial stop occlusions (`two -> diào`) and cross-script vowel hiatus
+            // (`Tokyo -> e iku`) with a crisp acoustic boundary cushion.
+            let min_cushion = if next_starts_stop {
+                0.036 / speed
+            } else {
+                0.028 / speed
+            };
+            boundary_gap_after[i] = base_gap.max(min_cushion);
+        } else {
+            boundary_gap_after[i] = base_gap;
+        }
+    }
 
     for i in 0..compiled_spans.len() {
         let cur_item = &compiled_spans[i];
@@ -1009,36 +1412,47 @@ fn compile_mixed_language_utterance(
 
         let entry_voiced_f0 = get_span_first_voiced_f0(cur_item, unified_f0_ref);
         let exit_voiced_f0 = get_span_last_voiced_f0(&span_knots, unified_f0_ref);
-        let entry_form = get_formants_from_knot(
-            span_knots
-                .first()
-                .copied()
-                .or_else(|| cur_item.res.plan.knots.first()),
-            gender,
-        );
-        let exit_form = get_formants_from_knot(
-            span_knots
-                .last()
-                .copied()
-                .or_else(|| cur_item.res.plan.knots.last()),
-            gender,
-        );
+        let first_k = span_knots
+            .first()
+            .copied()
+            .or_else(|| cur_item.res.plan.knots.first());
+        let last_k = span_knots
+            .last()
+            .copied()
+            .or_else(|| cur_item.res.plan.knots.last());
+        let entry_form = get_formants_from_knot(first_k, gender);
+        let exit_form = get_formants_from_knot(last_k, gender);
+        let entry_bw = get_bws_from_knot(first_k, gender);
+        let exit_bw = get_bws_from_knot(last_k, gender);
+        let entry_tilt = get_tilt_from_knot(first_k);
+        let exit_tilt = get_tilt_from_knot(last_k);
 
-        all_knots.push(SynthesisKnot {
-            t: 0.001_f64.max(out_start - 0.002),
-            f0: Some(entry_voiced_f0),
-            av: Some(0.0),
-            ah: Some(0.0),
-            rd: Some(1.22),
-            w_nas: Some(0.0),
-            w_lat: Some(0.0),
-            voiced_stop: Some(0.0),
-            f1: Some(entry_form[0]),
-            f2: Some(entry_form[1]),
-            f3: Some(entry_form[2]),
-            f4: Some(entry_form[3]),
-            ..Default::default()
-        });
+        let bridged_from_prev = i > 0 && voiced_bridge_after[i - 1];
+        let bridge_to_next = voiced_bridge_after[i];
+
+        if !bridged_from_prev {
+            all_landmarks.push(out_start);
+            all_knots.push(SynthesisKnot {
+                t: 0.001_f64.max(out_start - 0.002),
+                f0: Some(entry_voiced_f0),
+                av: Some(0.0),
+                ah: Some(0.0),
+                rd: Some(1.22),
+                tilt_db: Some(entry_tilt),
+                w_nas: Some(0.0),
+                w_lat: Some(0.0),
+                voiced_stop: Some(0.0),
+                f1: Some(entry_form[0]),
+                f2: Some(entry_form[1]),
+                f3: Some(entry_form[2]),
+                f4: Some(entry_form[3]),
+                bw1: Some(entry_bw[0]),
+                bw2: Some(entry_bw[1]),
+                bw3: Some(entry_bw[2]),
+                bw4: Some(entry_bw[3]),
+                ..Default::default()
+            });
+        }
 
         for k in &span_knots {
             let t_mapped = (k.t + shift).clamp(out_start, out_end);
@@ -1053,22 +1467,31 @@ fn compile_mixed_language_utterance(
             all_knots.push(cloned_k);
         }
 
-        all_knots.push(SynthesisKnot {
-            t: out_end + 0.002,
-            f0: Some(exit_voiced_f0 * 0.98),
-            av: Some(0.0),
-            ah: Some(0.0),
-            rd: Some(1.32),
-            w_nas: Some(0.0),
-            w_lat: Some(0.0),
-            voiced_stop: Some(0.0),
-            f1: Some(exit_form[0]),
-            f2: Some(exit_form[1]),
-            f3: Some(exit_form[2]),
-            f4: Some(exit_form[3]),
-            ..Default::default()
-        });
+        if !bridge_to_next {
+            all_knots.push(SynthesisKnot {
+                t: out_end + 0.002,
+                f0: Some(exit_voiced_f0 * 0.98),
+                av: Some(0.0),
+                ah: Some(0.0),
+                rd: Some(1.32),
+                tilt_db: Some(exit_tilt),
+                w_nas: Some(0.0),
+                w_lat: Some(0.0),
+                voiced_stop: Some(0.0),
+                f1: Some(exit_form[0]),
+                f2: Some(exit_form[1]),
+                f3: Some(exit_form[2]),
+                f4: Some(exit_form[3]),
+                bw1: Some(exit_bw[0]),
+                bw2: Some(exit_bw[1]),
+                bw3: Some(exit_bw[2]),
+                bw4: Some(exit_bw[3]),
+                ..Default::default()
+            });
+        }
         last_exit_form = exit_form;
+        last_exit_bw = exit_bw;
+        last_exit_tilt = exit_tilt;
 
         for &lm in &cur_item.res.plan.landmarks {
             if lm >= trim_start - 1e-4 && lm <= trim_end + 1e-4 {
@@ -1083,13 +1506,19 @@ fn compile_mixed_language_utterance(
                 all_stop_closures.push(StopClosureInterval {
                     start: s0 + shift,
                     end: s1 + shift,
+                    ..*sc
                 });
             }
         }
 
         for c in &cur_item.res.plan.consonants {
             let s0 = trim_start.max(c.start);
-            let s1 = (trim_end + 0.006).min(c.end);
+            let max_c_end = if i + 1 == compiled_spans.len() || cur_item.span.pause_after_sec >= 0.08 {
+                trim_end + 0.020
+            } else {
+                trim_end + 0.008
+            };
+            let s1 = max_c_end.min(c.end);
             if s1 - s0 > 1e-4 {
                 let mut shifted_c = c.clone();
                 shifted_c.start = s0 + shift;
@@ -1161,7 +1590,7 @@ fn compile_mixed_language_utterance(
 
         out_cursor = out_end;
         if i + 1 < compiled_spans.len() {
-            let gap_dur = cur_item.span.pause_after_sec / speed;
+            let gap_dur = boundary_gap_after[i];
             let next_out = out_cursor + gap_dur;
             raw_phones.push(GroundTruthPhone {
                 xmin: out_cursor,
@@ -1180,8 +1609,41 @@ fn compile_mixed_language_utterance(
                 .find(|k| k.t >= next_item.trim_start)
                 .or_else(|| next_item.res.plan.knots.first());
             let next_form = get_formants_from_knot(next_first_knot, gender);
+            let next_bw = get_bws_from_knot(next_first_knot, gender);
+            let next_tilt = get_tilt_from_knot(next_first_knot);
 
-            if gap_dur > 0.060 {
+            if bridge_to_next {
+                let exit_av = last_k.and_then(|k| k.av).unwrap_or(0.65).clamp(0.25, 0.95);
+                let next_av = next_first_knot
+                    .and_then(|k| k.av)
+                    .unwrap_or(0.65)
+                    .clamp(0.25, 0.95);
+                let bridge_av = (0.62 * exit_av.min(next_av)).clamp(0.22, 0.72);
+                let bridge_rd = 0.5
+                    * (last_k.and_then(|k| k.rd).unwrap_or(1.02)
+                        + next_first_knot.and_then(|k| k.rd).unwrap_or(1.02))
+                    + 0.08;
+                all_knots.push(SynthesisKnot {
+                    t: out_cursor + gap_dur * 0.5,
+                    f0: Some(0.5 * (exit_voiced_f0 + next_entry_voiced_f0)),
+                    av: Some(bridge_av),
+                    ah: Some(0.0),
+                    rd: Some(bridge_rd.clamp(0.65, 1.85)),
+                    tilt_db: Some(0.5 * (exit_tilt + next_tilt)),
+                    w_nas: Some(0.0),
+                    w_lat: Some(0.0),
+                    voiced_stop: Some(0.0),
+                    f1: Some(0.5 * (exit_form[0] + next_form[0])),
+                    f2: Some(0.5 * (exit_form[1] + next_form[1])),
+                    f3: Some(0.5 * (exit_form[2] + next_form[2])),
+                    f4: Some(0.5 * (exit_form[3] + next_form[3])),
+                    bw1: Some(0.5 * (exit_bw[0] + next_bw[0])),
+                    bw2: Some(0.5 * (exit_bw[1] + next_bw[1])),
+                    bw3: Some(0.5 * (exit_bw[2] + next_bw[2])),
+                    bw4: Some(0.5 * (exit_bw[3] + next_bw[3])),
+                    ..Default::default()
+                });
+            } else if gap_dur > 0.060 {
                 let t_mid = out_cursor + gap_dur * 0.45;
                 let t_pre = (t_mid + 0.008).max(next_out - 0.032_f64.min(gap_dur * 0.32));
                 all_knots.push(SynthesisKnot {
@@ -1190,6 +1652,7 @@ fn compile_mixed_language_utterance(
                     av: Some(0.0),
                     ah: Some(0.0),
                     rd: Some(1.24),
+                    tilt_db: Some(0.5 * (exit_tilt + next_tilt)),
                     w_nas: Some(0.0),
                     w_lat: Some(0.0),
                     voiced_stop: Some(0.0),
@@ -1197,6 +1660,10 @@ fn compile_mixed_language_utterance(
                     f2: Some(0.5 * (exit_form[1] + next_form[1])),
                     f3: Some(0.5 * (exit_form[2] + next_form[2])),
                     f4: Some(0.5 * (exit_form[3] + next_form[3])),
+                    bw1: Some(0.5 * (exit_bw[0] + next_bw[0])),
+                    bw2: Some(0.5 * (exit_bw[1] + next_bw[1])),
+                    bw3: Some(0.5 * (exit_bw[2] + next_bw[2])),
+                    bw4: Some(0.5 * (exit_bw[3] + next_bw[3])),
                     ..Default::default()
                 });
                 if t_pre < next_out - 0.004 {
@@ -1206,6 +1673,7 @@ fn compile_mixed_language_utterance(
                         av: Some(0.0),
                         ah: Some(0.0),
                         rd: Some(1.22),
+                        tilt_db: Some(0.2 * exit_tilt + 0.8 * next_tilt),
                         w_nas: Some(0.0),
                         w_lat: Some(0.0),
                         voiced_stop: Some(0.0),
@@ -1213,6 +1681,10 @@ fn compile_mixed_language_utterance(
                         f2: Some(0.2 * exit_form[1] + 0.8 * next_form[1]),
                         f3: Some(0.2 * exit_form[2] + 0.8 * next_form[2]),
                         f4: Some(0.2 * exit_form[3] + 0.8 * next_form[3]),
+                        bw1: Some(0.2 * exit_bw[0] + 0.8 * next_bw[0]),
+                        bw2: Some(0.2 * exit_bw[1] + 0.8 * next_bw[1]),
+                        bw3: Some(0.2 * exit_bw[2] + 0.8 * next_bw[2]),
+                        bw4: Some(0.2 * exit_bw[3] + 0.8 * next_bw[3]),
                         ..Default::default()
                     });
                 }
@@ -1223,6 +1695,7 @@ fn compile_mixed_language_utterance(
                     av: Some(0.0),
                     ah: Some(0.0),
                     rd: Some(1.22),
+                    tilt_db: Some(0.35 * exit_tilt + 0.65 * next_tilt),
                     w_nas: Some(0.0),
                     w_lat: Some(0.0),
                     voiced_stop: Some(0.0),
@@ -1230,6 +1703,10 @@ fn compile_mixed_language_utterance(
                     f2: Some(0.35 * exit_form[1] + 0.65 * next_form[1]),
                     f3: Some(0.35 * exit_form[2] + 0.65 * next_form[2]),
                     f4: Some(0.35 * exit_form[3] + 0.65 * next_form[3]),
+                    bw1: Some(0.35 * exit_bw[0] + 0.65 * next_bw[0]),
+                    bw2: Some(0.35 * exit_bw[1] + 0.65 * next_bw[1]),
+                    bw3: Some(0.35 * exit_bw[2] + 0.65 * next_bw[2]),
+                    bw4: Some(0.35 * exit_bw[3] + 0.65 * next_bw[3]),
                     ..Default::default()
                 });
             }
@@ -1251,6 +1728,7 @@ fn compile_mixed_language_utterance(
         av: Some(0.0),
         ah: Some(0.0),
         rd: Some(1.42),
+        tilt_db: Some(last_exit_tilt),
         w_nas: Some(0.0),
         w_lat: Some(0.0),
         voiced_stop: Some(0.0),
@@ -1258,6 +1736,10 @@ fn compile_mixed_language_utterance(
         f2: Some(last_exit_form[1]),
         f3: Some(last_exit_form[2]),
         f4: Some(last_exit_form[3]),
+        bw1: Some(last_exit_bw[0]),
+        bw2: Some(last_exit_bw[1]),
+        bw3: Some(last_exit_bw[2]),
+        bw4: Some(last_exit_bw[3]),
         ..Default::default()
     });
 

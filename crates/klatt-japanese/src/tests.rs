@@ -348,7 +348,12 @@ fn test_high_vowel_devoicing_and_ah_isolation() {
             .filter(|p| p.role == "devoiced_vowel")
             .count();
         let expected_cnt = if word == "好きです" { 2 } else { 1 };
-        assert_eq!(dev_on.len(), expected_cnt);
+        assert_eq!(
+            dev_on.len(),
+            expected_cnt,
+            "word={word}, tokens={:?}",
+            on_res.tokens
+        );
         assert_eq!(dev_off_cnt, 0);
         assert!(on_res
             .ground_truth
@@ -421,10 +426,25 @@ fn test_lexicon_kanji_particles_catathesis_and_custom_extension() {
         .filter(|s| s.is_ap_initial)
         .map(|s| s.downstep_level)
         .collect();
-    assert_eq!(ds_levels, vec![0.0, 1.0, 1.25, 2.25]);
+    #[cfg(not(feature = "jpreprocess-embedded"))]
+    assert_eq!(ds_levels, vec![0.0, 1.0, 1.0, 2.0]);
+    #[cfg(feature = "jpreprocess-embedded")]
+    {
+        assert!(ds_levels.len() >= 3);
+        assert_eq!(ds_levels[0], 0.0);
+        assert!(ds_levels.iter().all(|&d| (d - d.round()).abs() < 1e-9));
+    }
 
-    let err = try_compile_japanese_utterance("音声学", None).unwrap_err();
-    assert!(err.contains("暂不支持该日语汉字"));
+    #[cfg(not(feature = "jpreprocess-embedded"))]
+    {
+        let err = try_compile_japanese_utterance("音声学", None).unwrap_err();
+        assert!(err.contains("暂不支持该日语汉字"));
+    }
+    #[cfg(feature = "jpreprocess-embedded")]
+    {
+        let ok = try_compile_japanese_utterance("音声学", None).unwrap();
+        assert_eq!(ok.meta.mora_count, 6);
+    }
 
     register_japanese_lexicon(|surface| match surface {
         "音声学" => Some(("おんせいがく", 3).into()),
@@ -636,4 +656,686 @@ fn test_public_api_contract_signatures() {
     assert!(f_cs("ɸ").is_some());
     assert_eq!(f_c_key("k", "u"), "k_u");
     assert_eq!(f_v_key("ɕ", "a"), "a_palatal");
+}
+
+#[test]
+fn test_p0_particles_ha_he_compound_and_false_positive_guard() {
+    let _guard = LEXICON_TEST_LOCK.lock().unwrap();
+    clear_japanese_lexicon();
+
+    let romajis = |text: &str| -> Vec<String> {
+        parse_japanese_sequence(text)
+            .into_iter()
+            .filter_map(|t| t.as_syllable().map(|s| s.romaji.clone()))
+            .collect()
+    };
+
+    // 1-mora stems + は/へ
+    assert_eq!(romajis("木は"), vec!["ki", "wa"]);
+    assert_eq!(romajis("手は"), vec!["te", "wa"]);
+    assert_eq!(romajis("目は"), vec!["me", "wa"]);
+    assert_eq!(romajis("葉は"), vec!["ha", "wa"]);
+
+    // Common & Katakana nouns + は/へ
+    assert_eq!(romajis("ねこは"), vec!["ne", "ko", "wa"]);
+    assert_eq!(romajis("パソコンは"), vec!["pa", "so", "ko", "n", "wa"]);
+    assert_eq!(romajis("コーヒーへ"), vec!["koo", "hii", "e"]);
+
+    // Lexical は vs particle は
+    let haha = romajis("母は花が好きです");
+    assert_eq!(&haha[0..3], &["ha", "ha", "wa"]);
+    assert_eq!(&haha[3..5], &["ha", "na"]);
+
+    // Compound particle `へは` -> `e-wa`
+    let hewa = romajis("東京へは新幹線で行きます");
+    let e_wa_found = hewa.windows(2).any(|w| w[0] == "e" && w[1] == "wa");
+    assert!(e_wa_found, "expected e-wa in {hewa:?}");
+
+    // Sentence-medial `ではありません` -> `de-wa-...`
+    let dewa = romajis("ではありません");
+    assert_eq!(&dewa[0..2], &["de", "wa"], "expected de-wa in {dewa:?}");
+
+    // False-positive guard: explicit accent earlier in word (`い'ろは`) stays lexical `ha`
+    assert_eq!(romajis("い'ろは"), vec!["i", "ro", "ha"]);
+}
+
+#[test]
+fn test_p0_kanji_compounds_long_vowels_hiatus_and_numbers() {
+    let _guard = LEXICON_TEST_LOCK.lock().unwrap();
+    clear_japanese_lexicon();
+
+    // Known Kanji compounds resolve even in zero-dep mode
+    for compound in ["東京駅", "桜花", "秋風"] {
+        let res = compile_japanese_utterance(compound, None);
+        assert_strict_ground_truth(&res.ground_truth, res.plan.duration, compound);
+    }
+
+    // `そう思います` / `思う`: `思う` must NOT merge `o+u` into `oː`
+    let omou = parse_japanese_sequence("思う");
+    let omou_rom: Vec<&str> = omou
+        .iter()
+        .filter_map(|t| t.as_syllable().map(|s| s.romaji.as_str()))
+        .collect();
+    assert_eq!(omou_rom, vec!["o", "mo", "u"]);
+
+    // `毛糸`: `e+i` must NOT merge into `eː`
+    let keito = parse_japanese_sequence("毛糸");
+    let keito_rom: Vec<&str> = keito
+        .iter()
+        .filter_map(|t| t.as_syllable().map(|s| s.romaji.as_str()))
+        .collect();
+    assert_eq!(keito_rom, vec!["ke", "i", "to"]);
+
+    // `りんごを食べる`: particle `を` must NOT merge into preceding `ご`
+    let ringo = parse_japanese_sequence("りんごを食べる");
+    let ringo_rom: Vec<&str> = ringo
+        .iter()
+        .filter_map(|t| t.as_syllable().map(|s| s.romaji.as_str()))
+        .collect();
+    assert!(
+        ringo_rom.windows(2).any(|w| w[0] == "go" && w[1] == "o"),
+        "expected go + o hiatus in {ringo_rom:?}"
+    );
+
+    // Numbers > 9999, decimals, counters with rendaku/sokuon
+    let n10000 = compile_japanese_utterance("10000円", None);
+    assert_strict_ground_truth(&n10000.ground_truth, n10000.plan.duration, "10000円");
+    assert!(n10000.meta.mora_count >= 6);
+
+    let dec = compile_japanese_utterance("3.14", None);
+    assert_strict_ground_truth(&dec.ground_truth, dec.plan.duration, "3.14");
+    assert!(dec.meta.mora_count >= 6);
+
+    for expr in ["1本", "3本", "6本", "4時", "7時"] {
+        let r = compile_japanese_utterance(expr, None);
+        assert_strict_ground_truth(&r.ground_truth, r.plan.duration, expr);
+    }
+    let ippon_rom: Vec<String> = parse_japanese_sequence("1本")
+        .into_iter()
+        .filter_map(|t| t.as_syllable().map(|s| s.romaji.clone()))
+        .collect();
+    assert!(
+        ippon_rom.iter().any(|r| r.contains("ppo")),
+        "expected geminate ppo in 1本: {ippon_rom:?}"
+    );
+
+    let sanbon_rom: Vec<String> = parse_japanese_sequence("3本")
+        .into_iter()
+        .filter_map(|t| t.as_syllable().map(|s| s.romaji.clone()))
+        .collect();
+    assert!(
+        sanbon_rom.iter().any(|r| r == "bo"),
+        "expected rendaku bo in 3本: {sanbon_rom:?}"
+    );
+
+    // Compound number `11` has clean single accent (no double `'` artifact)
+    let k11 = int_to_japanese_kana(11);
+    assert_eq!(k11.chars().filter(|&c| c == '\'').count(), 1);
+
+    // Katakana -3 antepenultimate default accent rule
+    let telebi = parse_word_to_moras("テレビ");
+    assert_eq!(telebi[0].word_accent, 1);
+    let choco = parse_word_to_moras("チョコレート");
+    assert_eq!(choco[0].word_accent, 3);
+}
+
+#[test]
+fn test_p0_devoicing_high_mora_pre_geminate_and_segmental_acoustics() {
+    let _guard = LEXICON_TEST_LOCK.lock().unwrap();
+    clear_japanese_lexicon();
+
+    // Unaccented H-mora devoicing: `あした`, `がくせい`, `タクシー`
+    for word in ["あした", "がくせい", "タクシー"] {
+        let res = compile_japanese_utterance(word, None);
+        assert_strict_ground_truth(&res.ground_truth, res.plan.duration, word);
+        let dev_cnt = res
+            .ground_truth
+            .phones
+            .iter()
+            .filter(|p| p.role == "devoiced_vowel")
+            .count();
+        assert!(
+            dev_cnt >= 1,
+            "expected high-mora devoicing in `{word}`, got 0"
+        );
+    }
+
+    // Pre-geminate devoicing: `切手` / `切符`
+    for word in ["切手", "切符"] {
+        let res = compile_japanese_utterance(word, None);
+        assert_strict_ground_truth(&res.ground_truth, res.plan.duration, word);
+        let dev_cnt = res
+            .ground_truth
+            .phones
+            .iter()
+            .filter(|p| p.role == "devoiced_vowel")
+            .count();
+        assert!(
+            dev_cnt >= 1,
+            "expected pre-geminate devoicing in `{word}`, got 0"
+        );
+    }
+
+    // `medial_lenition: true` active on `g*` (`ありがとう` medial が produces soft velar event)
+    assert!(japanese_consonant_spec_female("g").unwrap().medial_lenition);
+    let ari = compile_japanese_utterance("ありがとう", None);
+    assert!(
+        ari.ground_truth
+            .events
+            .iter()
+            .any(|e| e.label.contains("軟腭") || e.label.contains("软腭通音")),
+        "expected medial soft-g lenition event in ありがとう"
+    );
+
+    // Balanced voice_bar_av across b/d/g
+    let vb_b = japanese_consonant_spec_female("b").unwrap().voice_bar_av.unwrap();
+    let vb_d = japanese_consonant_spec_female("d").unwrap().voice_bar_av.unwrap();
+    let vb_g = japanese_consonant_spec_female("g").unwrap().voice_bar_av.unwrap();
+    assert!((vb_d / vb_b) < 1.35 && (vb_d / vb_g) < 1.35);
+
+    // Vowel-colored `/h/` and back-vowel `/ɾ/`
+    assert_eq!(select_consonant_spec_key("h", "e"), "h_e");
+    assert_eq!(select_consonant_spec_key("h", "o"), "h_o");
+    assert_eq!(select_consonant_spec_key("ɾ", "u"), "ɾ_u");
+    assert_eq!(select_consonant_spec_key("ɾ", "o"), "ɾ_o");
+    assert_eq!(select_vowel_key("p", "u"), "u_labial");
+
+    // Vowel-assimilated moraic nasal before glides/vowels/fricatives
+    assert_eq!(
+        resolve_moraic_nasal_allophone(Some("j"), Some("a")).vowel_key,
+        "N_i"
+    );
+    assert_eq!(
+        resolve_moraic_nasal_allophone(Some("zero"), Some("e")).vowel_key,
+        "N_e"
+    );
+    assert_eq!(
+        resolve_moraic_nasal_allophone(Some("s"), Some("a")).vowel_key,
+        "N_a"
+    );
+
+    // Pre-geminate vowel lengthening (not shortened below singleton)
+    let saka = compile_japanese_utterance("さか", None);
+    let sakka = compile_japanese_utterance("さっか", None);
+    let v_saka = saka
+        .ground_truth
+        .phones
+        .iter()
+        .find(|p| p.role == "vowel")
+        .unwrap();
+    let v_sakka = sakka
+        .ground_truth
+        .phones
+        .iter()
+        .find(|p| p.role == "vowel")
+        .unwrap();
+    assert!(
+        (v_sakka.xmax - v_sakka.xmin) >= (v_saka.xmax - v_saka.xmin) * 0.98,
+        "pre-geminate vowel should not be clipped shorter than singleton"
+    );
+
+    // Geminate on Nasal/Tap/Glide/Zero adds mora duration cleanly
+    for gword in ["っな", "っら", "っや", "あっあ"] {
+        let r = compile_japanese_utterance(gword, None);
+        assert_strict_ground_truth(&r.ground_truth, r.plan.duration, gword);
+    }
+
+    // Intervocalic `[ɦ]` voicing in `おはよう`
+    let ohayo = compile_japanese_utterance("おはよう", None);
+    assert_strict_ground_truth(&ohayo.ground_truth, ohayo.plan.duration, "おはよう");
+}
+
+#[test]
+fn test_p0_prosody_context_continuation_and_questions() {
+    let _guard = LEXICON_TEST_LOCK.lock().unwrap();
+    clear_japanese_lexicon();
+
+    // `SpanProsodyContext`: medial (`is_clause_final: false`) suppresses full terminal plunge
+    let standalone = compile_japanese_utterance("さくらが", None);
+    let medial = compile_japanese_utterance(
+        "さくらが",
+        Some(&JapaneseCompileOverrides {
+            prosody_context: Some(klatt_types::SpanProsodyContext {
+                is_clause_initial: true,
+                is_clause_final: false,
+                declination_offset_st: 0.0,
+                in_question: false,
+                is_wh_question: false,
+            }),
+            ..Default::default()
+        }),
+    );
+    assert_strict_ground_truth(&medial.ground_truth, medial.plan.duration, "medial-ja");
+    assert!(medial.plan.duration <= standalone.plan.duration + 1e-6);
+
+    // `SpanProsodyContext` question propagation
+    let q_ctx = compile_japanese_utterance(
+        "さくらが",
+        Some(&JapaneseCompileOverrides {
+            prosody_context: Some(klatt_types::SpanProsodyContext {
+                is_clause_initial: true,
+                is_clause_final: true,
+                declination_offset_st: 0.0,
+                in_question: true,
+                is_wh_question: false,
+            }),
+            ..Default::default()
+        }),
+    );
+    let last_q = q_ctx
+        .tokens
+        .iter()
+        .rev()
+        .find_map(|t| t.as_syllable())
+        .unwrap();
+    assert!(last_q.is_question_final);
+
+    // Polite `ですか。` / `ますか。` question detection without `?`
+    let ka_q = compile_japanese_utterance("行きますか。", None);
+    let last_ka = ka_q
+        .tokens
+        .iter()
+        .rev()
+        .find_map(|t| t.as_syllable())
+        .unwrap();
+    assert!(last_ka.is_question_final);
+
+    // Minor pause continuation flag (`、`)
+    let cont = compile_japanese_utterance("東京へ行く、友達と。", None);
+    assert_strict_ground_truth(&cont.ground_truth, cont.plan.duration, "cont");
+    assert!(cont
+        .tokens
+        .iter()
+        .filter_map(|t| t.as_syllable())
+        .any(|s| s.is_continuation_final));
+}
+
+#[test]
+fn test_p1_jpreprocess_runtime_dict_api_and_embedded() {
+    let _guard = LEXICON_TEST_LOCK.lock().unwrap();
+    clear_japanese_lexicon();
+
+    assert_eq!(is_jpreprocess_enabled(), cfg!(feature = "jpreprocess"));
+    // Invalid bytes must cleanly return Err regardless of feature
+    assert!(load_japanese_dict_bytes(b"invalid").is_err());
+
+    #[cfg(feature = "jpreprocess-embedded")]
+    {
+        assert!(has_japanese_dict());
+        for sent in [
+            "音声学を勉強します。",
+            "図書館に行きます。",
+            "母は花が好きです。",
+            "東京へは新幹線で行きます。",
+            "そう思います。",
+            "これはペンではありません。",
+            "1本と3本で10000円です。",
+            "何ですか？",
+        ] {
+            let res = try_compile_japanese_utterance(sent, None)
+                .unwrap_or_else(|e| panic!("jpreprocess failed on `{sent}`: {e}"));
+            assert_strict_ground_truth(&res.ground_truth, res.plan.duration, sent);
+            assert!(res.meta.mora_count >= 4);
+        }
+
+        // Verify exact `は -> wa`, `へは -> e-wa`, `ではありません -> de-wa` via jpreprocess NJD
+        let haha_rom: Vec<String> = parse_japanese_sequence("母は花が好きです")
+            .into_iter()
+            .filter_map(|t| t.as_syllable().map(|s| s.romaji.clone()))
+            .collect();
+        assert_eq!(&haha_rom[0..3], &["ha", "ha", "wa"]);
+
+        let hewa_rom: Vec<String> = parse_japanese_sequence("東京へは新幹線で行きます")
+            .into_iter()
+            .filter_map(|t| t.as_syllable().map(|s| s.romaji.clone()))
+            .collect();
+        assert!(
+            hewa_rom.windows(2).any(|w| w[0] == "e" && w[1] == "wa"),
+            "jpreprocess expected e-wa in {hewa_rom:?}"
+        );
+
+        let omou_rom: Vec<String> = parse_japanese_sequence("そう思います")
+            .into_iter()
+            .filter_map(|t| t.as_syllable().map(|s| s.romaji.clone()))
+            .collect();
+        assert!(
+            omou_rom.windows(2).any(|w| w[0] == "mo" && w[1] == "i")
+                || omou_rom.windows(2).any(|w| w[0] == "mo" && w[1] == "u"),
+            "jpreprocess expected non-merged 思い in {omou_rom:?}"
+        );
+    }
+}
+
+#[test]
+fn test_p2_velar_g_tap_r_nasal_mn_and_voiceless_stop_bursts() {
+    let _guard = LEXICON_TEST_LOCK.lock().unwrap();
+    clear_japanese_lexicon();
+
+    // 1. Word/AP-initial `/ɡ/` after a vowel-final word (`これは がっこう ではありません`, `あした がくせい が きます`)
+    // MUST stay a full voiced velar stop `[ɡ]` (full stop_closure + strong velar burst), never soft glide.
+    #[cfg(not(feature = "jpreprocess-embedded"))]
+    let ap_init_g_cases = ["これは がっこう ではありません", "あした がくせい が きます"];
+    #[cfg(feature = "jpreprocess-embedded")]
+    let ap_init_g_cases = ["これは学校ではありません", "あした学生が来ます"];
+    for sent in ap_init_g_cases {
+        let res = compile_japanese_utterance(sent, None);
+        assert_strict_ground_truth(&res.ground_truth, res.plan.duration, sent);
+        let g_phone = res
+            .ground_truth
+            .phones
+            .iter()
+            .find(|p| p.text == "g" && p.role == "voiced_stop")
+            .unwrap_or_else(|| panic!("expected voiced_stop `g` in `{sent}`"));
+        let full_cl = res.plan.stop_closures.iter().any(|cl| {
+            (cl.start - g_phone.xmin).abs() < 0.005 && cl.atten_db.is_none()
+        });
+        assert!(
+            full_cl,
+            "AP-initial `/ɡ/` in `{sent}` must use full stop closure, closures={:?}",
+            res.plan.stop_closures
+        );
+        let g_burst = res.plan.consonants.iter().find(|c| {
+            c.kind.as_deref() == Some("burst")
+                && c.start >= g_phone.xmin
+                && c.start <= g_phone.xmax + 0.005
+        });
+        let b = g_burst.unwrap_or_else(|| panic!("expected `/ɡ/` release burst in `{sent}`"));
+        assert!(b.amp_rel.unwrap_or(0.0) >= 0.24);
+        assert!(b.burst_peak_mul.unwrap_or(1.0) >= 1.5);
+    }
+
+    // 2. AP-internal intervocalic `/ɡ/` (`ありがとう`, `花が`, `すごい`) MUST have soft partial
+    // occlusion + compact light velar burst so it never collapses into a vowel glide `[j/w]`.
+    for word in ["ありがとう", "花が", "すごい"] {
+        let res = compile_japanese_utterance(word, None);
+        assert_strict_ground_truth(&res.ground_truth, res.plan.duration, word);
+        let g_phone = res
+            .ground_truth
+            .phones
+            .iter()
+            .find(|p| p.text == "g" && p.role == "voiced_stop")
+            .unwrap_or_else(|| panic!("expected medial voiced_stop `g` in `{word}`"));
+        let soft_cl = res.plan.stop_closures.iter().any(|cl| {
+            (cl.start - g_phone.xmin).abs() < 0.005 && cl.atten_db == Some(-24.0)
+        });
+        assert!(soft_cl, "expected soft -24 dB velar occlusion in `{word}`");
+        let g_burst = res.plan.consonants.iter().find(|c| {
+            c.kind.as_deref() == Some("burst")
+                && c.start >= g_phone.xmin
+                && c.start <= g_phone.xmax + 0.005
+        });
+        let b = g_burst.unwrap_or_else(|| panic!("expected light velar burst in `{word}`"));
+        assert!(b.amp_rel.unwrap_or(0.0) >= 0.18);
+    }
+
+    // 3. Intervocalic `/ɾ/` (`ありがとう`, `ではありません`) MUST have a crisp AV/voiced_stop tap dip + release burst.
+    for word in ["ありがとう", "ではありません"] {
+        let res = compile_japanese_utterance(word, None);
+        let r_phone = res
+            .ground_truth
+            .phones
+            .iter()
+            .find(|p| p.text == "ɾ" && p.role == "tap")
+            .unwrap_or_else(|| panic!("expected tap `ɾ` in `{word}`"));
+        let inner: Vec<_> = res
+            .plan
+            .knots
+            .iter()
+            .filter(|k| k.t >= r_phone.xmin && k.t <= r_phone.xmax)
+            .collect();
+        let min_av = inner
+            .iter()
+            .map(|k| k.av.unwrap_or(1.0))
+            .fold(1.0_f64, f64::min);
+        let max_vs = inner
+            .iter()
+            .map(|k| k.voiced_stop.unwrap_or(0.0))
+            .fold(0.0_f64, f64::max);
+        assert!(min_av <= 0.10, "tap AV dip too shallow in `{word}`: {min_av}");
+        assert!(max_vs >= 0.50, "tap voiced_stop too weak in `{word}`: {max_vs}");
+        let r_burst = res.plan.consonants.iter().find(|c| {
+            c.kind.as_deref() == Some("burst")
+                && (c.start - r_phone.xmax).abs() < 0.006
+        });
+        assert!(
+            r_burst.and_then(|b| b.amp_rel).unwrap_or(0.0) >= 0.11,
+            "tap release burst too weak in `{word}`"
+        );
+    }
+
+    // 4. Abrupt `/m/` and `/n/` closures (`そう思います`, `とても`, `花が`):
+    // both `t_start` and `t_end` landmarks present, `nas_zero_direct: Some(true)`, low oral `av`, distinct FNZ.
+    let m_res = compile_japanese_utterance("とても", None);
+    let m_phone = m_res
+        .ground_truth
+        .phones
+        .iter()
+        .find(|p| p.text == "m" && p.role == "sonorant_initial")
+        .unwrap();
+    assert!(
+        m_res.plan.landmarks.iter().any(|&lm| (lm - m_phone.xmin).abs() < 0.002),
+        "intervocalic `/m/` must have closure landmark at t_start"
+    );
+    assert!(
+        m_res.plan.landmarks.iter().any(|&lm| (lm - m_phone.xmax).abs() < 0.002),
+        "intervocalic `/m/` must have release landmark at t_end"
+    );
+    let m_mid = m_res
+        .plan
+        .knots
+        .iter()
+        .find(|k| k.t > m_phone.xmin + 0.002 && k.t < m_phone.xmax - 0.002)
+        .unwrap();
+    assert_eq!(m_mid.nas_zero_direct, Some(true));
+    assert!(m_mid.w_nas.unwrap_or(0.0) >= 0.92);
+    assert!(
+        (0.74..=0.88).contains(&m_mid.av.unwrap_or(0.0)),
+        "nasal murmur AV must stay rich/sonorant (0.74..=0.88), got {:?}",
+        m_mid.av
+    );
+    assert!((850.0..=1150.0).contains(&m_mid.nas_zero_hz.unwrap_or(0.0)));
+    // Smooth post-release velic decay (decoupled from abrupt oral F1/F2 release landmark)
+    let m_post_wnas = interp_knot(&m_res.plan.knots, m_phone.xmax + 0.010, |k| {
+        k.w_nas.unwrap_or(0.0)
+    });
+    assert!(
+        m_post_wnas >= 0.15,
+        "expected smooth velic carry-over nasality after `/m/` release, got {m_post_wnas}"
+    );
+
+    let n_res = compile_japanese_utterance("花が", None);
+    let n_phone = n_res
+        .ground_truth
+        .phones
+        .iter()
+        .find(|p| p.text == "n" && p.role == "sonorant_initial")
+        .unwrap();
+    assert!(
+        n_res.plan.landmarks.iter().any(|&lm| (lm - n_phone.xmin).abs() < 0.002),
+        "intervocalic `/n/` must have closure landmark at t_start"
+    );
+    let n_mid = n_res
+        .plan
+        .knots
+        .iter()
+        .find(|k| k.t > n_phone.xmin + 0.002 && k.t < n_phone.xmax - 0.002)
+        .unwrap();
+    assert_eq!(n_mid.nas_zero_direct, Some(true));
+    assert!((1650.0..=1950.0).contains(&n_mid.nas_zero_hz.unwrap_or(0.0)));
+
+    // 5. Voiceless stop bursts: `/kʲ/` in `今日は` & `/t/` in `東京`
+    let kyou = compile_japanese_utterance("今日は", None);
+    let kj_burst = kyou
+        .plan
+        .consonants
+        .iter()
+        .find(|c| c.kind.as_deref() == Some("burst"))
+        .unwrap();
+    assert!(kj_burst.amp_rel.unwrap_or(0.0) >= 0.34);
+    assert!(kj_burst.burst_peak_mul.unwrap_or(1.0) >= 1.7);
+
+    let tokyo = compile_japanese_utterance("東京", None);
+    let t_rel = tokyo
+        .ground_truth
+        .phones
+        .iter()
+        .find(|p| p.text == "t" && p.role == "stop_release")
+        .unwrap();
+    assert!((t_rel.xmax - t_rel.xmin) >= 0.022);
+    let t_burst = tokyo
+        .plan
+        .consonants
+        .iter()
+        .find(|c| c.kind.as_deref() == Some("burst") && (c.start - t_rel.xmin).abs() < 0.003)
+        .unwrap();
+    assert!(t_burst.amp_rel.unwrap_or(0.0) >= 0.34);
+    assert!(t_burst.burst_peak_mul.unwrap_or(1.0) >= 1.55);
+
+    // 6. Audible devoiced high vowels (`切手` pre-geminate `ki`, `東京へ行く` final `ku`)
+    let kitte = compile_japanese_utterance("切手", None);
+    let dev_ki = kitte
+        .ground_truth
+        .phones
+        .iter()
+        .find(|p| p.role == "devoiced_vowel")
+        .unwrap();
+    assert!(dev_ki.xmax - dev_ki.xmin >= 0.042);
+
+    let iku = compile_japanese_utterance("へ い'く", None);
+    let dev_ku = iku
+        .ground_truth
+        .phones
+        .iter()
+        .rfind(|p| p.role == "devoiced_vowel")
+        .unwrap();
+    assert!(dev_ku.xmax - dev_ku.xmin >= 0.050);
+
+    // 7. Phrase-final `ん` in `ではありません`: clean fade with no low-F0 buzzy fry
+    let dewa = compile_japanese_utterance("ではありません", None);
+    let final_n = dewa
+        .ground_truth
+        .phones
+        .iter()
+        .rfind(|p| p.role == "moraic_nasal")
+        .unwrap();
+    assert!(final_n.xmax - final_n.xmin <= 0.145);
+    for k in dewa
+        .plan
+        .knots
+        .iter()
+        .filter(|k| k.t >= final_n.xmin && k.t <= final_n.xmax)
+    {
+        assert_eq!(k.creak.unwrap_or(0.0), 0.0);
+        assert!(k.f0.unwrap_or(0.0) >= dewa.meta.f0_ref * 0.76);
+        assert!(k.tilt_db.unwrap_or(0.0) <= 3.6);
+    }
+}
+
+#[test]
+fn test_p2_mora_timing_intrinsic_vowels_and_auto_breath_phrasing() {
+    let _guard = LEXICON_TEST_LOCK.lock().unwrap();
+    clear_japanese_lexicon();
+
+    // 1. Utterance-initial `ha` in `箸と` / `橋と` must stay close to 1 mora (no ~1.5-mora drag)
+    let hashi = compile_japanese_utterance("箸と", None);
+    assert_strict_ground_truth(&hashi.ground_truth, hashi.plan.duration, "箸と");
+    let syls: Vec<_> = hashi
+        .ground_truth
+        .syllables
+        .iter()
+        .filter(|s| !s.text.is_empty())
+        .collect();
+    let ha_dur = syls[0].xmax - syls[0].xmin;
+    assert!(
+        ha_dur <= 0.165,
+        "initial `ha` in `箸と` too long (>1.12x 148ms mora): ha={ha_dur:.4}s"
+    );
+    let bridge = compile_japanese_utterance("橋と", None);
+    let b_syls: Vec<_> = bridge
+        .ground_truth
+        .syllables
+        .iter()
+        .filter(|s| !s.text.is_empty())
+        .collect();
+    let b_ha = b_syls[0].xmax - b_syls[0].xmin;
+    let b_shi = b_syls[1].xmax - b_syls[1].xmin;
+    assert!(
+        b_ha <= b_shi * 1.15,
+        "initial `ha` too long relative to voiced `shi` in `橋と`: ha={b_ha:.4}s, shi={b_shi:.4}s"
+    );
+
+    // 2. Intrinsic vowel duration ordering: `/a/` > `/o/` > `/i/` (with devoicing off)
+    let no_dev = JapaneseCompileOverrides {
+        devoicing: Some(false),
+        ..Default::default()
+    };
+    let v_dur_of = |w: &str| -> f64 {
+        let r = compile_japanese_utterance(w, Some(&no_dev));
+        let vp = r
+            .ground_truth
+            .phones
+            .iter()
+            .find(|p| p.role == "vowel")
+            .unwrap();
+        vp.xmax - vp.xmin
+    };
+    let dur_a = v_dur_of("かか");
+    let dur_o = v_dur_of("ここ");
+    let dur_i = v_dur_of("きき");
+    assert!(
+        dur_a > dur_o && dur_o > dur_i,
+        "expected intrinsic vowel duration a > o > i: a={dur_a:.4}, o={dur_o:.4}, i={dur_i:.4}"
+    );
+
+    // 3. Automatic breath phrasing on long unpunctuated utterance (>= 18 moras)
+    let long_unpunct = "東京へは新幹線で行きますが今日はとてもいい天気です";
+    let long_res = compile_japanese_utterance(long_unpunct, None);
+    assert_strict_ground_truth(&long_res.ground_truth, long_res.plan.duration, "long-breath");
+    let breath_pauses: Vec<_> = long_res
+        .tokens
+        .iter()
+        .filter_map(|t| t.as_pause())
+        .filter(|p| !p.is_major && (0.12..=0.22).contains(&p.duration_sec))
+        .collect();
+    assert!(
+        !breath_pauses.is_empty(),
+        "expected automatic breath pause in >=18-mora unpunctuated utterance"
+    );
+
+    // 4. Male voice clarity: lower base Rd and brighter F4 than prior dark setting
+    let male_res = compile_japanese_utterance(
+        "今日はとてもいい天気ですね。",
+        Some(&JapaneseCompileOverrides {
+            voice: Some(PhoneticsVoice::Male),
+            ..Default::default()
+        }),
+    );
+    assert_strict_ground_truth(&male_res.ground_truth, male_res.plan.duration, "male-p2");
+    assert!(
+        japanese_vowel_formant_by_gender(VoiceGender::Male, "a").unwrap()[3] >= 3650.0
+    );
+
+    // 5. NJD compound & particle accent sandhi verification under jpreprocess-embedded
+    #[cfg(feature = "jpreprocess-embedded")]
+    {
+        for (word, expected_pitches) in [
+            ("箸と", vec!["H*", "L", "L"]),
+            ("橋と", vec!["L", "H*", "L"]),
+            ("端と", vec!["L", "H", "H"]),
+        ] {
+            let r = compile_japanese_utterance(word, None);
+            let pitches: Vec<String> = r
+                .ground_truth
+                .syllables
+                .into_iter()
+                .filter(|s| !s.text.is_empty())
+                .map(|s| s.pitch.unwrap_or_default())
+                .collect();
+            assert_eq!(pitches, expected_pitches, "NJD sandhi mismatch on `{word}`");
+        }
+        let teki = compile_japanese_utterance("東京駅", None);
+        assert_eq!(teki.meta.mora_count, 6);
+        let shink = compile_japanese_utterance("新幹線", None);
+        assert_eq!(shink.meta.mora_count, 6);
+    }
 }

@@ -4,9 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+zh-jieba = ["dep:jieba-rs"]
+
 [dependencies]
 klatt-types.workspace = true
 serde.workspace = true
+jieba-rs = { version = "0.7", optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true

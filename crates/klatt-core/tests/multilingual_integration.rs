@@ -230,3 +230,142 @@ fn test_presets_and_singing_forwarding_integration() {
     assert!(sing_wav.text_grid.contains("TextGrid"));
     assert!(!sing_wav.tsv.trim().is_empty());
 }
+
+#[test]
+fn test_p0_routing_code_switching_and_preset_display_fixes() {
+    // Strictly Japan-exclusive Shinjitai / Kokuji -> Ja (even without Kana)
+    assert_eq!(detect_language("東京駅", None), PhoneticsLanguage::Ja);
+    assert_eq!(detect_language("桜", None), PhoneticsLanguage::Ja);
+    assert_eq!(detect_language("労働", None), PhoneticsLanguage::Ja);
+    // Simplified Chinese chars that were risky false positives must stay Zh
+    assert_eq!(detect_language("请安静", None), PhoneticsLanguage::Zh);
+    assert_eq!(detect_language("小麦", None), PhoneticsLanguage::Zh);
+    assert_eq!(detect_language("随便", None), PhoneticsLanguage::Zh);
+    // Traditional Chinese chars must NOT be misrouted to Ja
+    assert_eq!(detect_language("響亮", None), PhoneticsLanguage::Zh);
+    assert_eq!(detect_language("飲料", None), PhoneticsLanguage::Zh);
+
+    // Bare English words overlapping Pinyin must route to En; tone 0 works as Zh
+    for en_w in ["man", "sun", "run", "song", "long", "ring", "king", "tie", "pie"] {
+        assert_eq!(
+            detect_language(en_w, None),
+            PhoneticsLanguage::En,
+            "expected En for {en_w:?}"
+        );
+    }
+    assert_eq!(detect_language("ni3 hao3 ma0", None), PhoneticsLanguage::Zh);
+
+    // Utterance-level Japanese dominance vs high-confidence clause-initial ZH peeling
+    assert!(!klatt_core::should_segment_as_mixed_string("東京、大阪へ行きます"));
+    assert!(klatt_core::should_segment_as_mixed_string("今天去東京タワー"));
+    let zh_ja = segment_code_switched_utterance("今天去東京タワー");
+    assert_eq!(zh_ja.len(), 2);
+    assert_eq!(zh_ja[0].lang, PhoneticsLanguage::Zh);
+    assert_eq!(zh_ja[0].text, "今天去");
+    assert_eq!(zh_ja[1].lang, PhoneticsLanguage::Ja);
+    assert_eq!(zh_ja[1].text, "東京タワー");
+
+    // "2026年" spacing preservation & "Python 3.12 版本" version attachment
+    let yr = segment_code_switched_utterance("2026年 Hello");
+    assert_eq!(yr[0].lang, PhoneticsLanguage::Zh);
+    assert_eq!(yr[0].text, "2026年");
+
+    let ver = segment_code_switched_utterance("Python 3.12 版本");
+    assert_eq!(ver.len(), 2);
+    assert_eq!(ver[0].lang, PhoneticsLanguage::En);
+    assert_eq!(ver[0].text, "Python 3.12");
+    assert_eq!(ver[1].lang, PhoneticsLanguage::Zh);
+    assert_eq!(ver[1].text, "版本");
+
+    // Unspaced period boundary "Hello.你好"
+    let unspaced = segment_code_switched_utterance("Hello.你好");
+    assert_eq!(unspaced.len(), 2);
+    assert_eq!(unspaced[0].lang, PhoneticsLanguage::En);
+    assert_eq!(unspaced[0].text, "Hello");
+    assert!(unspaced[0].pause_after_sec >= 0.30);
+    assert_eq!(unspaced[1].lang, PhoneticsLanguage::Zh);
+    assert_eq!(unspaced[1].text, "你好");
+
+    // EN + Japanese は / へ / へは
+    let py_ha = segment_code_switched_utterance("Python はすごい");
+    assert_eq!(py_ha.len(), 2);
+    assert_eq!(py_ha[1].lang, PhoneticsLanguage::Ja);
+    assert!(py_ha[1].text.starts_with('わ'), "got {:?}", py_ha[1].text);
+
+    let tk_he = segment_code_switched_utterance("Tokyo へ行く");
+    assert_eq!(tk_he.len(), 2);
+    assert_eq!(tk_he[1].lang, PhoneticsLanguage::Ja);
+    assert!(tk_he[1].text.starts_with('え'), "got {:?}", tk_he[1].text);
+
+    let tk_hewa = segment_code_switched_utterance("Tokyo へは行く");
+    assert_eq!(tk_hewa.len(), 2);
+    assert!(tk_hewa[1].text.starts_with("えわ"), "got {:?}", tk_hewa[1].text);
+
+    // Mandarin preset display subtitle must NOT append trailing tone digit ("bā1" bug)
+    let zh_pack = get_language_presets(Some("zh"));
+    let sub = extract_preset_display_sub(&zh_pack.presets[0].items[0], Some("zh"));
+    assert!(
+        !sub.chars().any(|c| c.is_ascii_digit()),
+        "Mandarin preset subtitle should not contain raw tone digits: {sub:?}"
+    );
+
+    // Code-switched question propagation & voiced/smooth bridge synthesis ("Do you like 北京？")
+    let cs_q = speak("Do you like 北京？", None).expect("code-switched question should synthesize");
+    assert!(!cs_q.pcm.is_empty());
+    assert!(cs_q.pcm.iter().all(|s| s.is_finite()));
+    let max_diff = cs_q
+        .pcm
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(max_diff < 0.85, "unexpected discontinuity in CS question: {max_diff}");
+
+    // Cross-script stop onset cushion ("Python 3.12 调用"): silence gap >= 34 ms before ZH stop
+    let cs_stop = klatt_core::compile_multilingual_utterance("Python 3.12 调用", None)
+        .expect("Python 3.12 调用 should compile");
+    let inter_sil_stop = cs_stop
+        .ground_truth
+        .phones
+        .iter()
+        .skip(1)
+        .take(cs_stop.ground_truth.phones.len().saturating_sub(2))
+        .find(|p| p.role == "silence" && (p.xmax - p.xmin) >= 0.034);
+    assert!(
+        inter_sil_stop.is_some(),
+        "expected >= 34 ms silent occlusion cushion before span-initial ZH stop in 'Python 3.12 调用'"
+    );
+
+    // Cross-script vowel hiatus ("Tokyo へ行く"): must NOT voice-bridge EN oʊ into JA e
+    let cs_tk = klatt_core::compile_multilingual_utterance("Tokyo へ行く", None)
+        .expect("Tokyo へ行く should compile");
+    let inter_sil_tk = cs_tk
+        .ground_truth
+        .phones
+        .iter()
+        .skip(1)
+        .take(cs_tk.ground_truth.phones.len().saturating_sub(2))
+        .find(|p| p.role == "silence" && (p.xmax - p.xmin) >= 0.025);
+    assert!(
+        inter_sil_tk.is_some(),
+        "expected >= 25 ms cross-script vowel hiatus cushion in 'Tokyo へ行く'"
+    );
+}
+
+#[cfg(feature = "ja-jpreprocess-embedded")]
+#[test]
+fn test_p1_embedded_japanese_jpreprocess_end_to_end() {
+    assert!(klatt_core::is_jpreprocess_enabled());
+    assert!(klatt_core::has_japanese_dict());
+
+    for sent in [
+        "東京、大阪へ行きます",
+        "東京へは新幹線で行きます",
+        "母は花が好きです",
+        "Python はすごい",
+        "Tokyo へ行く",
+    ] {
+        let res = speak(sent, None).unwrap_or_else(|e| panic!("failed to speak {sent:?}: {e}"));
+        assert!(!res.pcm.is_empty(), "{sent:?}: empty PCM");
+        assert!(res.pcm.iter().all(|s| s.is_finite()), "{sent:?}: non-finite PCM");
+    }
+}

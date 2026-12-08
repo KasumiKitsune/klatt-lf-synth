@@ -1,5 +1,7 @@
-use crate::builtin_hanzi::lookup_neutral_tone_word;
+use crate::builtin_hanzi::{lookup_neutral_tone_word, trad_to_simp_char};
+use crate::hanzi::is_potential_bu_complement;
 use crate::types::{ParsedPinyinToken, PinyinTokenKind, ToneContourSample};
+use klatt_types::SpanProsodyContext;
 use std::collections::HashSet;
 use std::f64::consts::PI;
 
@@ -126,6 +128,15 @@ pub const FLAG_COMMA_CONT: i32 = 2048;
 pub const FLAG_PRE_CLITIC: i32 = 4096;
 pub const FLAG_TONE_DRILL: i32 = 8192;
 pub const FLAG_NUCLEAR_FINAL_HEAD: i32 = 16384;
+pub const FLAG_WH_OR_ANA_QUESTION: i32 = 32768;
+pub const FLAG_FOCUS_PROMINENCE: i32 = 65536;
+pub const FLAG_PRE_LOW_T3: i32 = 131072;
+pub const FLAG_NON_CLAUSE_FINAL: i32 = 262144;
+
+const T3_BEFORE_T3_DERIVED_T0_WORDS: &[&str] = &[
+    "小姐", "老虎", "打点", "手脚", "打扮", "马虎", "可以", "讲究", "打听", "指望", "打算",
+    "委屈", "稳当", "妥当",
+];
 
 #[derive(Debug, Clone, Copy)]
 struct DecodedProsodyState {
@@ -138,6 +149,10 @@ struct DecodedProsodyState {
     is_pre_clitic: bool,
     is_tone_drill: bool,
     is_nuclear_final_head: bool,
+    is_wh_or_ana_question: bool,
+    is_focus_prominence: bool,
+    is_pre_low_t3: bool,
+    is_non_clause_final: bool,
 }
 
 fn encode_prosody_state(state: DecodedProsodyState) -> i32 {
@@ -167,6 +182,18 @@ fn encode_prosody_state(state: DecodedProsodyState) -> i32 {
     if state.is_nuclear_final_head {
         bits |= FLAG_NUCLEAR_FINAL_HEAD;
     }
+    if state.is_wh_or_ana_question {
+        bits |= FLAG_WH_OR_ANA_QUESTION;
+    }
+    if state.is_focus_prominence {
+        bits |= FLAG_FOCUS_PROMINENCE;
+    }
+    if state.is_pre_low_t3 {
+        bits |= FLAG_PRE_LOW_T3;
+    }
+    if state.is_non_clause_final {
+        bits |= FLAG_NON_CLAUSE_FINAL;
+    }
     bits
 }
 
@@ -186,6 +213,10 @@ fn decode_prosody_state(raw_downstep: f64, surface_tone: i32) -> DecodedProsodyS
             is_pre_clitic: (bits & FLAG_PRE_CLITIC) != 0,
             is_tone_drill: (bits & FLAG_TONE_DRILL) != 0,
             is_nuclear_final_head: (bits & FLAG_NUCLEAR_FINAL_HEAD) != 0,
+            is_wh_or_ana_question: (bits & FLAG_WH_OR_ANA_QUESTION) != 0,
+            is_focus_prominence: (bits & FLAG_FOCUS_PROMINENCE) != 0,
+            is_pre_low_t3: (bits & FLAG_PRE_LOW_T3) != 0,
+            is_non_clause_final: (bits & FLAG_NON_CLAUSE_FINAL) != 0,
         };
     }
     DecodedProsodyState {
@@ -202,6 +233,10 @@ fn decode_prosody_state(raw_downstep: f64, surface_tone: i32) -> DecodedProsodyS
         is_pre_clitic: false,
         is_tone_drill: false,
         is_nuclear_final_head: false,
+        is_wh_or_ana_question: false,
+        is_focus_prominence: false,
+        is_pre_low_t3: false,
+        is_non_clause_final: false,
     }
 }
 
@@ -274,6 +309,32 @@ pub fn apply_tone_sandhi(
     enabled: bool,
     lexical_neutral_tone: bool,
 ) {
+    apply_tone_sandhi_with_context(tokens, enabled, lexical_neutral_tone, None);
+}
+
+#[inline]
+fn simp_single_char(s: &str) -> Option<char> {
+    s.chars().next().map(trad_to_simp_char)
+}
+
+#[inline]
+fn simp_pair(a: &str, b: &str) -> String {
+    let mut s = String::with_capacity(6);
+    if let Some(ca) = simp_single_char(a) {
+        s.push(ca);
+    }
+    if let Some(cb) = simp_single_char(b) {
+        s.push(cb);
+    }
+    s
+}
+
+pub fn apply_tone_sandhi_with_context(
+    tokens: &mut [ParsedPinyinToken],
+    enabled: bool,
+    lexical_neutral_tone: bool,
+    prosody_context: Option<SpanProsodyContext>,
+) {
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut cur: Vec<usize> = Vec::new();
     for (idx, tok) in tokens.iter().enumerate() {
@@ -289,7 +350,9 @@ pub fn apply_tone_sandhi(
         groups.push(cur);
     }
 
-    for grp in groups {
+    let num_groups = groups.len();
+    for (grp_idx, grp) in groups.into_iter().enumerate() {
+        let is_last_group = grp_idx + 1 == num_groups;
         let len = grp.len();
         for (i, &ti) in grp.iter().enumerate() {
             let tk = &mut tokens[ti];
@@ -314,13 +377,22 @@ pub fn apply_tone_sandhi(
                 let b = &tokens[grp[i + 1]];
                 let hz_a = a.hanzi.as_deref().unwrap_or("");
                 let hz_b = b.hanzi.as_deref().unwrap_or("");
-                let pair_hz = format!("{hz_a}{hz_b}");
+                let pair_hz = simp_pair(hz_a, hz_b);
+                let is_zhi_lao_hu = pair_hz == "老虎"
+                    && i > 0
+                    && tokens[grp[i - 1]]
+                        .hanzi
+                        .as_deref()
+                        .and_then(simp_single_char)
+                        == Some('纸');
                 let pair_py = format!(
                     "{} {}",
                     a.pinyin.as_deref().unwrap_or(""),
                     b.pinyin.as_deref().unwrap_or("")
                 );
-                let hit = (pair_hz.chars().count() == 2 && lookup_neutral_tone_word(&pair_hz).is_some())
+                let hit = (!is_zhi_lao_hu
+                    && pair_hz.chars().count() == 2
+                    && lookup_neutral_tone_word(&pair_hz).is_some())
                     || (hz_a.is_empty()
                         && hz_b.is_empty()
                         && NEUTRAL_TONE_PINYIN_PAIRS.contains(&pair_py.as_str()));
@@ -440,13 +512,21 @@ pub fn apply_tone_sandhi(
                 for i in 0..len.saturating_sub(1) {
                     let hz_a = tokens[grp[i]].hanzi.as_deref().unwrap_or("");
                     let hz_b = tokens[grp[i + 1]].hanzi.as_deref().unwrap_or("");
-                    let pair_hz = format!("{hz_a}{hz_b}");
+                    let pair_hz = simp_pair(hz_a, hz_b);
+                    let is_zhi_lao_hu = pair_hz == "老虎"
+                        && i > 0
+                        && tokens[grp[i - 1]]
+                            .hanzi
+                            .as_deref()
+                            .and_then(simp_single_char)
+                            == Some('纸');
                     let pair_py = format!(
                         "{} {}",
                         tokens[grp[i]].pinyin.as_deref().unwrap_or(""),
                         tokens[grp[i + 1]].pinyin.as_deref().unwrap_or("")
                     );
-                    let hit = (pair_hz.chars().count() == 2
+                    let hit = (!is_zhi_lao_hu
+                        && pair_hz.chars().count() == 2
                         && lookup_neutral_tone_word(&pair_hz).is_some())
                         || (hz_a.is_empty()
                             && hz_b.is_empty()
@@ -458,6 +538,7 @@ pub fn apply_tone_sandhi(
                 }
             }
 
+            // 不 sandhi: V不C potential complements + V不V -> bu5; before T4 -> bu2
             for i in 0..len {
                 let ti = grp[i];
                 let py = tokens[ti].pinyin.as_deref().unwrap_or("");
@@ -470,8 +551,16 @@ pub fn apply_tone_sandhi(
                     let prev_py = tokens[grp[i - 1]].pinyin.as_deref().unwrap_or("");
                     let next_py = tokens[grp[i + 1]].pinyin.as_deref().unwrap_or("");
                     let tri_py = format!("{prev_py} {py} {next_py}");
+                    let hz_potential = match (
+                        tokens[grp[i - 1]].hanzi.as_deref().and_then(simp_single_char),
+                        tokens[grp[i + 1]].hanzi.as_deref().and_then(simp_single_char),
+                    ) {
+                        (Some(pv), Some(nx)) => is_potential_bu_complement(pv, nx),
+                        _ => false,
+                    };
                     if prev_py == next_py
                         || BU_NEUTRAL_COMPLEMENTS_PINYIN.contains(&tri_py.as_str())
+                        || hz_potential
                     {
                         tokens[ti].surface_tone = Some(5);
                         tokens[ti].foot_role = Some("clitic".to_string());
@@ -479,6 +568,7 @@ pub fn apply_tone_sandhi(
                     }
                 }
                 if tokens[ti].tone == Some(4)
+                    && tokens[ti].surface_tone != Some(5)
                     && i + 1 < len
                     && tokens[grp[i + 1]].surface_tone == Some(4)
                 {
@@ -486,6 +576,7 @@ pub fn apply_tone_sandhi(
                 }
             }
 
+            // 一 sandhi: guard ordinals, dates, weekdays, serial digits (十一点/一月/周一/一二三/初一/第一)
             for i in 0..len.saturating_sub(1) {
                 let ti = grp[i];
                 let is_yi = tokens[ti].pinyin.as_deref() == Some("yi1")
@@ -497,19 +588,49 @@ pub fn apply_tone_sandhi(
                 if !is_yi {
                     continue;
                 }
-                if i > 0 {
-                    let prev = &tokens[grp[i - 1]];
-                    if prev.hanzi.as_deref() == Some("第")
-                        || prev.pinyin.as_deref() == Some("di4")
-                    {
+                let prev_ch = if i > 0 {
+                    tokens[grp[i - 1]]
+                        .hanzi
+                        .as_deref()
+                        .and_then(simp_single_char)
+                } else {
+                    None
+                };
+                let prev_py = if i > 0 {
+                    tokens[grp[i - 1]].pinyin.as_deref().unwrap_or("")
+                } else {
+                    ""
+                };
+                let next_ch = tokens[grp[i + 1]]
+                    .hanzi
+                    .as_deref()
+                    .and_then(simp_single_char);
+                let next_py = tokens[grp[i + 1]].pinyin.as_deref().unwrap_or("");
+
+                // Ordinal / date / weekday / compound-number / serial guards -> preserve yi1
+                let prev_ordinal_or_serial = matches!(
+                    prev_ch,
+                    Some('第' | '初' | '周' | '期' | '十' | '零' | '二' | '三' | '四' | '五' | '六' | '七' | '八' | '九' | '一')
+                ) || matches!(prev_py, "di4" | "chu1" | "zhou1" | "shi2");
+                if prev_ordinal_or_serial {
+                    continue;
+                }
+                // Month/day/floor/class/grade ordinals: 一月, 一号, 一楼, 一班, 一级
+                if matches!(next_ch, Some('月' | '号' | '楼' | '班' | '级' | '路' | '线')) {
+                    continue;
+                }
+                // Serial / year digits starting with 一: 一二三, 一九九九, 一零一
+                let next_is_digit_char = matches!(
+                    next_ch,
+                    Some('零' | '一' | '二' | '三' | '四' | '五' | '六' | '七' | '八' | '九')
+                ) || next_py == "er4";
+                if next_is_digit_char {
+                    let next2_is_digit = grp.get(i + 2).and_then(|&idx| {
+                        tokens[idx].hanzi.as_deref().and_then(simp_single_char)
+                    }).map_or(false, |c| "零一二三四五六七八九".contains(c));
+                    if next_ch == Some('二') || next_py == "er4" || next2_is_digit {
                         continue;
                     }
-                }
-                let next_is_er4 = tokens[grp[i + 1]].hanzi.as_deref() == Some("二")
-                    || tokens[grp[i + 1]].pinyin.as_deref() == Some("er4");
-                let prev_is_zero = i > 0 && tokens[grp[i - 1]].hanzi.as_deref() == Some("零");
-                if next_is_er4 && (i == 0 || prev_is_zero) {
-                    continue;
                 }
 
                 let v_yi_v = lexical_neutral_tone
@@ -522,7 +643,6 @@ pub fn apply_tone_sandhi(
                     let next = &tokens[grp[i + 1]];
                     let next_surf = next.surface_tone.unwrap_or(5);
                     let next_hz = next.hanzi.as_deref().unwrap_or("");
-                    let next_py = next.pinyin.as_deref().unwrap_or("");
                     let is_post_t4_clitic = next_surf == 5
                         && (next.tone == Some(4)
                             || (!next_hz.is_empty()
@@ -539,24 +659,135 @@ pub fn apply_tone_sandhi(
                 }
             }
 
+            // T3 before T3-derived T0 (e.g. 小姐/老虎/打点 & T3 AA verb reduplication 想想/走走)
             for i in 0..len.saturating_sub(1) {
-                let r_cur = tokens[grp[i]].foot_role.as_deref().unwrap_or("");
-                let r_nxt = tokens[grp[i + 1]].foot_role.as_deref().unwrap_or("");
-                let same_foot = r_cur != "foot_fin" && r_cur != "foot_mono" && r_nxt != "foot_ini";
-                if same_foot
+                if tokens[grp[i]].surface_tone == Some(3)
+                    && tokens[grp[i + 1]].surface_tone == Some(5)
+                {
+                    let hz_a = tokens[grp[i]].hanzi.as_deref().unwrap_or("");
+                    let hz_b = tokens[grp[i + 1]].hanzi.as_deref().unwrap_or("");
+                    let pair_hz = simp_pair(hz_a, hz_b);
+                    let is_t3_aa_redup = !hz_a.is_empty()
+                        && simp_single_char(hz_a) == simp_single_char(hz_b);
+                    if is_t3_aa_redup || T3_BEFORE_T3_DERIVED_T0_WORDS.contains(&pair_hz.as_str())
+                    {
+                        tokens[grp[i]].surface_tone = Some(2);
+                    }
+                }
+            }
+
+            // Identify major syntactic / prosodic-word T3 sandhi barriers:
+            // Prevent cross-constituent T3 raising across discourse/topic/VP boundaries
+            // (e.g. "结果 | 我想买水果" -> jié guǒ wǒ..., NOT "杰国"; "听不懂 | 也" -> dǒng yě, NOT dóng yě).
+            let mut sandhi_barrier = vec![false; len];
+            for i in 0..len.saturating_sub(1) {
+                let nxt_ch = tokens[grp[i + 1]]
+                    .hanzi
+                    .as_deref()
+                    .and_then(simp_single_char);
+                let nxt_starts_new_constituent = nxt_ch.map_or(false, |c| {
+                    "我你他她它这那也都还就总只却又再才很真太更最".contains(c)
+                });
+                let is_potential_vc_end = i >= 1
+                    && tokens[grp[i - 1]]
+                        .hanzi
+                        .as_deref()
+                        .and_then(simp_single_char)
+                        == Some('不')
+                    && tokens[grp[i - 1]].surface_tone == Some(5);
+                let is_discourse_topic_end = i >= 1 && {
+                    let prev_hz = tokens[grp[i - 1]].hanzi.as_deref().unwrap_or("");
+                    let cur_hz = tokens[grp[i]].hanzi.as_deref().unwrap_or("");
+                    let w2 = simp_pair(prev_hz, cur_hz);
+                    matches!(
+                        w2.as_str(),
+                        "结果"
+                            | "其实"
+                            | "后来"
+                            | "然后"
+                            | "如果"
+                            | "所以"
+                            | "但是"
+                            | "不过"
+                            | "而且"
+                            | "虽然"
+                            | "并且"
+                            | "否则"
+                            | "总之"
+                            | "原来"
+                            | "本来"
+                            | "居然"
+                            | "竟然"
+                            | "突然"
+                            | "果然"
+                            | "显然"
+                            | "当然"
+                            | "以后"
+                            | "以前"
+                            | "刚才"
+                            | "现在"
+                            | "今天"
+                            | "明天"
+                            | "昨天"
+                            | "上午"
+                            | "下午"
+                            | "晚上"
+                            | "早上"
+                            | "这里"
+                            | "那里"
+                    )
+                };
+                let is_multi_char_word_end = tokens[grp[i]].word_final
+                    && i >= 1
+                    && !tokens[grp[i - 1]].word_final;
+                if is_discourse_topic_end
+                    || (is_potential_vc_end && nxt_starts_new_constituent)
+                    || (is_multi_char_word_end && nxt_starts_new_constituent)
+                {
+                    sandhi_barrier[i] = true;
+                }
+            }
+
+            // Pass 1: Intra-word (when word boundaries exist) or intra-foot T3+T3 sandhi (left-to-right)
+            // Respecting 1+2 foot_mono boundaries (e.g. 纸老虎 -> [纸][老虎] -> 30 2 3; 展览馆 -> [[展览]馆] -> 2 2 3)
+            let has_word_bounds = grp.iter().any(|&idx| tokens[idx].word_final);
+            if has_word_bounds {
+                for i in 0..len.saturating_sub(1) {
+                    let r_cur = tokens[grp[i]].foot_role.as_deref().unwrap_or("");
+                    if !sandhi_barrier[i]
+                        && !tokens[grp[i]].word_final
+                        && r_cur != "foot_mono"
+                        && tokens[grp[i]].surface_tone == Some(3)
+                        && tokens[grp[i + 1]].surface_tone == Some(3)
+                    {
+                        tokens[grp[i]].surface_tone = Some(2);
+                    }
+                }
+            } else {
+                for i in 0..len.saturating_sub(1) {
+                    let r_cur = tokens[grp[i]].foot_role.as_deref().unwrap_or("");
+                    let r_nxt = tokens[grp[i + 1]].foot_role.as_deref().unwrap_or("");
+                    let same_foot =
+                        r_cur != "foot_fin" && r_cur != "foot_mono" && r_nxt != "foot_ini";
+                    if !sandhi_barrier[i]
+                        && same_foot
+                        && tokens[grp[i]].surface_tone == Some(3)
+                        && tokens[grp[i + 1]].surface_tone == Some(3)
+                    {
+                        tokens[grp[i]].surface_tone = Some(2);
+                    }
+                }
+            }
+            // Pass 2: Cross-word remaining adjacent T3+T3 sandhi (right-to-left, respecting syntactic sandhi barriers)
+            for i in (0..len.saturating_sub(1)).rev() {
+                if !sandhi_barrier[i]
                     && tokens[grp[i]].surface_tone == Some(3)
                     && tokens[grp[i + 1]].surface_tone == Some(3)
                 {
                     tokens[grp[i]].surface_tone = Some(2);
                 }
             }
-            for i in 0..len.saturating_sub(1) {
-                if tokens[grp[i]].surface_tone == Some(3)
-                    && tokens[grp[i + 1]].surface_tone == Some(3)
-                {
-                    tokens[grp[i]].surface_tone = Some(2);
-                }
-            }
+            // Pass 3: Non-final T3 becomes half-T3 (30)
             for i in 0..len.saturating_sub(1) {
                 if tokens[grp[i]].surface_tone == Some(3) {
                     tokens[grp[i]].surface_tone = Some(30);
@@ -576,7 +807,7 @@ pub fn apply_tone_sandhi(
                 for i in 0..len.saturating_sub(1) {
                     let hz_a = tokens[grp[i]].hanzi.as_deref().unwrap_or("");
                     let hz_b = tokens[grp[i + 1]].hanzi.as_deref().unwrap_or("");
-                    let pair_hz = format!("{hz_a}{hz_b}");
+                    let pair_hz = simp_pair(hz_a, hz_b);
                     let pair_py = format!(
                         "{} {}",
                         tokens[grp[i]].pinyin.as_deref().unwrap_or(""),
@@ -615,14 +846,68 @@ pub fn apply_tone_sandhi(
             let ends_with_ne = last_tok.hanzi.as_deref() == Some("呢")
                 && last_tok.surface_tone == Some(5)
                 && (has_question_mark || end_punct.is_empty());
-            let in_question = has_question_mark || ends_with_ma || ends_with_ne;
+            let ctx_in_question = is_last_group
+                && prosody_context.map_or(false, |c| c.in_question);
+            let ctx_is_wh = is_last_group
+                && prosody_context.map_or(false, |c| c.is_wh_question);
+            let ctx_non_final = is_last_group
+                && prosody_context.map_or(false, |c| !c.is_clause_final);
+
+            // Detect Wh-question words & A-not-A constructions for narrow-focus intonation
+            let mut focus_flags = vec![false; len];
+            let mut has_wh_word = ctx_is_wh;
+            let mut has_ana = false;
+            for i in 0..len {
+                let ch = tokens[grp[i]]
+                    .hanzi
+                    .as_deref()
+                    .and_then(simp_single_char);
+                let nxt_ch = grp
+                    .get(i + 1)
+                    .and_then(|&idx| tokens[idx].hanzi.as_deref().and_then(simp_single_char));
+                let nxt2_ch = grp
+                    .get(i + 2)
+                    .and_then(|&idx| tokens[idx].hanzi.as_deref().and_then(simp_single_char));
+                if matches!(ch, Some('谁' | '哪' | '咋')) {
+                    has_wh_word = true;
+                    focus_flags[i] = true;
+                } else if let (Some(c0), Some(c1)) = (ch, nxt_ch) {
+                    if matches!(
+                        (c0, c1),
+                        ('什', '么')
+                            | ('怎', '么')
+                            | ('怎', '样')
+                            | ('为', '什')
+                            | ('为', '何')
+                            | ('何', '时')
+                            | ('何', '地')
+                            | ('何', '处')
+                            | ('多', '少')
+                            | ('干', '嘛')
+                            | ('干', '吗')
+                    ) {
+                        has_wh_word = true;
+                        focus_flags[i] = true;
+                    }
+                    if let Some(c2) = nxt2_ch {
+                        if c0 == c2 && matches!(c1, '不' | '没') {
+                            has_ana = true;
+                            focus_flags[i] = true;
+                        }
+                    }
+                }
+            }
+
+            let in_question = has_question_mark || ends_with_ma || ends_with_ne || ctx_in_question;
+            let is_wh_or_ana_question = in_question && !ends_with_ma && (has_wh_word || has_ana);
+            let is_yes_no_question = in_question && !is_wh_or_ana_question;
             let is_comma_cont = !in_question
                 && end_punct
                     .chars()
                     .any(|c| matches!(c, ',' | '，' | '、' | '/' | ';' | '；' | ':' | '：'));
 
             let mut question_tail_flags = vec![false; len];
-            if in_question {
+            if is_yes_no_question {
                 question_tail_flags[len - 1] = true;
                 if last_tok.surface_tone == Some(5)
                     && len >= 2
@@ -652,6 +937,12 @@ pub fn apply_tone_sandhi(
                 let is_half_t4 = !is_tone_drill && i + 1 < len && cur_surf == 4 && nxt_surf == 4;
                 let is_pre_clitic = i + 1 < len && cur_surf != 5 && nxt_surf == 5;
                 let is_nuclear_final_head = last_full_toned_idx == Some(i) && i + 1 < len;
+                // Anticipatory pre-low raising before T3/30 (suppressed across major syntactic boundaries)
+                let is_pre_low_t3 = !is_tone_drill
+                    && i + 1 < len
+                    && !sandhi_barrier[i]
+                    && matches!(cur_surf, 1 | 2 | 4)
+                    && matches!(nxt_surf, 3 | 30);
 
                 let mut step_for_syl = 0.0;
                 if cur_surf == 4 {
@@ -670,12 +961,16 @@ pub fn apply_tone_sandhi(
                     step: step_for_syl,
                     is_half_t4,
                     is_weak_func: weak_flags[i],
-                    in_question,
+                    in_question: is_yes_no_question,
                     is_question_tail: question_tail_flags[i],
                     is_comma_cont,
                     is_pre_clitic,
                     is_tone_drill,
                     is_nuclear_final_head,
+                    is_wh_or_ana_question,
+                    is_focus_prominence: focus_flags[i],
+                    is_pre_low_t3,
+                    is_non_clause_final: ctx_non_final,
                 });
                 tokens[grp[i]].downstep_level = Some(packed);
             }
@@ -700,7 +995,7 @@ pub fn eval_tone_contour(
     let is_conn = phrase_len >= 3 && !prosody.is_tone_drill;
     let acts_as_nuclear_final = is_phrase_final || prosody.is_nuclear_final_head;
 
-    let span_scale = if is_conn {
+    let span_scale: f64 = if is_conn {
         if acts_as_nuclear_final && !prosody.is_half_t4 {
             if eff_tone == 5 {
                 0.78
@@ -721,16 +1016,23 @@ pub fn eval_tone_contour(
         let gentle_decl = -0.18 * phrase_pos;
         let global_question_lift = 0.95 * (((phrase_pos - 0.30) / 0.70).max(0.0)).powf(1.28);
         phrase_baseline = gentle_decl + global_question_lift;
-        if is_phrase_final && eff_tone != 5 {
+        if is_phrase_final && eff_tone != 5 && !prosody.is_non_clause_final {
             phrase_baseline += if eff_tone == 4 {
                 1.55
             } else {
                 1.05 + 1.05 * u_clamped.powf(1.10)
             };
         }
-    } else if prosody.is_comma_cont {
-        phrase_baseline = (if is_conn { -0.76 } else { -0.40 }) * phrase_pos;
-        if is_phrase_final && eff_tone != 5 && eff_tone != 3 {
+    } else if prosody.is_wh_or_ana_question {
+        // Wh-questions & A-not-A questions use narrow focus on the interrogative head
+        // instead of the Yes-No final tail lift.
+        phrase_baseline = -0.52 * phrase_pos;
+        if prosody.is_focus_prominence {
+            phrase_baseline += 0.85 * (PI * u_clamped).sin().max(0.35);
+        }
+    } else if prosody.is_comma_cont || prosody.is_non_clause_final {
+        phrase_baseline = (if is_conn { -0.58 } else { -0.32 }) * phrase_pos;
+        if is_phrase_final && prosody.is_comma_cont && !prosody.is_non_clause_final && eff_tone != 5 && eff_tone != 3 {
             phrase_baseline += 0.36 * u_clamped.powf(1.35);
         }
     } else {
@@ -757,8 +1059,9 @@ pub fn eval_tone_contour(
             rd_mod = 0.020 - 0.040 * u_clamped;
         }
         30 => {
+            // Sentence-internal half-T3 [21]: smooth relaxed low pitch, ZERO synthetic buzz-creak
             st = -1.85 - 2.20 * (0.5 * PI * u_clamped.powf(0.80)).sin();
-            rd_mod = 0.016 + 0.020 * u_clamped;
+            rd_mod = 0.022 + 0.036 * u_clamped;
             creak = 0.0;
         }
         3 => {
@@ -768,7 +1071,9 @@ pub fn eval_tone_contour(
             } else {
                 let p = (u_clamped - 0.54) / 0.46;
                 let rebound = if is_phrase_final {
-                    if prosody.is_comma_cont {
+                    if prosody.is_non_clause_final {
+                        1.25
+                    } else if prosody.is_comma_cont {
                         1.45
                     } else {
                         2.05
@@ -778,9 +1083,17 @@ pub fn eval_tone_contour(
                 };
                 st = -4.25 + rebound * p.powf(1.28);
             }
-            rd_mod = 0.018 + 0.020 * (PI * (u_clamped / 0.78).min(1.0)).sin();
-            if phrase_len == 1 && !prosody.in_question && u_clamped > 0.28 && u_clamped < 0.68 {
-                creak = 0.018 * (PI * ((u_clamped - 0.28) / 0.40)).sin();
+            let trough_env = (PI * ((u_clamped - 0.18) / 0.62).clamp(0.0, 1.0)).sin();
+            rd_mod = 0.024 + 0.056 * trough_env;
+            // Restrict creak strictly to prepausal / isolated full-T3 troughs (gentle 0.06–0.11)
+            if !prosody.in_question
+                && !prosody.is_non_clause_final
+                && (phrase_len == 1 || is_phrase_final)
+                && u_clamped > 0.24
+                && u_clamped < 0.72
+            {
+                let creak_peak = if phrase_len == 1 { 0.105 } else { 0.082 };
+                creak = creak_peak * (PI * ((u_clamped - 0.24) / 0.48)).sin();
             }
         }
         4 => {
@@ -831,6 +1144,13 @@ pub fn eval_tone_contour(
                 } else {
                     st = 0.20 + 0.95 * (0.5 * PI * u_clamped).sin();
                 }
+            } else if prev_tone == 5 {
+                // Consecutive neutral-tone chain (e.g. 买了的, 好了吗): smooth gentle drift
+                // from previous neutral pitch instead of dropping into post-T4 low.
+                let anchor: f64 = prev_end_st
+                    .map_or(-0.55_f64, |ps| (ps - phrase_baseline) / span_scale.max(0.4_f64))
+                    .clamp(-1.35, 0.75);
+                st = anchor - 0.42 * u_clamped;
             } else if prev_tone == 1 {
                 st = 0.30 - 1.85 * u_clamped;
             } else if prev_tone == 2 {
@@ -842,7 +1162,14 @@ pub fn eval_tone_contour(
         }
     }
 
-    let mut out_st = st * span_scale + phrase_baseline;
+    let pre_low_lift = if prosody.is_pre_low_t3 && matches!(eff_tone, 1 | 2 | 4) {
+        let lift_scale = if prosody.is_weak_func { 0.50 } else { 1.0 };
+        0.32 * lift_scale * u_clamped.powf(1.25)
+    } else {
+        0.0
+    };
+    let focus_span_mul = if prosody.is_focus_prominence { 1.10 } else { 1.0 };
+    let mut out_st = st * span_scale * focus_span_mul + phrase_baseline + pre_low_lift;
 
     if let Some(prev_st) = prev_end_st {
         let is_low_target = eff_tone == 3 || eff_tone == 30;

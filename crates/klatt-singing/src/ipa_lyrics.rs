@@ -9,7 +9,7 @@ use klatt_ipa::{
     ParsedIpaSegment, ParsedIpaSyllableToken, ParsedIpaToken, DEFAULT_IPA_MODIFIERS,
 };
 use klatt_mandarin::is_hanzi_char;
-use klatt_types::{resolve_voice_profile, PhoneticsVoice, VoiceGender};
+use klatt_types::PhoneticsVoice;
 use serde::{Deserialize, Serialize};
 
 use crate::pitch_model::OnsetPitchCategory;
@@ -40,47 +40,6 @@ fn has_pinyin_diacritic(s: &str) -> bool {
         .any(|c| "āáǎàōóǒòēéěèīíǐìūúǔùǖǘǚǜüÜ".contains(c))
 }
 
-fn fallback_vowel_female(base: &str) -> Option<[f64; 4]> {
-    match base {
-        "i" => Some([300.0, 2810.0, 3480.0, 4215.0]),
-        "y" => Some([308.0, 2140.0, 2480.0, 3900.0]),
-        "ɨ" => Some([325.0, 1820.0, 2790.0, 3980.0]),
-        "ʉ" => Some([330.0, 1520.0, 2560.0, 3920.0]),
-        "ɯ" => Some([345.0, 1260.0, 2740.0, 3980.0]),
-        "u" => Some([335.0, 785.0, 2680.0, 3955.0]),
-        "ɪ" => Some([415.0, 2320.0, 3060.0, 4120.0]),
-        "ʏ" => Some([420.0, 1840.0, 2540.0, 3930.0]),
-        "ʊ" => Some([435.0, 980.0, 2720.0, 3970.0]),
-        "e" => Some([435.0, 2540.0, 3140.0, 4150.0]),
-        "ø" => Some([445.0, 1820.0, 2520.0, 3920.0]),
-        "ɘ" => Some([465.0, 1680.0, 2780.0, 3990.0]),
-        "ɵ" => Some([470.0, 1340.0, 2590.0, 3940.0]),
-        "ɤ" => Some([465.0, 1220.0, 2780.0, 3990.0]),
-        "o" => Some([460.0, 865.0, 2730.0, 3965.0]),
-        "ə" => Some([515.0, 1560.0, 2760.0, 3980.0]),
-        "ɚ" => Some([505.0, 1480.0, 1820.0, 3780.0]),
-        "ɛ" => Some([625.0, 2080.0, 2950.0, 4090.0]),
-        "œ" => Some([630.0, 1640.0, 2560.0, 3940.0]),
-        "ɜ" => Some([595.0, 1590.0, 2790.0, 4000.0]),
-        "ɞ" => Some([600.0, 1360.0, 2580.0, 3940.0]),
-        "ʌ" => Some([660.0, 1310.0, 2810.0, 4020.0]),
-        "ɔ" => Some([630.0, 965.0, 2770.0, 3990.0]),
-        "æ" => Some([790.0, 1960.0, 2940.0, 4100.0]),
-        "ɐ" => Some([745.0, 1560.0, 2840.0, 4040.0]),
-        "a" => Some([845.0, 1680.0, 3040.0, 4135.0]),
-        "ɶ" => Some([820.0, 1490.0, 2660.0, 3980.0]),
-        "ᴀ" => Some([855.0, 1520.0, 2920.0, 4080.0]),
-        "ɑ" => Some([855.0, 1220.0, 2820.0, 4040.0]),
-        "ɒ" => Some([760.0, 1020.0, 2790.0, 4000.0]),
-        "ᴇ" => Some([535.0, 2280.0, 3020.0, 4110.0]),
-        "ɿ" => Some([365.0, 1580.0, 2880.0, 4020.0]),
-        "ʅ" => Some([380.0, 1680.0, 2180.0, 3860.0]),
-        "ʮ" => Some([365.0, 1280.0, 2540.0, 3930.0]),
-        "ʯ" => Some([380.0, 1340.0, 2060.0, 3820.0]),
-        _ => None,
-    }
-}
-
 fn is_modifier_base(s: &str) -> bool {
     matches!(
         s,
@@ -89,6 +48,8 @@ fn is_modifier_base(s: &str) -> bool {
             | "ʲ"
             | "ˠ"
             | "ˤ"
+            | "ⁿ"
+            | "ˡ"
             | "ː"
             | "ˑ"
             | "̆"
@@ -103,6 +64,9 @@ fn is_modifier_base(s: &str) -> bool {
             | "\u{032F}"
             | "\u{0361}"
             | "\u{035C}"
+            | "\u{031D}"
+            | "\u{031E}"
+            | "\u{032C}"
             | "˞"
             | "ʼ"
     )
@@ -118,98 +82,59 @@ fn affricate_pair(a: &str, b: &str) -> Option<&'static str> {
         ("ɖ", "ʐ") => Some("ɖʐ"),
         ("t", "ɕ") => Some("tɕ"),
         ("d", "ʑ") => Some("dʑ"),
+        ("p", "f") => Some("pf"),
+        ("b", "v") => Some("bv"),
+        ("t", "ɬ") => Some("tɬ"),
+        ("d", "ɮ") => Some("dɮ"),
+        ("c", "ç") => Some("cç"),
+        ("ɟ", "ʝ") => Some("ɟʝ"),
+        ("k", "x") => Some("kx"),
+        ("ɡ", "ɣ") | ("g", "ɣ") => Some("ɡɣ"),
+        ("t", "θ") => Some("tθ"),
+        ("d", "ð") => Some("dð"),
+        ("q", "χ") => Some("qχ"),
         _ => None,
     }
 }
 
 fn classify_base_category(base: &str) -> IpaSegmentCategory {
-    if fallback_vowel_female(base).is_some() {
+    if lookup_ipa_vowel_female(base).is_some() {
         return IpaSegmentCategory::Vowel;
     }
+    if let Some(entry) = lookup_ipa_consonant_female(base) {
+        return entry.category;
+    }
     if matches!(
         base,
-        "ts" | "dz" | "tʃ" | "dʒ" | "ʈʂ" | "ɖʐ" | "tɕ" | "dʑ" | "pf" | "bv"
+        "ts" | "dz"
+            | "tʃ"
+            | "dʒ"
+            | "ʈʂ"
+            | "ɖʐ"
+            | "tɕ"
+            | "dʑ"
+            | "pf"
+            | "bv"
+            | "tɬ"
+            | "dɮ"
+            | "cç"
+            | "ɟʝ"
+            | "kx"
+            | "ɡɣ"
+            | "tθ"
+            | "dð"
+            | "qχ"
     ) {
         return IpaSegmentCategory::Affricate;
-    }
-    if matches!(
-        base,
-        "ɸ" | "β" | "f" | "v" | "θ" | "ð" | "s" | "z" | "ʃ" | "ʒ" | "ʂ" | "ʐ" | "ɕ" | "ʑ" | "ç" | "ʝ" | "x" | "ɣ" | "χ" | "ʁ" | "ħ" | "ʕ" | "h" | "ɦ" | "ɬ" | "ɮ"
-    ) {
-        return IpaSegmentCategory::Fricative;
-    }
-    if matches!(base, "m" | "ɱ" | "n" | "ɳ" | "ɲ" | "ŋ" | "ɴ" | "ȵ") {
-        return IpaSegmentCategory::Nasal;
-    }
-    if matches!(base, "l" | "ɫ" | "ɭ" | "ʎ" | "ʟ" | "ɹ" | "ɻ") {
-        return IpaSegmentCategory::Liquid;
-    }
-    if matches!(base, "j" | "w" | "ɥ" | "ɰ" | "ʋ") {
-        return IpaSegmentCategory::Glide;
-    }
-    if matches!(base, "r" | "ʀ" | "ʙ") {
-        return IpaSegmentCategory::Trill;
-    }
-    if matches!(base, "ɾ" | "ɽ" | "ⱱ") {
-        return IpaSegmentCategory::Tap;
     }
     IpaSegmentCategory::Stop
 }
 
 fn is_voiced_consonant_base(base: &str) -> bool {
-    matches!(
-        base,
-        "b" | "d"
-            | "ɖ"
-            | "ɟ"
-            | "ɡ"
-            | "g"
-            | "ɢ"
-            | "m"
-            | "ɱ"
-            | "n"
-            | "ɳ"
-            | "ɲ"
-            | "ŋ"
-            | "ɴ"
-            | "ȵ"
-            | "r"
-            | "ʀ"
-            | "ʙ"
-            | "ɾ"
-            | "ɽ"
-            | "ⱱ"
-            | "β"
-            | "v"
-            | "ð"
-            | "z"
-            | "ʒ"
-            | "ʐ"
-            | "ʑ"
-            | "ʝ"
-            | "ɣ"
-            | "ʁ"
-            | "ʕ"
-            | "ɦ"
-            | "ɮ"
-            | "ʋ"
-            | "ɹ"
-            | "ɻ"
-            | "j"
-            | "ɰ"
-            | "w"
-            | "ɥ"
-            | "l"
-            | "ɫ"
-            | "ɭ"
-            | "ʎ"
-            | "ʟ"
-            | "dz"
-            | "dʒ"
-            | "ɖʐ"
-            | "dʑ"
-            | "bv"
-    )
+    if let Some(entry) = lookup_ipa_consonant_female(base) {
+        return entry.voiced;
+    }
+    matches!(base, "g" | "ɡb" | "gb" | "ŋm")
 }
 
 fn apply_char_to_modifiers(mut mods: IpaSegmentModifiers, ch: &str) -> IpaSegmentModifiers {
@@ -218,11 +143,17 @@ fn apply_char_to_modifiers(mut mods: IpaSegmentModifiers, ch: &str) -> IpaSegmen
         "ʱ" | "\u{0324}" => mods.breathy = true,
         "\u{0330}" => mods.creaky = true,
         "\u{0325}" | "\u{030A}" => mods.voiceless = true,
+        "\u{032C}" => mods.voiced_override = true,
         "\u{0303}" => mods.nasalized = true,
         "ʷ" => mods.labialized = true,
         "ʲ" => mods.palatalized = true,
         "ˠ" => mods.velarized = true,
         "ˤ" => mods.pharyngealized = true,
+        "ⁿ" => mods.nasal_release = true,
+        "ˡ" => mods.lateral_release = true,
+        "ʼ" => mods.ejective = true,
+        "\u{031D}" => mods.raised = true,
+        "\u{031E}" => mods.lowered = true,
         "˞" => mods.rhotic = true,
         "\u{031A}" => mods.unreleased = true,
         "\u{0329}" | "\u{030D}" => mods.syllabic = true,
@@ -257,6 +188,15 @@ fn format_normalized_segment_ipa(seg: &ParsedIpaSegment) -> String {
     }
     if seg.modifiers.breathy {
         s.push('ʱ');
+    }
+    if seg.modifiers.ejective {
+        s.push('ʼ');
+    }
+    if seg.modifiers.nasal_release {
+        s.push('ⁿ');
+    }
+    if seg.modifiers.lateral_release {
+        s.push('ˡ');
     }
     if seg.modifiers.rhotic {
         s.push('˞');
@@ -392,10 +332,8 @@ fn normalize_parsed_syllable_token(tok: &ParsedIpaSyllableToken) -> ParsedIpaSyl
     let needs_cleanup = all_raw_segs.iter().any(|s| {
         is_modifier_base(&s.base)
             || (s.category == IpaSegmentCategory::Stop
-                && !matches!(
-                    s.base.as_str(),
-                    "p" | "b" | "t" | "d" | "ʈ" | "ɖ" | "c" | "ɟ" | "k" | "ɡ" | "g" | "q" | "ɢ" | "ʔ"
-                ))
+                && lookup_ipa_consonant_female(&s.base).is_none()
+                && !matches!(s.base.as_str(), "g" | "gb" | "k͡p" | "ɡ͡b"))
     }) || (tok.onset.len() >= 2
         && affricate_pair(&tok.onset[0].base, &tok.onset[1].base).is_some());
 
@@ -553,41 +491,7 @@ fn resolve_singing_vowel_target(
     voice: PhoneticsVoice,
     vt_scale: f64,
 ) -> IpaVowelAcousticTarget {
-    let mut resolved = resolve_ipa_vowel_target_for_voice(seg, voice, vt_scale);
-    if lookup_ipa_vowel_female(&seg.base).is_some() {
-        return resolved;
-    }
-
-    let Some(fallback_f) = fallback_vowel_female(&seg.base) else {
-        return resolved;
-    };
-
-    let profile = resolve_voice_profile(voice);
-    let g_male = if profile.gender == VoiceGender::Male {
-        [0.865, 0.848, 0.868, 0.858]
-    } else {
-        [1.0, 1.0, 1.0, 1.0]
-    };
-    let inv_vt = 1.0 / vt_scale.clamp(0.7, 1.4);
-    let mut f1 = fallback_f[0] * g_male[0] * inv_vt * profile.formant_scale[0];
-    let f2 = fallback_f[1] * g_male[1] * inv_vt * profile.formant_scale[1];
-    let mut f3 = fallback_f[2] * g_male[2] * inv_vt * profile.formant_scale[2];
-    let f4 = fallback_f[3] * g_male[3] * inv_vt * profile.formant_scale[3];
-
-    if seg.modifiers.rhotic {
-        let rhotic_cap = (if profile.gender == VoiceGender::Male {
-            1680.0
-        } else {
-            1920.0
-        }) * inv_vt;
-        f3 = f3.min(rhotic_cap);
-    }
-    if seg.modifiers.nasalized {
-        f1 = f1 * 1.05 + 25.0;
-        resolved.w_nas = resolved.w_nas.max(0.68);
-    }
-    resolved.formants = [f1, f2, f3, f4];
-    resolved
+    resolve_ipa_vowel_target_for_voice(seg, voice, vt_scale)
 }
 
 fn resolve_singing_consonant_spec(

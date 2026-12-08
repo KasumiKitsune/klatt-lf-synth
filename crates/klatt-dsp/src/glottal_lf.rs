@@ -90,13 +90,13 @@ pub struct LfLut {
 }
 
 pub fn solve_lf_cycle_params(rd: f64) -> LfCycleParams {
-    let rd_safe = clamp(rd, 0.5, 2.5);
-    let rap = clamp((-1.08 + 4.02 * rd_safe) / 100.0, 0.0075, 0.17);
-    let rkp = clamp((22.4 + 11.8 * rd_safe) / 100.0, 0.25, 0.54);
-    let te = clamp(0.36 + 0.21 * rd_safe, 0.44, 0.84);
+    let rd_safe = clamp(rd, 0.35, 3.0);
+    let rap = clamp((-1.08 + 4.02 * rd_safe) / 100.0, 0.0045, 0.22);
+    let rkp = clamp((22.4 + 11.8 * rd_safe) / 100.0, 0.22, 0.62);
+    let te = clamp(0.36 + 0.21 * rd_safe, 0.40, 0.89);
     let tp = te / (1.0 + rkp);
-    let tr = (1.0 - te).max(0.08);
-    let ta = rap.min(0.82 * tr);
+    let tr = (1.0 - te).max(0.06);
+    let ta = rap.min(0.84 * tr);
 
     let ratio = ta / tr;
     let mut u_lo = 1e-5;
@@ -159,9 +159,9 @@ pub fn solve_lf_cycle_params(rd: f64) -> LfCycleParams {
     }
 }
 
-const LF_RD_MIN: f64 = 0.5;
-const LF_RD_MAX: f64 = 2.5;
-const LF_RD_STEPS: usize = 64;
+const LF_RD_MIN: f64 = 0.35;
+const LF_RD_MAX: f64 = 3.0;
+const LF_RD_STEPS: usize = 88;
 const LF_PHASE_N: usize = 2048;
 const CENTS_TO_RATIO: f64 = std::f64::consts::LN_2 / 1200.0;
 const LF_RESIDUAL_RMS_REF: f64 = 0.155;
@@ -318,7 +318,24 @@ pub struct GlottalSourceOutput {
     pub glottal_mod50: Vec<f64>,
 }
 
+#[derive(Default)]
+pub struct GlottalSourceExt<'a> {
+    pub oq_override_arr: Option<&'a [f64]>,
+    pub creak_irregularity_arr: Option<&'a [f64]>,
+    pub subharmonic_mix_arr: Option<&'a [f64]>,
+}
+
 pub fn generate_glottal_source(params: GlottalSourceParams<'_>) -> GlottalSourceOutput {
+    generate_glottal_source_with_ext(params, None)
+}
+
+pub fn generate_glottal_source_with_ext(
+    params: GlottalSourceParams<'_>,
+    ext: Option<&GlottalSourceExt<'_>>,
+) -> GlottalSourceOutput {
+    let oq_override_arr = ext.and_then(|e| e.oq_override_arr);
+    let creak_irregularity_arr = ext.and_then(|e| e.creak_irregularity_arr);
+    let subharmonic_mix_arr = ext.and_then(|e| e.subharmonic_mix_arr);
     let GlottalSourceParams {
         f0_arr,
         av_arr,
@@ -461,6 +478,7 @@ pub fn generate_glottal_source(params: GlottalSourceParams<'_>) -> GlottalSource
     let mut cycle_idx: usize = 0;
     let mut shimmer_state = 0.0;
     let mut jitter_state = 0.0;
+    let mut creak_drift_state = 0.0;
     let mut voiced_dur_sec = 0.0;
 
     let mut active_voicing = false;
@@ -482,6 +500,7 @@ pub fn generate_glottal_source(params: GlottalSourceParams<'_>) -> GlottalSource
                            rand: &mut MulberryPrng,
                            shimmer_state: &mut f64,
                            jitter_state: &mut f64,
+                           creak_drift_state: &mut f64,
                            cycle_idx: &mut usize,
                            cur_rd_f: &mut f64,
                            cur_cycle_pitch_mul: &mut f64,
@@ -494,6 +513,18 @@ pub fn generate_glottal_source(params: GlottalSourceParams<'_>) -> GlottalSource
         let creak = creak_arr
             .and_then(|c| c.get(base_idx).copied())
             .map_or(0.0, |v| clamp(v, 0.0, 1.0));
+        let oq_ov = oq_override_arr
+            .and_then(|o| o.get(base_idx).copied())
+            .filter(|v| v.is_finite() && *v > 0.05)
+            .map(|v| clamp(v, 0.36, 0.92));
+        let creak_irreg = creak_irregularity_arr
+            .and_then(|c| c.get(base_idx).copied())
+            .filter(|v| v.is_finite())
+            .map(|v| clamp(v, 0.0, 1.0));
+        let sub_mix = subharmonic_mix_arr
+            .and_then(|s| s.get(base_idx).copied())
+            .filter(|v| v.is_finite())
+            .map(|v| clamp(v, 0.0, 1.0));
 
         let r0 = rand.next_f64();
         let r1 = rand.next_f64();
@@ -544,22 +575,56 @@ pub fn generate_glottal_source(params: GlottalSourceParams<'_>) -> GlottalSource
             rd_eff += 0.18 * (0.5 - av);
         }
 
-        if creak > 0.05 {
-            let alt = if (*cycle_idx & 1) != 0 { 1.0 } else { -1.0 };
-            cycle_pitch_mul *= 1.0 + alt * 0.095 * creak + (rand.next_f64() - 0.5) * 0.032 * creak;
-            amp_creak = 1.0 - if (*cycle_idx & 1) != 0 {
-                0.165 * creak
+        if let Some(oq) = oq_ov {
+            let rd_from_oq = clamp((oq - 0.36) / 0.21, LF_RD_MIN, LF_RD_MAX);
+            rd_eff = rd_from_oq;
+        }
+
+        if creak > 0.02 {
+            // Organic diplophonic creaky voice (vocal fry): alternating damped secondary pulses
+            // with correlated low-pass period drift (no harsh electronic square/sawtooth buzz).
+            let c_eff = clamp((creak - 0.02) / 0.10, 0.0, 1.0) * creak.powf(1.20);
+            let sub = sub_mix.unwrap_or(creak * 0.85);
+            let irreg = creak_irreg.unwrap_or(0.35 * creak);
+            let is_secondary = (*cycle_idx & 1) != 0;
+            let alt = if is_secondary { 1.0 } else { -1.0 };
+
+            let c_rand = (rand.next_f64() + rand.next_f64() - 1.0) * 0.9;
+            *creak_drift_state = 0.62 * *creak_drift_state + 0.38 * c_rand;
+
+            let period_double = alt * (0.040 + 0.065 * sub) * c_eff;
+            let organic_jitter = *creak_drift_state * (0.022 + 0.082 * irreg) * c_eff;
+            let fry_drop = if c_eff > 0.25 && sub > 0.20 {
+                1.0 - 0.13 * clamp((c_eff - 0.25) / 0.75, 0.0, 1.0) * sub
             } else {
-                0.0
+                1.0
             };
-            rd_eff = clamp(rd_eff - 0.11 * creak, 0.66, 2.45);
+            cycle_pitch_mul *= clamp((1.0 + period_double + organic_jitter) * fry_drop, 0.72, 1.25);
+
+            // Diplophonic alternating pulse damping: secondary pulse is softer and slightly rounder
+            let alt_amp_dip = (0.26 + 0.30 * sub) * c_eff;
+            let organic_amp = *creak_drift_state * 0.08 * irreg * c_eff;
+            amp_creak = clamp(
+                1.0 - if is_secondary { alt_amp_dip } else { 0.0 } + organic_amp,
+                0.32,
+                1.10,
+            );
+            let rd_shift = if is_secondary {
+                0.14 * c_eff
+            } else {
+                -0.06 * c_eff
+            };
+            rd_eff = clamp(rd_eff + rd_shift, LF_RD_MIN, LF_RD_MAX);
+        } else {
+            *creak_drift_state *= 0.85;
         }
 
         rd_eff = clamp(rd_eff, LF_RD_MIN, LF_RD_MAX);
         *cur_rd_f = ((rd_eff - LF_RD_MIN) / (LF_RD_MAX - LF_RD_MIN)) * (LF_RD_STEPS as f64);
         *cur_cycle_pitch_mul = cycle_pitch_mul;
 
-        let f0_approx = clamp(f0_arr[base_idx] * cycle_pitch_mul, 48.0, 1180.0);
+        let f0_min_hz = if creak > 0.02 { 30.0 } else { 48.0 };
+        let f0_approx = clamp(f0_arr[base_idx] * cycle_pitch_mul, f0_min_hz, 1180.0);
         *cur_amp_scale = amp_creak
             * (1.0 + shimmer)
             * (f0_approx / safe_f0_ref).powf(0.21)
@@ -684,6 +749,7 @@ pub fn generate_glottal_source(params: GlottalSourceParams<'_>) -> GlottalSource
                                 &mut rand,
                                 &mut shimmer_state,
                                 &mut jitter_state,
+                                &mut creak_drift_state,
                                 &mut cycle_idx,
                                 &mut cur_rd_f,
                                 &mut cur_cycle_pitch_mul,
@@ -751,7 +817,16 @@ pub fn generate_glottal_source(params: GlottalSourceParams<'_>) -> GlottalSource
                             voiced_dur_sec = (voiced_dur_sec - 2.0 * inv_sr_os).max(0.0);
                         }
 
-                        let f0_inst = clamp(f0_base * cur_cycle_pitch_mul * flutter_mul, 48.0, 1180.0);
+                        let f0_min_sub = if creak_arr
+                            .and_then(|c| c.get(base_idx).copied())
+                            .map_or(false, |v| v > 0.02)
+                        {
+                            30.0
+                        } else {
+                            48.0
+                        };
+                        let f0_inst =
+                            clamp(f0_base * cur_cycle_pitch_mul * flutter_mul, f0_min_sub, 1180.0);
                         phase += f0_inst * inv_sr_os;
 
                         if phase >= 1.0 {
@@ -766,6 +841,7 @@ pub fn generate_glottal_source(params: GlottalSourceParams<'_>) -> GlottalSource
                                     &mut rand,
                                     &mut shimmer_state,
                                     &mut jitter_state,
+                                    &mut creak_drift_state,
                                     &mut cycle_idx,
                                     &mut cur_rd_f,
                                     &mut cur_cycle_pitch_mul,

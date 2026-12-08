@@ -1,4 +1,4 @@
-use klatt_types::{GroundTruth, PhoneticsVoice, SynthesisPlan, VowelFormantShift};
+use klatt_types::{GroundTruth, PhoneticsVoice, SpanProsodyContext, SynthesisPlan, VowelFormantShift};
 use serde::{Deserialize, Serialize};
 
 pub type FormantQuad = [f64; 4];
@@ -30,6 +30,8 @@ pub struct EnglishCompileOverrides {
     pub noise_floor_db: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seed: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prosody_context: Option<SpanProsodyContext>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -160,6 +162,14 @@ pub struct ParsedEnglishToken {
     pub is_medial_weak_prep: bool,
     #[serde(skip)]
     pub is_medial_func_word: bool,
+    #[serde(skip)]
+    pub span_declination_offset_st: f64,
+    #[serde(skip)]
+    pub suppress_final_boundary: bool,
+    #[serde(skip)]
+    pub is_span_non_initial: bool,
+    #[serde(skip)]
+    pub is_alt_choice_rise: bool,
 }
 
 impl ParsedEnglishToken {

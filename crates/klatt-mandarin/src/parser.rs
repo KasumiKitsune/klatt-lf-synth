@@ -1,6 +1,9 @@
 use crate::acoustic_tables::consonant_spec_female;
+use crate::builtin_hanzi::trad_to_simp_char;
 use crate::hanzi::{
-    contains_hanzi, convert_arabic_number_to_syllables, is_hanzi_char, resolve_contiguous_hanzi_run,
+    contains_hanzi, convert_arabic_number_to_syllables,
+    convert_arabic_number_to_syllables_with_next, is_hanzi_char, is_non_erhua_context,
+    resolve_contiguous_hanzi_run_with_boundaries,
 };
 use crate::types::{
     DecomposedFinal, FinalSegmentSpec, MandarinProsodicSyntaxInfo, ParsedPinyinToken,
@@ -14,7 +17,8 @@ pub const INITIALS_ORDERED: &[&str] = &[
 
 pub const NON_ERHUA_DISYLLABLES: &[&str] = &[
     "女儿", "婴儿", "幼儿", "孤儿", "胎儿", "少儿", "健儿", "宠儿", "男儿", "产儿", "患儿", "弃儿",
-    "生儿", "血儿", "儿女", "儿子", "儿童",
+    "生儿", "血儿", "儿女", "儿子", "儿童", "小儿", "一儿", "老儿", "孩儿", "骄儿", "爱儿", "娇儿",
+    "徒儿", "吾儿", "我儿",
 ];
 
 pub const MANDARIN_BRIDGE_FUNC_HANZI: &[&str] = &[
@@ -288,6 +292,7 @@ pub(crate) fn normalize_syllable_token(raw_token: &str) -> Option<ParsedPinyinTo
         phrase_pos: None,
         downstep_level: None,
         overridden: false,
+        word_final: false,
     })
 }
 
@@ -340,7 +345,10 @@ pub fn classify_mandarin_prosodic_syntax(
         let len = grp.len();
         let mut boundary_strengths = vec![0u8; len];
         if len >= 6 {
+            let has_word_bounds = grp.iter().any(|&idx| tokens[idx].word_final);
+            let mut since_last_break = 0usize;
             for i in 0..len {
+                since_last_break += 1;
                 let tok = &tokens[grp[i]];
                 let next_tok = if i + 1 < len {
                     Some(&tokens[grp[i + 1]])
@@ -349,19 +357,35 @@ pub fn classify_mandarin_prosodic_syntax(
                 };
                 let rem = len - 1 - i;
                 let next_is_clitic = next_tok.map_or(false, |nt| nt.surface_tone == Some(5));
-                if tok.foot_role.as_deref() == Some("foot_fin")
-                    && (i + 1) % 4 == 0
-                    && rem >= 2
-                    && !next_is_clitic
-                {
+                if rem < 2 || next_is_clitic {
+                    continue;
+                }
+                let fire_boundary = if has_word_bounds {
+                    // Prefer breaking at true word boundaries near 3-5 syl cadence;
+                    // never split mid-word when word boundaries exist!
+                    if tok.word_final {
+                        since_last_break >= 4
+                            || (since_last_break == 3
+                                && !next_tok.map_or(false, |nt| nt.word_final))
+                    } else {
+                        // Fallback only if a single unbroken span exceeded 5 syllables
+                        since_last_break >= 5
+                            && tok.foot_role.as_deref() == Some("foot_fin")
+                    }
+                } else {
+                    tok.foot_role.as_deref() == Some("foot_fin") && (i + 1) % 4 == 0
+                };
+                if fire_boundary {
                     if len >= 8
-                        && i == 3
-                        && next_tok.and_then(|nt| nt.foot_role.as_deref()) == Some("foot_ini")
+                        && (i == 3 || (has_word_bounds && since_last_break >= 4 && i >= 3 && i <= 4))
+                        && (next_tok.and_then(|nt| nt.foot_role.as_deref()) == Some("foot_ini")
+                            || has_word_bounds)
                     {
                         boundary_strengths[i] = 2;
                     } else {
                         boundary_strengths[i] = 1;
                     }
+                    since_last_break = 0;
                 }
             }
         }
@@ -423,9 +447,29 @@ fn coalesce_erhua_tokens(tokens: Vec<ParsedPinyinToken>) -> Vec<ParsedPinyinToke
                 let cur_hz = cur.hanzi.as_deref().unwrap_or("");
                 let nxt_hz = nxt_tok.hanzi.as_deref().unwrap_or("");
                 let pair_hz = format!("{cur_hz}{nxt_hz}");
-                if !(pair_hz.chars().count() == 2
-                    && NON_ERHUA_DISYLLABLES.contains(&pair_hz.as_str()))
-                {
+                let mut blocked_non_erhua = pair_hz.chars().count() == 2
+                    && NON_ERHUA_DISYLLABLES.contains(&pair_hz.as_str());
+                if !blocked_non_erhua && nxt_hz == "儿" && !cur_hz.is_empty() {
+                    let mut ctx_chars: Vec<char> = Vec::with_capacity(4);
+                    if let Some(c0) = cur_hz.chars().next() {
+                        ctx_chars.push(trad_to_simp_char(c0));
+                    }
+                    ctx_chars.push('儿');
+                    if let Some(t2) = tokens.get(i + 2) {
+                        if let Some(c2) = t2.hanzi.as_deref().and_then(|s| s.chars().next()) {
+                            ctx_chars.push(trad_to_simp_char(c2));
+                        }
+                    }
+                    if let Some(t3) = tokens.get(i + 3) {
+                        if let Some(c3) = t3.hanzi.as_deref().and_then(|s| s.chars().next()) {
+                            ctx_chars.push(trad_to_simp_char(c3));
+                        }
+                    }
+                    if ctx_chars.len() >= 2 && is_non_erhua_context(&ctx_chars, 1) {
+                        blocked_non_erhua = true;
+                    }
+                }
+                if !blocked_non_erhua {
                     let stem_tone = cur.tone.unwrap_or(1);
                     let base_no_tone = cur
                         .pinyin
@@ -752,8 +796,16 @@ fn resolve_hanzi_mixed_to_tokens(raw_str: &str, lexical_neutral_tone: bool) -> V
             continue;
         }
 
-        if ch.is_ascii_digit() {
+        // Numeric expressions: optional sign, decimals, percentages, fractions (1/3), times (3:30), years (2026年)
+        let is_signed_num_start = matches!(ch, '-' | '−')
+            && i + 1 < n
+            && chars[i + 1].is_ascii_digit()
+            && (i == 0 || !chars[i - 1].is_ascii_alphanumeric());
+        if ch.is_ascii_digit() || is_signed_num_start {
             let start = i;
+            if is_signed_num_start {
+                i += 1;
+            }
             while i < n && chars[i].is_ascii_digit() {
                 i += 1;
             }
@@ -762,13 +814,31 @@ fn resolve_hanzi_mixed_to_tokens(raw_str: &str, lexical_neutral_tone: bool) -> V
                 while i < n && chars[i].is_ascii_digit() {
                     i += 1;
                 }
+            } else if i + 2 < n
+                && chars[i] == ':'
+                && !is_signed_num_start
+                && (i - start) <= 2
+                && chars[i + 1].is_ascii_digit()
+                && chars[i + 2].is_ascii_digit()
+                && !chars.get(i + 3).map_or(false, |c| c.is_ascii_digit())
+            {
+                i += 3;
+            } else if i + 1 < n && chars[i] == '/' && chars[i + 1].is_ascii_digit() {
+                i += 1;
+                while i < n && chars[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            if i < n && matches!(chars[i], '%' | '％') {
+                i += 1;
             }
             let num_text: String = chars[start..i].iter().collect();
             let next_ch = chars.get(i).copied();
             let is_year = num_text.len() == 4
                 && num_text.bytes().all(|b| b.is_ascii_digit())
                 && next_ch == Some('年');
-            let num_syls = convert_arabic_number_to_syllables(&num_text, is_year);
+            let num_syls =
+                convert_arabic_number_to_syllables_with_next(&num_text, is_year, next_ch);
             for ns in num_syls {
                 if let Some(mut parsed) = normalize_syllable_token(&ns.pinyin_num) {
                     parsed.hanzi = Some(ns.char_str);
@@ -784,40 +854,8 @@ fn resolve_hanzi_mixed_to_tokens(raw_str: &str, lexical_neutral_tone: bool) -> V
                 i += 1;
             }
             let run_chars = &chars[start..i];
-            let mut pinyins = resolve_contiguous_hanzi_run(run_chars, lexical_neutral_tone);
-
-            for k in 0..run_chars.len().saturating_sub(1) {
-                if run_chars[k + 1] == '量'
-                    && [
-                        '轻', '重', '容', '能', '音', '流', '质', '数', '力', '产', '销', '热',
-                        '电', '雨', '分', '定', '变', '微', '批', '海', '大', '高', '低', '小',
-                    ]
-                    .contains(&run_chars[k])
-                {
-                    pinyins[k + 1] = "liang4".to_string();
-                }
-            }
-            if lexical_neutral_tone {
-                for k in 0..run_chars.len().saturating_sub(2) {
-                    if run_chars[k + 1] == '不' {
-                        let tri: String = run_chars[k..k + 3].iter().collect();
-                        if matches!(
-                            tri.as_str(),
-                            "看不见"
-                                | "听不见"
-                                | "对不起"
-                                | "来不及"
-                                | "差不多"
-                                | "了不起"
-                                | "说不定"
-                                | "买不起"
-                        ) || run_chars[k] == run_chars[k + 2]
-                        {
-                            pinyins[k + 1] = "bu5".to_string();
-                        }
-                    }
-                }
-            }
+            let (pinyins, word_finals) =
+                resolve_contiguous_hanzi_run_with_boundaries(run_chars, lexical_neutral_tone);
 
             for (k, py) in pinyins.into_iter().enumerate() {
                 if py.is_empty() {
@@ -825,6 +863,7 @@ fn resolve_hanzi_mixed_to_tokens(raw_str: &str, lexical_neutral_tone: bool) -> V
                 }
                 if let Some(mut parsed) = normalize_syllable_token(&py) {
                     parsed.hanzi = Some(run_chars[k].to_string());
+                    parsed.word_final = word_finals[k];
                     tokens.push(parsed);
                 }
             }
@@ -1129,7 +1168,7 @@ pub fn decompose_final_with_context(
             ],
             coda: None,
         },
-        "iu" => {
+        "iu" | "iou" => {
             if is_dip_tone34 {
                 DecomposedFinal {
                     segments: vec![
@@ -1150,14 +1189,6 @@ pub fn decompose_final_with_context(
                 }
             }
         }
-        "iou" => DecomposedFinal {
-            segments: vec![
-                seg_fixed("i", 0.25, med_sec * 0.92),
-                seg("ou_o", 0.34),
-                seg("ou_u", 0.41),
-            ],
-            coda: None,
-        },
         "ian" => DecomposedFinal {
             segments: vec![seg_fixed("i", 0.18, med_sec * 0.56), seg("ian_e", 0.82)],
             coda: Some("n"),
@@ -1171,7 +1202,7 @@ pub fn decompose_final_with_context(
             coda: Some("ng"),
         },
         "ing" => DecomposedFinal {
-            segments: vec![seg("i", 1.0)],
+            segments: vec![seg("i", 0.84), seg("ing_tr", 0.16)],
             coda: Some("ng"),
         },
         "iong" => DecomposedFinal {
@@ -1194,7 +1225,7 @@ pub fn decompose_final_with_context(
             ],
             coda: None,
         },
-        "ui" => {
+        "ui" | "uei" => {
             if is_dip_tone34 {
                 DecomposedFinal {
                     segments: vec![
@@ -1215,19 +1246,11 @@ pub fn decompose_final_with_context(
                 }
             }
         }
-        "uei" => DecomposedFinal {
-            segments: vec![
-                seg_fixed("u", 0.24, med_sec * 0.92),
-                seg("ei_e", 0.40),
-                seg("i_off", 0.36),
-            ],
-            coda: None,
-        },
         "uan" => DecomposedFinal {
             segments: vec![seg_fixed("u", 0.25, med_sec), seg("a_front", 0.75)],
             coda: Some("n"),
         },
-        "un" => {
+        "un" | "uen" => {
             if is_dip_tone34 {
                 DecomposedFinal {
                     segments: vec![seg_fixed("u", 0.30, 0.050), seg("en_e", 0.70)],
@@ -1240,10 +1263,6 @@ pub fn decompose_final_with_context(
                 }
             }
         }
-        "uen" => DecomposedFinal {
-            segments: vec![seg_fixed("u", 0.30, 0.050), seg("en_e", 0.70)],
-            coda: Some("n"),
-        },
         "uang" => DecomposedFinal {
             segments: vec![seg_fixed("u", 0.25, med_sec), seg("a_back", 0.75)],
             coda: Some("ng"),
@@ -1346,7 +1365,12 @@ pub fn decompose_final_with_context(
                         seg("er_e", 0.22),
                         seg("er_r", 0.46),
                     ],
-                    "ong" | "iong" => vec![seg("ong_u", 0.50), seg("er_r", 0.50)],
+                    "ong" => vec![seg("ong_u", 0.50), seg("er_r", 0.50)],
+                    "iong" => vec![
+                        seg_fixed("v", 0.22, fast_med),
+                        seg("ong_u", 0.32),
+                        seg("er_r", 0.46),
+                    ],
                     _ => vec![seg("er_e", 0.50), seg("er_r", 0.50)],
                 };
                 return DecomposedFinal {
@@ -1491,10 +1515,15 @@ pub fn select_initial_code(initial: &str, final_str: &str) -> &'static str {
     if initial.is_empty() {
         return "glottal";
     }
-    let starts_with_u = final_str.starts_with('u') || final_str == "ong";
-    let starts_with_i = final_str.starts_with('i');
-    let starts_with_v = final_str.starts_with('v') || final_str.starts_with('ü');
-    let starts_with_e = matches!(final_str, "e" | "en" | "eng" | "ei");
+    let base_fin = if final_str.len() >= 2 && final_str != "er" && final_str.ends_with('r') {
+        &final_str[..final_str.len() - 1]
+    } else {
+        final_str
+    };
+    let starts_with_u = base_fin.starts_with('u') || base_fin == "ong";
+    let starts_with_i = base_fin.starts_with('i');
+    let starts_with_v = base_fin.starts_with('v') || base_fin.starts_with('ü');
+    let starts_with_e = matches!(base_fin, "e" | "en" | "eng" | "ei");
 
     match initial {
         "b" => {
@@ -1552,6 +1581,8 @@ pub fn select_initial_code(initial: &str, final_str: &str) -> &'static str {
         "n" => {
             if starts_with_i || starts_with_v {
                 "n_i"
+            } else if starts_with_u {
+                "n_u"
             } else {
                 "n"
             }
@@ -1561,6 +1592,8 @@ pub fn select_initial_code(initial: &str, final_str: &str) -> &'static str {
                 "l_v"
             } else if starts_with_i {
                 "l_i"
+            } else if starts_with_u {
+                "l_u"
             } else {
                 "l"
             }
@@ -1568,6 +1601,8 @@ pub fn select_initial_code(initial: &str, final_str: &str) -> &'static str {
         "g" => {
             if starts_with_u {
                 "g_u"
+            } else if starts_with_e {
+                "g_e"
             } else {
                 "g"
             }
@@ -1575,6 +1610,8 @@ pub fn select_initial_code(initial: &str, final_str: &str) -> &'static str {
         "k" => {
             if starts_with_u {
                 "k_u"
+            } else if starts_with_e {
+                "k_e"
             } else {
                 "k"
             }
@@ -1652,7 +1689,7 @@ pub fn select_initial_code(initial: &str, final_str: &str) -> &'static str {
         "y" => {
             if starts_with_v {
                 "y_v"
-            } else if final_str == "iong" {
+            } else if base_fin == "iong" {
                 "y_iong"
             } else {
                 "y"

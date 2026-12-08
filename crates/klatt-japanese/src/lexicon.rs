@@ -235,7 +235,7 @@ pub fn resolve_bunsetsu_stem_and_particle<'a>(clean_kana_key: &'a str) -> Bunset
     let key_chars = clean_kana_key.chars().count();
     for p in ENCLITIC_PARTICLES_SORTED {
         let p_chars = p.kana.chars().count();
-        if key_chars > p_chars + 1 && clean_kana_key.ends_with(p.kana) {
+        if key_chars > p_chars && clean_kana_key.ends_with(p.kana) {
             let stem = &clean_kana_key[..clean_kana_key.len() - p.kana.len()];
             if let Some(stem_entry) = lookup_tokyo_accent_lexicon(stem) {
                 if stem_entry.split.is_none() && !stem_entry.is_copula {
@@ -270,7 +270,7 @@ pub fn resolve_extended_bunsetsu<'a>(clean_kana_key: &'a str) -> BunsetsuResolut
     let key_chars = clean_kana_key.chars().count();
     for p in ENCLITIC_PARTICLES_SORTED {
         let p_chars = p.kana.chars().count();
-        if key_chars > p_chars + 1 && clean_kana_key.ends_with(p.kana) {
+        if key_chars > p_chars && clean_kana_key.ends_with(p.kana) {
             let stem = &clean_kana_key[..clean_kana_key.len() - p.kana.len()];
             let stem_entry =
                 lookup_tokyo_accent_lexicon(stem).or_else(|| lookup_fallback_stem_accent(stem));
@@ -502,6 +502,53 @@ pub fn format_japanese_lexicon_result(result: &JapaneseLexiconResult) -> Option<
     }
 }
 
+fn tile_kanji_run_with_table(
+    run_chars: &[char],
+    table_sorted: &[(&str, &str)],
+) -> Option<String> {
+    let n = run_chars.len();
+    if n < 2 {
+        return None;
+    }
+    let mut memo: HashMap<usize, Option<Vec<&str>>> = HashMap::new();
+    fn dfs<'a>(
+        idx: usize,
+        run_chars: &[char],
+        table_sorted: &[(&'a str, &'a str)],
+        memo: &mut HashMap<usize, Option<Vec<&'a str>>>,
+    ) -> Option<Vec<&'a str>> {
+        if idx == run_chars.len() {
+            return Some(Vec::new());
+        }
+        if let Some(cached) = memo.get(&idx) {
+            return cached.clone();
+        }
+        for &(k, v) in table_sorted {
+            let k_chars: Vec<char> = k.chars().collect();
+            if k_chars.is_empty() || idx + k_chars.len() > run_chars.len() {
+                continue;
+            }
+            if !k_chars.iter().all(|&c| is_japanese_kanji(c)) {
+                continue;
+            }
+            if run_chars[idx..idx + k_chars.len()] != k_chars[..] {
+                continue;
+            }
+            if let Some(rest) = dfs(idx + k_chars.len(), run_chars, table_sorted, memo) {
+                let mut res = Vec::with_capacity(1 + rest.len());
+                res.push(v);
+                res.extend(rest);
+                memo.insert(idx, Some(res.clone()));
+                return Some(res);
+            }
+        }
+        memo.insert(idx, None);
+        None
+    }
+    let parts = dfs(0, run_chars, table_sorted, &mut memo)?;
+    Some(parts.join(" "))
+}
+
 fn replace_kanji_with_table(
     src: &str,
     table_sorted: &[(&str, &str)],
@@ -538,6 +585,22 @@ fn replace_kanji_with_table(
                 matched_rep = Some(v.to_string());
                 matched_end = pos + k_chars.len();
                 break;
+            }
+        }
+
+        if matched_rep.is_none()
+            && is_japanese_kanji(chars[pos])
+            && (pos == 0 || !is_japanese_kanji(chars[pos - 1]))
+        {
+            let mut run_end = pos + 1;
+            while run_end < chars.len() && is_japanese_kanji(chars[run_end]) {
+                run_end += 1;
+            }
+            if run_end - pos >= 2 {
+                if let Some(tiled) = tile_kanji_run_with_table(&chars[pos..run_end], table_sorted) {
+                    matched_rep = Some(tiled);
+                    matched_end = run_end;
+                }
             }
         }
 

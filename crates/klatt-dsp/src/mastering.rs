@@ -298,12 +298,14 @@ pub fn build_closure_mask(stop_closures: &[StopClosureInterval], n: usize, sr: u
         return mask;
     }
     let sr_f = sr as f64;
-    let fade_in_n = ((0.0065 * sr_f).round() as usize).max(2);
-    let fade_out_n = ((0.0042 * sr_f).round() as usize).max(2);
     for cl in stop_closures {
         if !cl.start.is_finite() || !cl.end.is_finite() || cl.end <= 0.0 {
             continue;
         }
+        let fi_ms = cl.fade_in_ms.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(6.5);
+        let fo_ms = cl.fade_out_ms.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(4.2);
+        let fade_in_n = ((fi_ms * 0.001 * sr_f).round() as usize).max(2);
+        let fade_out_n = ((fo_ms * 0.001 * sr_f).round() as usize).max(2);
         let i0_signed = (cl.start * sr_f).floor() as isize;
         let i1_signed = ((cl.end * sr_f).ceil() as isize).min((n as isize) - 1);
         let i0 = i0_signed.max(0) as usize;
@@ -326,6 +328,56 @@ pub fn build_closure_mask(stop_closures: &[StopClosureInterval], n: usize, sr: u
         }
     }
     mask
+}
+
+/// Per-sample oral stop-closure attenuation in dB (0.0 outside closures, negative dB inside),
+/// honoring optional per-interval `fade_in_ms`, `fade_out_ms`, and `atten_db` (default -48.0 dB).
+pub fn build_closure_atten_db(
+    stop_closures: &[StopClosureInterval],
+    n: usize,
+    sr: u32,
+) -> Vec<f64> {
+    let mut atten = vec![0.0_f64; n];
+    if stop_closures.is_empty() || n == 0 {
+        return atten;
+    }
+    let sr_f = sr as f64;
+    for cl in stop_closures {
+        if !cl.start.is_finite() || !cl.end.is_finite() || cl.end <= 0.0 {
+            continue;
+        }
+        let fi_ms = cl.fade_in_ms.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(6.5);
+        let fo_ms = cl.fade_out_ms.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(4.2);
+        let target_db = cl
+            .atten_db
+            .filter(|v| v.is_finite())
+            .map(|v| clamp(v, -72.0, 0.0))
+            .unwrap_or(-48.0);
+        let fade_in_n = ((fi_ms * 0.001 * sr_f).round() as usize).max(2);
+        let fade_out_n = ((fo_ms * 0.001 * sr_f).round() as usize).max(2);
+        let i0_signed = (cl.start * sr_f).floor() as isize;
+        let i1_signed = ((cl.end * sr_f).ceil() as isize).min((n as isize) - 1);
+        let i0 = i0_signed.max(0) as usize;
+        if i1_signed < i0 as isize {
+            continue;
+        }
+        let i1 = i1_signed as usize;
+        for i in i0..=i1 {
+            let m = if i - i0 < fade_in_n {
+                0.5 - 0.5 * ((std::f64::consts::PI * ((i - i0) as f64)) / (fade_in_n as f64)).cos()
+            } else if i1 - i < fade_out_n {
+                0.5 - 0.5
+                    * ((std::f64::consts::PI * ((i1 - i) as f64)) / (fade_out_n as f64)).cos()
+            } else {
+                1.0
+            };
+            let db = target_db * m;
+            if db < atten[i] {
+                atten[i] = db;
+            }
+        }
+    }
+    atten
 }
 
 pub fn generate_studio_ambient_noise(n: usize, sr: u32, seed: u32) -> Vec<f64> {
@@ -574,6 +626,24 @@ pub fn run_mastering_chain(params: MasteringChainParams<'_>, profile: Option<&Vo
         let amb_gain = target_amb / amb_rms;
         for i in 0..n {
             voiced_body[i] += amb_warm[i] * amb_gain;
+        }
+    }
+
+    // Step 4.8: Preserve high-crest click transients via local soft saturation so the 5 ms
+    // lookahead limiter does not duck adjacent vowels around a 1 ms rarefaction impulse.
+    for c in consonants {
+        if c.transient_mode.as_deref() == Some("click") {
+            let c0 = (((c.start - 0.002).max(0.0) * sr_f).floor() as usize).min(n);
+            let c1 = (((c.end + 0.010) * sr_f).ceil() as usize).min(n);
+            let knee = 0.90_f64;
+            let headroom = 0.044_f64; // caps smoothly below -0.5 dBFS ceiling (0.944)
+            for slot in &mut voiced_body[c0..c1] {
+                let a = slot.abs();
+                if a > knee {
+                    let excess = (a - knee) / 0.35;
+                    *slot = slot.signum() * (knee + headroom * excess.tanh());
+                }
+            }
         }
     }
 

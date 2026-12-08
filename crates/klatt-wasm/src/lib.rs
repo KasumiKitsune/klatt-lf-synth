@@ -6,6 +6,8 @@
 
 use js_sys::{Array, Float32Array, Float64Array, Object, RangeError, Reflect, Uint8Array};
 use klatt_core::{
+    clear_japanese_dict as core_clear_japanese_dict,
+    clear_japanese_lexicon as core_clear_japanese_lexicon,
     compile_ipa_utterance as core_compile_ipa_utterance,
     compile_multilingual_utterance as core_compile_multilingual_utterance,
     compile_singing as core_compile_singing,
@@ -21,9 +23,14 @@ use klatt_core::{
     ground_truth_to_textgrid as core_ground_truth_to_textgrid,
     ground_truth_to_tsv as core_ground_truth_to_tsv,
     hanzi_to_pinyin as core_hanzi_to_pinyin,
+    has_japanese_dict as core_has_japanese_dict,
+    has_japanese_lexicon as core_has_japanese_lexicon,
+    is_jpreprocess_enabled as core_is_jpreprocess_enabled,
     is_universal_ipa_string as core_is_universal_ipa_string,
+    load_japanese_dict_bytes as core_load_japanese_dict_bytes,
     normalize_language_code as core_normalize_language_code,
     parse_singing_dsl as core_parse_singing_dsl,
+    register_japanese_lexicon_map as core_register_japanese_lexicon_map,
     resolve_voice_profile as core_resolve_voice_profile,
     segment_code_switched_utterance as core_segment_code_switched_utterance,
     sing as core_sing,
@@ -37,7 +44,8 @@ use klatt_core::{
     synthesize_to_wav as core_synthesize_to_wav,
     xsampa_to_ipa as core_xsampa_to_ipa,
     ExtractVoicePrintOptions, GroundTruth, GroundTruthEvent, GroundTruthPhone,
-    GroundTruthSyllable, IpaCompileOverrides, IpaInputFormat, MultilingualCompileOverrides,
+    GroundTruthSyllable, IpaCompileOverrides, IpaInputFormat, JapaneseLexiconResult,
+    MultilingualCompileOverrides,
     PhoneticsLanguage, PhoneticsVoice, PresetLikeObject, SingOptions, SingToWavOptions,
     SingingScoreInput, SynthesisCurves, SynthesisPlan, SynthesizeIpaOptions,
     SynthesizeIpaToWavOptions, SynthesizeOptions, SynthesizePlanOptions, SynthesizeToWavOptions,
@@ -350,7 +358,7 @@ struct WasmWavExtraOptions {
 // Package Metadata & Voice / Preset Queries
 // ---------------------------------------------------------------------------
 
-/// Return crate / package version (`"0.6.0"`).
+/// Return crate / package version (`"0.6.8"`).
 #[wasm_bindgen]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -701,6 +709,51 @@ pub fn xsampa_to_ipa(xsampa: &str) -> String {
 #[wasm_bindgen(js_name = isUniversalIpaString)]
 pub fn is_universal_ipa_string(text: &str) -> bool {
     core_is_universal_ipa_string(text)
+}
+
+/// Register custom runtime Japanese lexicon overrides (`Record<string, string | { kana: string; accent?: number }>`).
+#[wasm_bindgen(js_name = registerJapaneseLexicon)]
+pub fn register_japanese_lexicon(entries: JsValue) -> Result<(), JsValue> {
+    let map: std::collections::BTreeMap<String, JapaneseLexiconResult> = from_js(entries)?;
+    core_register_japanese_lexicon_map(map);
+    Ok(())
+}
+
+/// Clear all registered custom Japanese lexicon entries/resolvers.
+#[wasm_bindgen(js_name = clearJapaneseLexicon)]
+pub fn clear_japanese_lexicon() {
+    core_clear_japanese_lexicon();
+}
+
+/// Return `true` if custom runtime Japanese lexicon entries or resolvers are active.
+#[wasm_bindgen(js_name = hasJapaneseLexicon)]
+pub fn has_japanese_lexicon() -> bool {
+    core_has_japanese_lexicon()
+}
+
+/// Initialize the pure-Rust `jpreprocess` Japanese dictionary at runtime from a packed `KJPD` or POSIX `.tar` `Uint8Array`.
+#[wasm_bindgen(js_name = initJapaneseDictionary)]
+pub fn init_japanese_dictionary(dict_bytes: &Uint8Array) -> Result<(), JsValue> {
+    let raw = dict_bytes.to_vec();
+    core_load_japanese_dict_bytes(&raw).map_err(js_err)
+}
+
+/// Clear any runtime-loaded `jpreprocess` Japanese dictionary.
+#[wasm_bindgen(js_name = clearJapaneseDict)]
+pub fn clear_japanese_dict() {
+    core_clear_japanese_dict();
+}
+
+/// Return `true` if a `jpreprocess` Japanese dictionary is currently loaded.
+#[wasm_bindgen(js_name = hasJapaneseDict)]
+pub fn has_japanese_dict() -> bool {
+    core_has_japanese_dict()
+}
+
+/// Return `true` if this WASM bundle includes the pure-Rust `jpreprocess` analyzer engine.
+#[wasm_bindgen(js_name = isJpreprocessEnabled)]
+pub fn is_jpreprocess_enabled() -> bool {
+    core_is_jpreprocess_enabled()
 }
 
 // ---------------------------------------------------------------------------

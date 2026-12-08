@@ -1,0 +1,9 @@
+# Core dependencies (required — pure Python/NumPy/SciPy LPC & Mel pipeline works out-of-the-box)
+numpy>=1.24
+scipy>=1.11
+soundfile>=0.12
+
+# High-precision optional analyzers (auto-detected when installed)
+# praat-parselmouth>=0.4.3
+# pyworld>=0.3.4
+# librosa>=0.10.0

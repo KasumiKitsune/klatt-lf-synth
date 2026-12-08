@@ -8,6 +8,16 @@ license.workspace = true
 name = "klatt_lf_synth"
 crate-type = ["cdylib"]
 
+[features]
+# Default features are 100% offline-safe for sdist builds (no build.rs network downloads).
+# Prebuilt PyPI wheels enable `--features full` to embed NAIST-JDIC directly.
+default = ["ja-jpreprocess", "zh-jieba", "en-cmudict-full"]
+ja-jpreprocess = ["klatt-core/ja-jpreprocess"]
+ja-jpreprocess-embedded = ["klatt-core/ja-jpreprocess-embedded"]
+zh-jieba = ["klatt-core/zh-jieba"]
+en-cmudict-full = ["klatt-core/en-cmudict-full"]
+full = ["ja-jpreprocess-embedded", "zh-jieba", "en-cmudict-full"]
+
 [dependencies]
 klatt-types.workspace = true
 klatt-core.workspace = true

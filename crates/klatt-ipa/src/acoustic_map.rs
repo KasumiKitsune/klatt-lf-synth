@@ -74,6 +74,27 @@ fn normalize_vowel_base(base: &str) -> String {
     "ə".to_string()
 }
 
+fn split_click_accompaniment(base: &str) -> Option<(char, &'static str)> {
+    let mut chars = base.chars().filter(|&c| c != '\u{0361}' && c != '\u{035C}');
+    let first = chars.next()?;
+    let second = chars.next()?;
+    if chars.next().is_some() {
+        return None;
+    }
+    if !matches!(first, 'k' | 'ɡ' | 'g' | 'ŋ' | 'q' | 'ɢ' | 'ɴ') {
+        return None;
+    }
+    let click = match second {
+        'ʘ' => "ʘ",
+        'ǀ' => "ǀ",
+        'ǃ' => "ǃ",
+        'ǂ' => "ǂ",
+        'ǁ' => "ǁ",
+        _ => return None,
+    };
+    Some((first, click))
+}
+
 fn normalize_consonant_base(base: &str) -> String {
     if lookup_ipa_consonant_female(base).is_some() {
         return base.to_string();
@@ -84,6 +105,9 @@ fn normalize_consonant_base(base: &str) -> String {
         .collect();
     if lookup_ipa_consonant_female(&no_tie).is_some() {
         return no_tie;
+    }
+    if let Some((_, click)) = split_click_accompaniment(&no_tie) {
+        return click.to_string();
     }
     for &(k, v) in CONSONANT_ALIASES {
         if k == base {
@@ -153,6 +177,33 @@ pub fn resolve_ipa_vowel_target_for_voice(
         f2 = 0.68 * f2 + 0.32 * 1560.0;
         f3 = 0.68 * f3 + 0.32 * 2760.0;
     }
+    if mods.mid_centralized {
+        f1 = 0.75 * f1 + 0.25 * 515.0;
+        f2 = 0.75 * f2 + 0.25 * 1560.0;
+        f3 = 0.75 * f3 + 0.25 * 2760.0;
+    }
+    if mods.raised {
+        f1 -= 65.0;
+    }
+    if mods.lowered {
+        f1 += 65.0;
+    }
+    if mods.more_rounded {
+        f2 *= 0.91;
+        f3 *= 0.95;
+    }
+    if mods.less_rounded {
+        f2 *= 1.08;
+        f3 *= 1.03;
+    }
+    if mods.atr {
+        f1 -= 45.0;
+        f2 += 55.0;
+    }
+    if mods.rtr {
+        f1 += 55.0;
+        f2 -= 75.0;
+    }
     if mods.advanced {
         f2 += 140.0;
         f3 += 45.0;
@@ -190,7 +241,7 @@ pub fn resolve_ipa_vowel_target_for_voice(
             f2 * 0.93
         };
     }
-    if mods.rhotic || seg.base == "ɜ˞" || seg.base == "ə˞" {
+    if mods.rhotic || seg.base == "ɜ˞" || seg.base == "ə˞" || seg.base == "ɝ" || norm_base == "ɝ" {
         f3 = f3.min(0.86 * 1710.0 + 0.14 * f3.min(2050.0));
         f4 = f4.min(3660.0);
     }
@@ -202,6 +253,17 @@ pub fn resolve_ipa_vowel_target_for_voice(
         } else if matches!(norm_base.as_str(), "ɔ" | "o") {
             f1 = f1.max(615.0);
             f2 = f2.min(940.0);
+        } else if matches!(norm_base.as_str(), "a" | "ɑ" | "æ") {
+            f1 = (f1 - 45.0).max(560.0);
+            f2 *= 0.94;
+        } else if matches!(norm_base.as_str(), "i" | "y" | "ɪ" | "ʏ") {
+            f1 = (f1 + 58.0).min(460.0);
+            f2 *= 0.95;
+        } else if matches!(norm_base.as_str(), "u" | "ʊ") {
+            f1 = (f1 + 52.0).min(465.0);
+            f2 *= 0.95;
+        } else if matches!(norm_base.as_str(), "ə" | "ʌ") {
+            f1 = (f1 + 35.0).min(640.0);
         }
     }
 
@@ -235,8 +297,8 @@ pub fn resolve_ipa_vowel_target_for_voice(
 
     // 3. Bandwidth damping & phonation / nasalization operators
     if mods.nasalized {
-        b1 += 26.0;
-        b2 += 14.0;
+        b1 += 58.0;
+        b2 += 26.0;
     }
     if mods.breathy || mods.voiceless {
         b1 += 42.0;
@@ -257,10 +319,18 @@ pub fn resolve_ipa_vowel_target_for_voice(
     let mut rd_delta = 0.0;
     let mut ah_min: f64 = 0.0;
     let mut creak_min = 0.0;
+    let mut breathy_ah = 0.0;
 
+    if mods.atr {
+        rd_delta += 0.08;
+    }
+    if mods.rtr {
+        rd_delta -= 0.08;
+    }
     if mods.breathy {
         rd_delta += 0.54;
         ah_min = ah_min.max(0.54);
+        breathy_ah = 0.52;
     }
     if mods.voiceless {
         rd_delta += 0.60;
@@ -273,9 +343,9 @@ pub fn resolve_ipa_vowel_target_for_voice(
 
     let raw_nas_zero_fem = if mods.nasalized {
         clamp(
-            f1 * 1.38,
-            680.0,
-            (0.52 * (f1 + f2)).max(900.0).min(1080.0),
+            f1 * 1.48,
+            860.0,
+            (0.56 * (f1 + f2)).max(980.0).min(1180.0),
         )
     } else {
         480.0
@@ -296,12 +366,24 @@ pub fn resolve_ipa_vowel_target_for_voice(
     IpaVowelAcousticTarget {
         formants,
         bandwidths,
-        w_nas: if mods.nasalized { 0.28 } else { 0.0 },
+        w_nas: if mods.nasalized { 0.46 } else { 0.0 },
         nas_zero_hz: (raw_nas_zero_fem * nas_scale).round(),
         rd_delta,
         ah_min,
         creak_min,
         duration_mul: clamp(safe_len, 0.35, 3.0),
+        breathy_ah,
+        nas_zero_direct: mods.nasalized,
+        nas_pole2_hz: if mods.nasalized {
+            Some((1220.0 * nas_scale).round())
+        } else {
+            None
+        },
+        nas_zero2_hz: if mods.nasalized {
+            Some((1980.0 * nas_scale).round())
+        } else {
+            None
+        },
     }
 }
 
@@ -329,6 +411,9 @@ pub fn resolve_ipa_consonant_spec_for_voice(
     let safe_vt = if vt_scale.is_finite() { vt_scale } else { 1.0 };
     let inv_vt = 1.0 / clamp(safe_vt, 0.70, 1.40);
     let norm_base = normalize_consonant_base(&seg.base);
+    let click_accomp = split_click_accompaniment(&seg.base).map(|(a, _)| a);
+    let is_click = matches!(norm_base.as_str(), "ʘ" | "ǀ" | "ǃ" | "ǂ" | "ǁ");
+    let is_implosive = matches!(norm_base.as_str(), "ɓ" | "ɗ" | "ᶑ" | "ʄ" | "ɠ" | "ʛ");
     let base_spec = lookup_ipa_consonant_female(&norm_base)
         .or_else(|| lookup_ipa_consonant_female("t"))
         .expect("IPA_CONSONANT_TABLE_FEMALE contains 't'");
@@ -353,7 +438,11 @@ pub fn resolve_ipa_consonant_spec_for_voice(
     let is_glottal_stop = norm_base == "ʔ";
 
     // 1. Laryngeal voicing & 4-way VOT / phonation state machine
-    let voiced = !is_glottal_stop && !mods.voiceless && (base_spec.voiced || seg.voiced);
+    let accomp_voiced = matches!(click_accomp, Some('ɡ' | 'g' | 'ɢ' | 'ŋ' | 'ɴ'));
+    let voiced = !is_glottal_stop
+        && !mods.voiceless
+        && !mods.ejective
+        && (base_spec.voiced || seg.voiced || mods.voiced_override || accomp_voiced);
 
     let mut phonation: IpaPhonationMode = base_spec.phonation;
     let mut closure_sec = base_spec.closure_sec * len_mul;
@@ -371,8 +460,37 @@ pub fn resolve_ipa_consonant_spec_for_voice(
     let mut burst_amp = base_spec.burst_amp;
     let mut fric_amp = base_spec.fric_amp;
     let mut voice_mod = if voiced { base_spec.voice_mod } else { 0.0 };
+    let mut breathy_ah = if norm_base == "ɦ" { 0.26 } else { 0.0 };
+    let mut transient_mode: Option<String> = if is_click {
+        Some("click".to_string())
+    } else if is_implosive {
+        Some("implosive".to_string())
+    } else {
+        None
+    };
+    let implosive_crescendo_db: Option<f64> = if is_implosive && voiced {
+        Some(13.5)
+    } else {
+        None
+    };
 
-    if mods.voiceless {
+    if mods.ejective {
+        phonation = IpaPhonationMode::Creaky;
+        voiced_stop = 0.0;
+        voice_bar_av = 0.0;
+        hold_av = 0.0;
+        voice_mod = 0.0;
+        ah_level = 0.0;
+        vot_sec = if category == IpaSegmentCategory::Affricate {
+            0.038
+        } else {
+            0.052
+        };
+        burst_amp = (burst_amp * 2.25).clamp(0.88, 1.15);
+        onset_rd_delta = -0.26;
+        f0_perturb_st = 0.72;
+        transient_mode = Some("ejective".to_string());
+    } else if mods.voiceless {
         phonation = IpaPhonationMode::Voiceless;
         voiced_stop = 0.0;
         voice_bar_av = 0.0;
@@ -387,6 +505,7 @@ pub fn resolve_ipa_consonant_spec_for_voice(
             voiced_stop = 0.12;
             voice_bar_av = 0.08;
             hold_av = 0.48;
+            breathy_ah = 0.34;
             vot_sec = lookup_breathy_vot(&norm_base).unwrap_or(
                 if category == IpaSegmentCategory::Affricate {
                     0.028
@@ -421,14 +540,22 @@ pub fn resolve_ipa_consonant_spec_for_voice(
             } else {
                 IpaPhonationMode::Voiced
             };
-            voiced_stop = 0.88;
-            voice_bar_av = 0.38;
-            vot_sec = base_spec.vot_sec;
-            onset_rd_delta = if mods.creaky { -0.18 } else { -0.04 };
-            f0_perturb_st = if mods.creaky { -0.60 } else { -0.38 };
+            if is_implosive {
+                voiced_stop = base_spec.voiced_stop.max(0.94);
+                voice_bar_av = base_spec.voice_bar_av.max(0.56);
+                vot_sec = base_spec.vot_sec;
+                onset_rd_delta = if mods.creaky { -0.18 } else { base_spec.onset_rd_delta };
+                f0_perturb_st = if mods.creaky { 0.80 } else { base_spec.f0_perturb_st };
+            } else {
+                voiced_stop = 0.88;
+                voice_bar_av = 0.38;
+                vot_sec = base_spec.vot_sec;
+                onset_rd_delta = if mods.creaky { -0.18 } else { -0.04 };
+                f0_perturb_st = if mods.creaky { -0.60 } else { -0.38 };
+            }
         } else if mods.aspirated {
             phonation = IpaPhonationMode::Aspirated;
-            let (asp_vot, asp_ah) = lookup_aspirated_vot(&norm_base).unwrap_or((0.068, 0.74));
+            let (asp_vot, asp_ah) = lookup_aspirated_vot(&norm_base).unwrap_or((0.068, 0.86));
             vot_sec = asp_vot;
             ah_level = asp_ah;
             if category == IpaSegmentCategory::Affricate {
@@ -436,16 +563,22 @@ pub fn resolve_ipa_consonant_spec_for_voice(
                 burst_amp = burst_amp.max(0.56);
                 fric_amp = fric_amp.max(db_to_lin(-11.2));
             } else {
-                burst_amp *= 1.15;
-                fric_amp = fric_amp.max(db_to_lin(-20.4));
+                burst_amp *= 1.18;
+                fric_amp = fric_amp.max(db_to_lin(-16.0));
             }
             onset_rd_delta = 0.14;
             f0_perturb_st = 0.42;
         } else {
             phonation = IpaPhonationMode::Modal;
         }
+    } else if mods.voiced_override && !base_spec.voiced && voiced {
+        phonation = IpaPhonationMode::Voiced;
+        hold_av = hold_av.max(0.58);
+        voice_mod = voice_mod.max(0.84);
+        f0_perturb_st = -0.35;
     } else if mods.breathy {
         phonation = IpaPhonationMode::Breathy;
+        breathy_ah = if norm_base == "ɦ" { 0.26 } else { 0.36 };
         ah_level = if norm_base == "ɦ" {
             0.08
         } else {
@@ -496,7 +629,7 @@ pub fn resolve_ipa_consonant_spec_for_voice(
 
     if let Some(ff) = follow_fem {
         let is_bilabial_coart = matches!(norm_base.as_str(), "p" | "b" | "ᵐb");
-        let is_dorsal_velar = matches!(norm_base.as_str(), "k" | "ɡ" | "ŋ" | "ᵑɡ");
+        let is_dorsal_velar = matches!(norm_base.as_str(), "k" | "ɡ" | "ᵑɡ");
 
         if locus_weight <= 0.01 {
             [lf1, lf2, lf3, lf4] = ff;
@@ -524,6 +657,50 @@ pub fn resolve_ipa_consonant_spec_for_voice(
             peak2 *= f2_ratio.powf(0.50);
             bp_low *= f2_ratio.powf(0.55);
             soft_lp_hz *= f2_ratio.powf(0.45);
+        } else if norm_base == "ŋ" {
+            // Velar nasal Sussman locus equation: high F2 + velar F3 pinch (never [w] dip!)
+            lf2 = clamp(0.76 * ff[1] + 460.0, 1480.0, 2380.0);
+            lf3 = clamp(0.65 * 2280.0 + 0.35 * ff[2], 2150.0, 2680.0);
+        } else {
+            // P2 Full-IPA Sussman locus equations (F2_onset = k * F2_V + c) across all remaining places
+            let sussman_kc: Option<(f64, f64, bool)> = match norm_base.as_str() {
+                // Bilabial (non-golden)
+                "ɸ" | "β" | "ɓ" | "ʘ" => Some((0.72, 360.0, false)),
+                // Labiodental
+                "f" | "v" | "ɱ" | "ⱱ" | "ʋ" | "pf" | "bv" => Some((0.68, 460.0, false)),
+                // Dental
+                "θ" | "ð" | "tθ" | "dð" | "ǀ" => Some((0.44, 1040.0, false)),
+                // Retroflex (preserve deep retroflex F3 dip)
+                "ʈ" | "ɖ" | "ɳ" | "ɽ" | "ʂ" | "ʐ" | "ʈʂ" | "ɖʐ" | "ɻ" | "ɭ" | "ᶑ" => {
+                    Some((0.40, 1040.0, false))
+                }
+                // Postalveolar
+                "ʃ" | "ʒ" | "tʃ" | "dʒ" | "ǃ" => Some((0.46, 1140.0, false)),
+                // Palatal / Alveolo-palatal
+                "c" | "ɟ" | "ɲ" | "ʎ" | "ç" | "ʝ" | "cç" | "ɟʝ" | "ʄ" | "ǂ" | "ȶ" | "ȡ"
+                | "ȵ" | "ȴ" => Some((0.30, 1820.0, false)),
+                // Dorsal velar (extended)
+                "kx" | "ɡɣ" | "ɠ" | "ʟ" | "ɰ" => Some((0.76, 420.0, true)),
+                // Uvular (retracted grave)
+                "q" | "ɢ" | "ɴ" | "χ" | "ʁ" | "ʀ" | "qχ" | "ʛ" => Some((0.34, 620.0, false)),
+                // Pharyngeal & Epiglottal (high F1 constriction; ʕ keeps F2 >= 1420 Hz to avoid [wa])
+                "ʕ" => Some((0.20, 1140.0, false)),
+                "ħ" | "ʡ" | "ʜ" | "ʢ" => Some((0.22, 860.0, false)),
+                // Labial-velar
+                "kp" | "ɡb" | "ŋm" | "ʍ" => Some((0.48, 420.0, false)),
+                // Lateral alveolar
+                "ɬ" | "ɮ" | "tɬ" | "dɮ" | "ǁ" | "ɺ" => Some((0.38, 1060.0, false)),
+                _ => None,
+            };
+            if let Some((k_slope, c_int, scale_velar_peaks)) = sussman_kc {
+                let target_f2 = clamp(k_slope * ff[1] + c_int, 720.0, 2850.0);
+                lf2 = 0.45 * lf2 + 0.55 * target_f2;
+                if scale_velar_peaks {
+                    let f2_ratio = clamp(ff[1] / 1650.0, 0.70, 1.50);
+                    peak1 *= f2_ratio.powf(0.55);
+                    peak2 *= f2_ratio.powf(0.45);
+                }
+            }
         }
     }
 
@@ -581,13 +758,59 @@ pub fn resolve_ipa_consonant_spec_for_voice(
         lf3 = lf3.min(1710.0);
         lf4 = lf4.min(3660.0);
     }
+    if mods.apical {
+        lf3 = (lf3 - 120.0).max(1650.0);
+        peak1 *= 0.94;
+    }
+    if mods.laminal {
+        lf2 += 90.0;
+        peak1 *= 1.05;
+    }
+    if mods.linguolabial {
+        lf2 = 0.65 * lf2 + 0.35 * 1450.0;
+        peak1 *= 0.86;
+    }
+    if matches!(click_accomp, Some('q' | 'ɢ' | 'ɴ')) {
+        lf1 += 45.0;
+        lf2 = 0.55 * lf2 + 0.45 * 1080.0;
+    }
 
-    // 3. Nasalization & unreleased stop operators
+    // Supraglottal trill modulation (uvular scrape, aryepiglottic pharyngeal/epiglottal trill, Czech r̝)
+    let (mut trill_mod_hz, mut trill_mod_depth): (Option<f64>, Option<f64>) =
+        match norm_base.as_str() {
+            "ʁ" => (Some(28.0), Some(0.42)),
+            "χ" => (Some(29.0), Some(0.76)),
+            "qχ" => (Some(28.0), Some(0.72)),
+            "ʜ" => (Some(38.0), Some(0.84)),
+            "ʕ" => (Some(48.0), Some(0.78)),
+            "ʢ" => (Some(52.0), Some(0.86)),
+            _ => (None, None),
+        };
+    if norm_base == "r" && mods.raised {
+        // Czech raised fricative trill /r̝/: simultaneous alveolar trill + sibilant frication
+        fric_amp = fric_amp.max(0.24);
+        bp_low = 2100.0;
+        bp_high = 6800.0;
+        peak1 = 3100.0;
+        peak2 = 4900.0;
+        trill_mod_hz = Some(28.0);
+        trill_mod_depth = Some(0.62);
+    }
+
+    // 3. Nasalization, click accompaniment & unreleased stop operators
     let mut w_nas = base_spec.w_nas;
     let mut nas_zero_hz = base_spec.nas_zero_hz;
+    if matches!(click_accomp, Some('ŋ' | 'ɴ')) {
+        w_nas = 0.88;
+        nas_zero_hz = if click_accomp == Some('ɴ') {
+            4100.0
+        } else {
+            3800.0
+        };
+    }
     if mods.nasalized {
         w_nas = w_nas.max(0.68);
-        if base_spec.w_nas <= 0.01 {
+        if base_spec.w_nas <= 0.01 && !matches!(click_accomp, Some('ŋ' | 'ɴ')) {
             nas_zero_hz = 480.0;
         }
     }
@@ -620,6 +843,78 @@ pub fn resolve_ipa_consonant_spec_for_voice(
     let nas_scale = (if is_male { 0.90 } else { 1.0 }) * inv_vt * profile.formant_scale[0];
     let bw_male_scale = if is_male { 0.94 } else { 1.0 };
 
+    // Place-specific lateral antiformant zero/pole (Hz)
+    let lat_scale = (if is_male { 0.868 } else { 1.0 }) * inv_vt * profile.formant_scale[2];
+    let (lat_zero_hz, lat_pole_hz) = if base_spec.w_lat > 0.01 || norm_base == "ǁ" {
+        let (z_fem, p_fem) = if intrinsic_dark_l || (norm_base == "l" && mods.velarized) {
+            (1580.0, 2480.0)
+        } else {
+            match norm_base.as_str() {
+                "ɭ" => (1720.0, 2520.0),
+                "ʎ" | "ȴ" => (3120.0, 3680.0),
+                "ʟ" => (1480.0, 2380.0),
+                "ɬ" | "ɮ" | "tɬ" | "dɮ" | "ǁ" => (2150.0, 2980.0),
+                _ => (2260.0, 3080.0),
+            }
+        };
+        (
+            Some((z_fem * lat_scale).round()),
+            Some((p_fem * lat_scale).round()),
+        )
+    } else {
+        (None, None)
+    };
+
+    // Optional 3rd turbulence resonator peak for broadband clicks, laterals, uvulars, epiglottals, ɧ
+    let (peak3, bw3, w3) = match norm_base.as_str() {
+        "ɬ" | "ɮ" | "tɬ" | "dɮ" => (
+            Some(scale_turb_hz(7400.0, 1200.0, 11800.0)),
+            Some(1050.0 * bw_male_scale),
+            Some(0.36),
+        ),
+        "χ" | "qχ" => (
+            Some(scale_turb_hz(5200.0, 1200.0, 11800.0)),
+            Some(1000.0 * bw_male_scale),
+            Some(0.28),
+        ),
+        "ħ" | "ʜ" => (
+            Some(scale_turb_hz(4800.0, 1200.0, 11800.0)),
+            Some(920.0 * bw_male_scale),
+            Some(0.32),
+        ),
+        "ɧ" => (
+            Some(scale_turb_hz(5600.0, 1200.0, 11800.0)),
+            Some(900.0 * bw_male_scale),
+            Some(0.42),
+        ),
+        "ʘ" => (
+            Some(scale_turb_hz(3800.0, 1200.0, 11800.0)),
+            Some(980.0 * bw_male_scale),
+            Some(0.26),
+        ),
+        "ǀ" => (
+            Some(scale_turb_hz(8600.0, 1200.0, 11800.0)),
+            Some(1200.0 * bw_male_scale),
+            Some(0.42),
+        ),
+        "ǃ" => (
+            Some(scale_turb_hz(4600.0, 1200.0, 11800.0)),
+            Some(760.0 * bw_male_scale),
+            Some(0.24),
+        ),
+        "ǂ" => (
+            Some(scale_turb_hz(7400.0, 1200.0, 11800.0)),
+            Some(980.0 * bw_male_scale),
+            Some(0.38),
+        ),
+        "ǁ" => (
+            Some(scale_turb_hz(6000.0, 1200.0, 11800.0)),
+            Some(980.0 * bw_male_scale),
+            Some(0.36),
+        ),
+        _ => (None, None, None),
+    };
+
     IpaConsonantAcousticSpec {
         base: norm_base,
         category,
@@ -641,7 +936,7 @@ pub fn resolve_ipa_consonant_spec_for_voice(
         f0_perturb_st,
         w_nas,
         nas_zero_hz: (nas_zero_hz
-            * if mods.nasalized && base_spec.w_nas <= 0.01 {
+            * if mods.nasalized && base_spec.w_nas <= 0.01 && !matches!(click_accomp, Some('ŋ' | 'ɴ')) {
                 1.0
             } else {
                 nas_scale
@@ -670,6 +965,19 @@ pub fn resolve_ipa_consonant_spec_for_voice(
         lp_stages: base_spec.lp_stages,
         soft_lp_hz: scale_turb_hz(soft_lp_hz, 1200.0, 11800.0),
         step_mix: base_spec.step_mix,
+        lat_zero_hz,
+        lat_pole_hz,
+        transient_mode,
+        peak3,
+        bw3,
+        w3,
+        trill_mod_hz,
+        trill_mod_depth,
+        implosive_crescendo_db,
+        breathy_ah,
+        ejective: mods.ejective,
+        nasal_release: mods.nasal_release,
+        lateral_release: mods.lateral_release,
     }
 }
 
@@ -714,6 +1022,10 @@ pub fn resolve_syllabic_sonorant_target(
         },
         creak_min: if mods.creaky { 0.58 } else { 0.0 },
         duration_mul: clamp(safe_len, 0.35, 3.0),
+        breathy_ah: if mods.breathy { 0.32 } else { 0.0 },
+        nas_zero_direct: false,
+        nas_pole2_hz: None,
+        nas_zero2_hz: None,
     };
     (target, c_spec.w_lat)
 }

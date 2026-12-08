@@ -1,6 +1,8 @@
 //! Public and internal data structures for the Japanese phonetics frontend.
 
-use klatt_types::{GroundTruth, PhoneticsVoice, SynthesisPlan, VowelFormantShift};
+use klatt_types::{
+    GroundTruth, PhoneticsVoice, SpanProsodyContext, SynthesisPlan, VowelFormantShift,
+};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -121,6 +123,12 @@ pub struct JapaneseSyllableToken {
     pub devoiced: bool,
     #[serde(default)]
     pub is_question_final: bool,
+    #[serde(default)]
+    pub is_wh_question: bool,
+    #[serde(default)]
+    pub is_continuation_final: bool,
+    #[serde(default)]
+    pub is_major_phrase_final: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
@@ -348,6 +356,8 @@ pub struct JapaneseCompileOverrides {
     pub noise_floor_db: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seed: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prosody_context: Option<SpanProsodyContext>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

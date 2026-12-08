@@ -1,5 +1,5 @@
 /**
- * klatt-lf-synth v0.6.0 — Complete TypeScript Declarations for the Single-File Synchronous WASM Package
+ * klatt-lf-synth v0.6.8 — Complete TypeScript Declarations for the Single-File Synchronous WASM Package
  */
 
 export type VoiceGender = 'female' | 'male';
@@ -102,36 +102,61 @@ export interface VowelFormantShift {
   f3Scale?: number;
 }
 
+export interface SpanProsodyContext {
+  isClauseInitial: boolean;
+  isClauseFinal: boolean;
+  declinationOffsetSt: number;
+  inQuestion: boolean;
+  isWhQuestion: boolean;
+}
+
 export interface SynthesisKnot {
   t: number;
   f0?: number;
   av?: number;
   rd?: number;
   ah?: number;
+  breathyAh?: number;
   tiltDb?: number;
   wNas?: number;
   nasZeroHz?: number;
+  nasPoleHz?: number;
+  nasZeroBw?: number;
+  nasPole2Hz?: number;
+  nasZero2Hz?: number;
+  nasZeroDirect?: boolean;
   wLat?: number;
+  latZeroHz?: number;
+  latPoleHz?: number;
   voicedStop?: number;
   creak?: number;
+  creakIrregularity?: number;
+  subharmonicMix?: number;
+  oqOverride?: number;
   f1?: number;
   f2?: number;
   f3?: number;
   f4?: number;
+  f5?: number;
   bw1?: number;
   bw2?: number;
   bw3?: number;
   bw4?: number;
+  bw5?: number;
 }
 
 export interface StopClosureInterval {
   start: number;
   end: number;
+  fadeInMs?: number;
+  fadeOutMs?: number;
+  attenDb?: number;
 }
 
 export interface ConsonantDescriptor {
   kind?: string;
   manner?: string;
+  transientMode?: string;
   start: number;
   end: number;
   attackMs?: number;
@@ -150,10 +175,12 @@ export interface ConsonantDescriptor {
   zeroBw?: number;
   peak1?: number;
   peak2?: number;
+  peak3?: number;
   peak1End?: number;
   peak2End?: number;
   bw1?: number;
   bw2?: number;
+  bw3?: number;
   glideStart?: number;
   jetLow?: number;
   jetHigh?: number;
@@ -161,6 +188,7 @@ export interface ConsonantDescriptor {
   jetShelfDb?: number;
   w1?: number;
   w2?: number;
+  w3?: number;
   jetMix?: number;
   peak2Mix?: number;
   earDipDb?: number;
@@ -171,6 +199,9 @@ export interface ConsonantDescriptor {
   crestFrac?: number;
   ampRel?: number;
   voiceMod?: number;
+  trillModHz?: number;
+  trillModDepth?: number;
+  implosiveCrescendoDb?: number;
 }
 
 export interface SynthesisPlan {
@@ -709,6 +740,21 @@ export declare function segmentCodeSwitchedUtterance(text: string): CodeSwitchSp
 export declare function hanziToPinyin(text: string): string;
 export declare function xsampaToIpa(xsampa: string): string;
 export declare function isUniversalIpaString(text: string): boolean;
+
+export interface JapaneseLexiconEntry {
+  kana: string;
+  accent?: number | null;
+}
+
+export declare function registerJapaneseLexicon(
+  entries: Record<string, string | JapaneseLexiconEntry>
+): void;
+export declare function clearJapaneseLexicon(): void;
+export declare function hasJapaneseLexicon(): boolean;
+export declare function initJapaneseDictionary(dictBytes: Uint8Array): void;
+export declare function clearJapaneseDict(): void;
+export declare function hasJapaneseDict(): boolean;
+export declare function isJpreprocessEnabled(): boolean;
 
 export declare function sing(
   scoreInput: SingingScoreInput,
