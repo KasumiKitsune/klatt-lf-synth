@@ -28,6 +28,51 @@ pub struct TsvExportOptions {
     pub include_empty: Option<bool>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LrcExportOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artist: Option<String>,
+    pub enhanced_word_tags: bool,
+    pub line_gap_sec: f64,
+}
+
+impl Default for LrcExportOptions {
+    fn default() -> Self {
+        Self {
+            title: None,
+            artist: None,
+            enhanced_word_tags: false,
+            line_gap_sec: 0.45,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AssExportOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<u32>,
+    pub line_gap_sec: f64,
+}
+
+impl Default for AssExportOptions {
+    fn default() -> Self {
+        Self {
+            title: None,
+            font_name: None,
+            font_size: None,
+            line_gap_sec: 0.45,
+        }
+    }
+}
+
 pub fn encode_wav(pcm: &[f32], options: WavEncodeOptions) -> Result<Vec<u8>, String> {
     let sample_rate = options.sample_rate.unwrap_or(44100);
     if sample_rate == 0 {
@@ -96,6 +141,69 @@ pub fn encode_wav(pcm: &[f32], options: WavEncodeOptions) -> Result<Vec<u8>, Str
     }
 
     Ok(buf)
+}
+
+/// Encode stereo floating-point PCM channels into a standard 16-bit 2-channel interleaved RIFF WAVE buffer,
+/// with optional deterministic `MulberryPrng` TPDF dithering.
+pub fn encode_wav_stereo(left: &[f32], right: &[f32], sample_rate: u32, dither: bool) -> Vec<u8> {
+    let sr = if sample_rate == 0 { 24000 } else { sample_rate };
+    let num_channels: u16 = 2;
+    let bit_depth: u16 = 16;
+    let bytes_per_sample: u16 = 2;
+    let audio_format: u16 = 1;
+    let num_frames = left.len().max(right.len());
+    let block_align = num_channels * bytes_per_sample;
+    let data_size = (num_frames.saturating_mul(block_align as usize)) as u32;
+    let byte_rate = sr.saturating_mul(block_align as u32);
+
+    let mut buf = Vec::with_capacity(44 + data_size as usize);
+    buf.extend_from_slice(b"RIFF");
+    buf.extend_from_slice(&(36u32.saturating_add(data_size)).to_le_bytes());
+    buf.extend_from_slice(b"WAVE");
+    buf.extend_from_slice(b"fmt ");
+    buf.extend_from_slice(&16u32.to_le_bytes());
+    buf.extend_from_slice(&audio_format.to_le_bytes());
+    buf.extend_from_slice(&num_channels.to_le_bytes());
+    buf.extend_from_slice(&sr.to_le_bytes());
+    buf.extend_from_slice(&byte_rate.to_le_bytes());
+    buf.extend_from_slice(&block_align.to_le_bytes());
+    buf.extend_from_slice(&bit_depth.to_le_bytes());
+    buf.extend_from_slice(b"data");
+    buf.extend_from_slice(&data_size.to_le_bytes());
+
+    let mut rand = if dither {
+        Some(MulberryPrng::new(0x243f6a88 ^ (num_frames as u32)))
+    } else {
+        None
+    };
+
+    let mut push_sample = |raw: f32, prng: &mut Option<MulberryPrng>| {
+        let clamped = if raw.is_nan() {
+            0.0
+        } else {
+            (raw as f64).clamp(-1.0, 1.0)
+        };
+        let mut scaled = clamped * 32767.0;
+        if let Some(ref mut r) = prng {
+            scaled += (r.next_f64() - r.next_f64()) * 0.5;
+        }
+        let q_f = if scaled >= 0.0 {
+            scaled.round()
+        } else {
+            -((-scaled).round())
+        };
+        let q = (q_f as i32).clamp(-32768, 32767) as i16;
+        buf.extend_from_slice(&q.to_le_bytes());
+    };
+
+    for i in 0..num_frames {
+        let l = left.get(i).copied().unwrap_or(0.0);
+        let r = right.get(i).copied().unwrap_or(0.0);
+        push_sample(l, &mut rand);
+        push_sample(r, &mut rand);
+    }
+
+    buf
 }
 
 pub fn decode_wav_mono_f32(wav_bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
@@ -462,7 +570,12 @@ fn render_textgrid(
 }
 
 fn render_tsv(units: &[RawInterval], phones: &[GroundTruthPhone], options: &TsvExportOptions) -> String {
-    let use_units = options.tier.as_deref() == Some("units");
+    let use_units = options.tier.as_deref().is_some_and(|t| {
+        matches!(
+            t.trim().to_ascii_lowercase().as_str(),
+            "units" | "syllables" | "notes" | "moras" | "words"
+        )
+    });
     let include_empty = options.include_empty.unwrap_or(false);
     let raw: Vec<RawInterval> = if use_units {
         units.to_vec()
@@ -528,6 +641,22 @@ fn render_tsv(units: &[RawInterval], phones: &[GroundTruthPhone], options: &TsvE
     format!("{}\n", rows.join("\n"))
 }
 
+fn speech_syllable_label(s: &crate::ground_truth::GroundTruthSyllable) -> String {
+    if !s.text.is_empty() {
+        s.text.clone()
+    } else if !s.pinyin.is_empty() {
+        s.pinyin.clone()
+    } else if let Some(ph) = s.phonetic.as_deref().filter(|v| !v.is_empty()) {
+        ph.to_string()
+    } else if let Some(rom) = s.romaji.as_deref().filter(|v| !v.is_empty()) {
+        rom.to_string()
+    } else if let Some(w) = s.word.as_deref().filter(|v| !v.is_empty()) {
+        w.to_string()
+    } else {
+        String::new()
+    }
+}
+
 pub fn ground_truth_to_textgrid(gt: &GroundTruth, options: TextGridExportOptions) -> String {
     let units: Vec<RawInterval> = gt
         .syllables
@@ -535,11 +664,7 @@ pub fn ground_truth_to_textgrid(gt: &GroundTruth, options: TextGridExportOptions
         .map(|s| RawInterval {
             start: s.xmin,
             end: s.xmax,
-            text: if !s.text.is_empty() {
-                s.text.clone()
-            } else {
-                s.pinyin.clone()
-            },
+            text: speech_syllable_label(s),
         })
         .collect();
     render_textgrid(gt.duration, &units, &gt.phones, &gt.events, &options)
@@ -572,11 +697,7 @@ pub fn ground_truth_to_tsv(gt: &GroundTruth, options: TsvExportOptions) -> Strin
         .map(|s| RawInterval {
             start: s.xmin,
             end: s.xmax,
-            text: if !s.text.is_empty() {
-                s.text.clone()
-            } else {
-                s.pinyin.clone()
-            },
+            text: speech_syllable_label(s),
         })
         .collect();
     render_tsv(&units, &gt.phones, &options)
@@ -597,4 +718,499 @@ pub fn singing_ground_truth_to_tsv(gt: &SingingGroundTruth, options: TsvExportOp
         })
         .collect();
     render_tsv(&units, &gt.phones, &options)
+}
+
+#[derive(Clone)]
+struct KaraokeSyllable {
+    start: f64,
+    end: f64,
+    text: String,
+}
+
+fn sanitize_karaoke_text(raw: &str) -> String {
+    raw.chars()
+        .map(|c| {
+            if matches!(c, '\r' | '\n' | '\t' | '\0') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn is_cjk_or_kana(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x3040..=0x30FF
+            | 0x31F0..=0x31FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xF900..=0xFAFF
+            | 0xAC00..=0xD7AF
+    )
+}
+
+fn needs_word_space(prev: &str, next: &str) -> bool {
+    let Some(last_ch) = prev.chars().last() else {
+        return false;
+    };
+    let Some(first_ch) = next.chars().next() else {
+        return false;
+    };
+    if last_ch.is_whitespace() || first_ch.is_whitespace() {
+        return false;
+    }
+    if matches!(first_ch, ',' | '.' | '!' | '?' | ';' | ':' | ')' | ']' | '，' | '。' | '！' | '？') {
+        return false;
+    }
+    if last_ch == '-' || first_ch == '-' {
+        return false;
+    }
+    !(is_cjk_or_kana(last_ch) && is_cjk_or_kana(first_ch))
+}
+
+fn group_karaoke_lines(gt: &SingingGroundTruth, line_gap_sec: f64) -> Vec<Vec<KaraokeSyllable>> {
+    let gap_threshold = if line_gap_sec.is_finite() && line_gap_sec > 0.0 {
+        line_gap_sec
+    } else {
+        0.45
+    };
+    let mut lines: Vec<Vec<KaraokeSyllable>> = Vec::new();
+    let mut cur_line: Vec<KaraokeSyllable> = Vec::new();
+    let mut last_end: Option<f64> = None;
+
+    for note in &gt.syllables {
+        let start = if note.beat_time.is_finite() && note.beat_time >= 0.0 {
+            note.beat_time
+        } else if note.xmin.is_finite() && note.xmin >= 0.0 {
+            note.xmin
+        } else {
+            0.0
+        };
+        let end = if note.xmax.is_finite() && note.xmax > start {
+            note.xmax
+        } else {
+            start + 0.05
+        };
+
+        if note.is_rest {
+            let rest_dur = (end - start).max(0.0);
+            let t_low = note.text.trim().to_ascii_lowercase();
+            let is_breath_rest = matches!(t_low.as_str(), "breath" | "br" | "inhale" | "换气" | "吸气");
+            if !cur_line.is_empty() && (rest_dur >= gap_threshold || is_breath_rest) {
+                lines.push(std::mem::take(&mut cur_line));
+                last_end = None;
+            }
+            continue;
+        }
+
+        if let Some(prev_e) = last_end {
+            if !cur_line.is_empty() && (start - prev_e) >= gap_threshold {
+                lines.push(std::mem::take(&mut cur_line));
+            }
+        }
+
+        let raw_text = if !note.text.trim().is_empty() {
+            note.text.as_str()
+        } else {
+            note.phonetic.as_str()
+        };
+        let clean = sanitize_karaoke_text(raw_text);
+
+        if note.is_melisma || matches!(clean.as_str(), "-" | "~" | "_slur_") {
+            if let Some(prev) = cur_line.last_mut() {
+                if end > prev.end {
+                    prev.end = end;
+                }
+                last_end = Some(prev.end);
+            }
+            continue;
+        }
+
+        if clean.is_empty() {
+            continue;
+        }
+
+        cur_line.push(KaraokeSyllable {
+            start,
+            end,
+            text: clean,
+        });
+        last_end = Some(end);
+    }
+
+    if !cur_line.is_empty() {
+        lines.push(cur_line);
+    }
+    lines
+}
+
+fn format_lrc_timestamp(sec: f64) -> String {
+    let clamped = if sec.is_finite() && sec > 0.0 { sec } else { 0.0 };
+    let total_cs = (clamped * 100.0).round() as u64;
+    let mins = total_cs / 6000;
+    let secs = (total_cs % 6000) / 100;
+    let cs = total_cs % 100;
+    format!("{:02}:{:02}.{:02}", mins, secs, cs)
+}
+
+fn format_ass_timestamp(sec: f64) -> String {
+    let clamped = if sec.is_finite() && sec > 0.0 { sec } else { 0.0 };
+    let total_cs = (clamped * 100.0).round() as u64;
+    let hours = total_cs / 360000;
+    let mins = (total_cs % 360000) / 6000;
+    let secs = (total_cs % 6000) / 100;
+    let cs = total_cs % 100;
+    format!("{}:{:02}:{:02}.{:02}", hours, mins, secs, cs)
+}
+
+fn escape_ass_text(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('{', "(")
+        .replace('}', ")")
+}
+
+/// Export `SingingGroundTruth` into standard (`[mm:ss.xx]`) or enhanced karaoke
+/// (`[mm:ss.xx] <mm:ss.xx>word`) LRC lyrics format.
+pub fn singing_ground_truth_to_lrc(
+    gt: &SingingGroundTruth,
+    opts: Option<&LrcExportOptions>,
+) -> String {
+    let default_opts = LrcExportOptions::default();
+    let cfg = opts.unwrap_or(&default_opts);
+    let mut out: Vec<String> = Vec::new();
+
+    if let Some(title) = cfg.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        out.push(format!("[ti:{}]", sanitize_karaoke_text(title)));
+    }
+    if let Some(artist) = cfg.artist.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        out.push(format!("[ar:{}]", sanitize_karaoke_text(artist)));
+    }
+
+    let lines = group_karaoke_lines(gt, cfg.line_gap_sec);
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let line_ts = format_lrc_timestamp(line[0].start);
+        if cfg.enhanced_word_tags {
+            let mut body = String::new();
+            for (idx, syl) in line.iter().enumerate() {
+                if idx > 0 && needs_word_space(&line[idx - 1].text, &syl.text) {
+                    body.push(' ');
+                }
+                body.push('<');
+                body.push_str(&format_lrc_timestamp(syl.start));
+                body.push('>');
+                body.push_str(&syl.text);
+            }
+            if let Some(last) = line.last() {
+                body.push('<');
+                body.push_str(&format_lrc_timestamp(last.end));
+                body.push('>');
+            }
+            out.push(format!("[{line_ts}] {body}"));
+        } else {
+            let mut body = String::new();
+            for (idx, syl) in line.iter().enumerate() {
+                if idx > 0 && needs_word_space(&line[idx - 1].text, &syl.text) {
+                    body.push(' ');
+                }
+                body.push_str(&syl.text);
+            }
+            out.push(format!("[{line_ts}]{body}"));
+        }
+    }
+
+    if out.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", out.join("\n"))
+    }
+}
+
+/// Export `SingingGroundTruth` into Advanced SubStation Alpha (`.ass`) karaoke subtitles
+/// with exact centisecond `{\k<cs>}` syllable timing tags.
+pub fn singing_ground_truth_to_ass(
+    gt: &SingingGroundTruth,
+    opts: Option<&AssExportOptions>,
+) -> String {
+    let default_opts = AssExportOptions::default();
+    let cfg = opts.unwrap_or(&default_opts);
+    let title = cfg
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(sanitize_karaoke_text)
+        .unwrap_or_else(|| "klatt-lf-synth Karaoke".to_string());
+    let font_name = cfg
+        .font_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(sanitize_karaoke_text)
+        .unwrap_or_else(|| "Noto Sans CJK SC".to_string());
+    let font_size = cfg.font_size.unwrap_or(56).clamp(12, 240);
+
+    let mut out = vec![
+        "[Script Info]".to_string(),
+        format!("Title: {title}"),
+        "ScriptType: v4.00+".to_string(),
+        "WrapStyle: 0".to_string(),
+        "ScaledBorderAndShadow: yes".to_string(),
+        "PlayResX: 1920".to_string(),
+        "PlayResY: 1080".to_string(),
+        String::new(),
+        "[V4+ Styles]".to_string(),
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding".to_string(),
+        format!(
+            "Style: Default,{font_name},{font_size},&H00FFFFFF,&H0000FFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,2,1,2,40,40,48,1"
+        ),
+        String::new(),
+        "[Events]".to_string(),
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text".to_string(),
+    ];
+
+    let lines = group_karaoke_lines(gt, cfg.line_gap_sec);
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let line_start = line[0].start;
+        let line_end = line.last().map_or(line_start + 0.1, |s| s.end);
+        let mut text = String::new();
+        let mut cursor = line_start;
+
+        for (idx, syl) in line.iter().enumerate() {
+            if syl.start > cursor + 0.015 {
+                let gap_cs = ((syl.start - cursor) * 100.0).round().max(1.0) as u64;
+                text.push_str(&format!("{{\\k{gap_cs}}}"));
+                cursor = syl.start;
+            }
+            let dur_cs = ((syl.end - cursor).max(0.01) * 100.0).round().max(1.0) as u64;
+            let prefix = if idx > 0 && needs_word_space(&line[idx - 1].text, &syl.text) {
+                " "
+            } else {
+                ""
+            };
+            text.push_str(&format!("{{\\k{dur_cs}}}{prefix}{}", escape_ass_text(&syl.text)));
+            cursor = syl.end;
+        }
+
+        out.push(format!(
+            "Dialogue: 0,{},{},Default,,0,0,0,karaoke,{}",
+            format_ass_timestamp(line_start),
+            format_ass_timestamp(line_end),
+            text
+        ));
+    }
+
+    format!("{}\n", out.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ground_truth::{GroundTruthSyllable, SingingNoteGroundTruth};
+
+    #[test]
+    fn test_tsv_tier_aliases_and_empty_text_fallback() {
+        let sgt = SingingGroundTruth {
+            duration: 1.0,
+            syllables: vec![SingingNoteGroundTruth {
+                index: 0,
+                xmin: 0.0,
+                beat_time: 0.0,
+                xmax: 1.0,
+                text: String::new(),
+                phonetic: "la".to_string(),
+                midi: Some(69.0),
+                f0_hz: 440.0,
+                pre_utterance_sec: 0.0,
+                is_melisma: false,
+                is_rest: false,
+            }],
+            phones: vec![GroundTruthPhone {
+                xmin: 0.0,
+                xmax: 1.0,
+                text: "a".to_string(),
+                role: "vowel".to_string(),
+            }],
+            events: vec![],
+        };
+
+        let tg = singing_ground_truth_to_textgrid(&sgt, TextGridExportOptions::default());
+        assert!(tg.contains("text = \"la\""), "TextGrid should fall back to phonetic when text is empty");
+
+        for alias in ["units", "syllables", "notes"] {
+            let tsv = singing_ground_truth_to_tsv(
+                &sgt,
+                TsvExportOptions {
+                    tier: Some(alias.to_string()),
+                    include_empty: Some(false),
+                },
+            );
+            assert!(
+                tsv.contains("\tla\n"),
+                "TSV tier={alias} should export unit tier with phonetic fallback, got: {tsv}"
+            );
+        }
+
+        let gt = GroundTruth {
+            duration: 0.5,
+            syllables: vec![GroundTruthSyllable {
+                xmin: 0.0,
+                xmax: 0.5,
+                text: String::new(),
+                pinyin: String::new(),
+                phonetic: Some("sa".to_string()),
+                ..Default::default()
+            }],
+            phones: vec![],
+            events: vec![],
+            target_guide: Default::default(),
+        };
+        let gt_tg = ground_truth_to_textgrid(&gt, TextGridExportOptions::default());
+        assert!(gt_tg.contains("text = \"sa\""));
+    }
+
+    #[test]
+    fn test_encode_wav_stereo_header_and_channels() {
+        let left = vec![0.0f32, 0.5, -0.5, 0.25];
+        let right = vec![0.25f32, -0.25, 0.5];
+        let wav = encode_wav_stereo(&left, &right, 44100, false);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(u16::from_le_bytes([wav[20], wav[21]]), 1); // PCM
+        assert_eq!(u16::from_le_bytes([wav[22], wav[23]]), 2); // 2 channels
+        assert_eq!(u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]), 44100);
+        assert_eq!(u16::from_le_bytes([wav[32], wav[33]]), 4); // block_align = 2 * 2
+        assert_eq!(u16::from_le_bytes([wav[34], wav[35]]), 16); // bit_depth = 16
+        assert_eq!(wav.len(), 44 + 4 * 4);
+
+        // Verify deterministic TPDF dither
+        let wav_d1 = encode_wav_stereo(&left, &right, 44100, true);
+        let wav_d2 = encode_wav_stereo(&left, &right, 44100, true);
+        assert_eq!(wav_d1, wav_d2);
+    }
+
+    #[test]
+    fn test_singing_ground_truth_to_lrc_and_ass() {
+        let sgt = SingingGroundTruth {
+            duration: 3.0,
+            syllables: vec![
+                SingingNoteGroundTruth {
+                    index: 0,
+                    xmin: 0.10,
+                    beat_time: 0.15,
+                    xmax: 0.65,
+                    text: "好".to_string(),
+                    phonetic: "hao3".to_string(),
+                    midi: Some(64.0),
+                    f0_hz: 329.63,
+                    pre_utterance_sec: 0.05,
+                    is_melisma: false,
+                    is_rest: false,
+                },
+                SingingNoteGroundTruth {
+                    index: 1,
+                    xmin: 0.65,
+                    beat_time: 0.65,
+                    xmax: 1.15,
+                    text: "-".to_string(),
+                    phonetic: "hao3".to_string(),
+                    midi: Some(67.0),
+                    f0_hz: 392.0,
+                    pre_utterance_sec: 0.0,
+                    is_melisma: true,
+                    is_rest: false,
+                },
+                SingingNoteGroundTruth {
+                    index: 2,
+                    xmin: 1.15,
+                    beat_time: 1.15,
+                    xmax: 1.65,
+                    text: "花".to_string(),
+                    phonetic: "hua1".to_string(),
+                    midi: Some(69.0),
+                    f0_hz: 440.0,
+                    pre_utterance_sec: 0.0,
+                    is_melisma: false,
+                    is_rest: false,
+                },
+                SingingNoteGroundTruth {
+                    index: 3,
+                    xmin: 1.65,
+                    beat_time: 1.65,
+                    xmax: 2.20,
+                    text: "breath".to_string(),
+                    phonetic: String::new(),
+                    midi: None,
+                    f0_hz: 0.0,
+                    pre_utterance_sec: 0.0,
+                    is_melisma: false,
+                    is_rest: true,
+                },
+                SingingNoteGroundTruth {
+                    index: 4,
+                    xmin: 2.20,
+                    beat_time: 2.20,
+                    xmax: 2.80,
+                    text: "star".to_string(),
+                    phonetic: "stɑɹ".to_string(),
+                    midi: Some(67.0),
+                    f0_hz: 392.0,
+                    pre_utterance_sec: 0.0,
+                    is_melisma: false,
+                    is_rest: false,
+                },
+            ],
+            phones: vec![],
+            events: vec![],
+        };
+
+        let lrc_std = singing_ground_truth_to_lrc(
+            &sgt,
+            Some(&LrcExportOptions {
+                title: Some("Jasmine".to_string()),
+                artist: Some("Klatt".to_string()),
+                enhanced_word_tags: false,
+                line_gap_sec: 0.45,
+            }),
+        );
+        assert!(lrc_std.contains("[ti:Jasmine]"));
+        assert!(lrc_std.contains("[ar:Klatt]"));
+        assert!(lrc_std.contains("[00:00.15]好花"));
+        assert!(lrc_std.contains("[00:02.20]star"));
+
+        let lrc_enh = singing_ground_truth_to_lrc(
+            &sgt,
+            Some(&LrcExportOptions {
+                enhanced_word_tags: true,
+                ..Default::default()
+            }),
+        );
+        assert!(lrc_enh.contains("[00:00.15] <00:00.15>好<00:01.15>花<00:01.65>"));
+
+        let ass = singing_ground_truth_to_ass(
+            &sgt,
+            Some(&AssExportOptions {
+                title: Some("Jasmine".to_string()),
+                font_name: Some("Arial".to_string()),
+                font_size: Some(60),
+                line_gap_sec: 0.45,
+            }),
+        );
+        assert!(ass.contains("[Script Info]"));
+        assert!(ass.contains("Title: Jasmine"));
+        assert!(ass.contains("[V4+ Styles]"));
+        assert!(ass.contains("Style: Default,Arial,60,"));
+        assert!(ass.contains("[Events]"));
+        assert!(ass.contains("Dialogue: 0,0:00:00.15,0:00:01.65,Default,,0,0,0,karaoke,{\\k100}好{\\k50}花"));
+        assert!(ass.contains("Dialogue: 0,0:00:02.20,0:00:02.80,Default,,0,0,0,karaoke,{\\k60}star"));
+    }
 }

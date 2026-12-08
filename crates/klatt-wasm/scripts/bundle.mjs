@@ -106,7 +106,7 @@ function transformGlueToSyncSingleFileEsm(rawGlueJs, wasmBase64) {
 
   const headerBanner = [
     '/**',
-    ' * klatt-lf-synth v0.6.8 — Single-File Zero-Dependency Synchronous WebAssembly Bundle',
+    ' * klatt-lf-synth v0.7.0 — Single-File Zero-Dependency Synchronous WebAssembly Bundle',
     ' *',
     ' * Powered by unified pure-Rust klatt-core (4x-oversampled Fant LF glottal source,',
     ' * normal-form Klatt vocal tract, Mandarin/Japanese/English/Universal Tonal IPA frontends,',

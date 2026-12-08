@@ -471,7 +471,11 @@ pub fn generate_glottal_source_with_ext(
     let mut rd_has_cached_spare = false;
     let mut rd_spare_gauss = 0.0;
 
-    let av_lp_c = biquad_coeffs_lpf(2.5, sr_f, std::f64::consts::FRAC_1_SQRT_2);
+    let av_lp_c = biquad_coeffs_lpf(
+        if is_singing { 0.85 } else { 2.5 },
+        sr_f,
+        std::f64::consts::FRAC_1_SQRT_2,
+    );
     let mut av_slow_z1 = 0.0_f64;
     let mut av_slow_z2 = 0.0_f64;
 
@@ -544,16 +548,31 @@ pub fn generate_glottal_source_with_ext(
         let mut cycle_pitch_mul = 1.0 + micro_jitter;
         let mut amp_creak = 1.0;
 
-        let effort_firm = if av > 0.82 {
-            -0.036 * clamp((av - 0.82) / 0.15, 0.0, 1.0)
+        let (effort_firm, tail_soften) = if is_singing {
+            // Smooth C1 effort curve without an av=0.82 threshold kink and with a vibrato-safe
+            // decrescendo deadband so 5-6 Hz AM vibrato never rectifies into metallic shimmer.
+            let u_e = clamp((av - 0.65) / 0.40, 0.0, 1.0);
+            let ef = -0.028 * u_e * u_e * (3.0 - 2.0 * u_e);
+            let decrescendo = clamp((av_slow_cur - av - 0.065) / 0.16, 0.0, 1.0);
+            let ts = if av < 0.78 {
+                0.032 * decrescendo + 0.014 * clamp((0.72 - av) / 0.28, 0.0, 1.0) * decrescendo
+            } else {
+                0.0
+            };
+            (ef, ts)
         } else {
-            0.0
-        };
-        let decrescendo = clamp((av_slow_cur - av - 0.012) / 0.13, 0.0, 1.0);
-        let tail_soften = if av < 0.82 {
-            0.038 * decrescendo + 0.016 * clamp((0.75 - av) / 0.28, 0.0, 1.0) * decrescendo
-        } else {
-            0.0
+            let ef = if av > 0.82 {
+                -0.036 * clamp((av - 0.82) / 0.15, 0.0, 1.0)
+            } else {
+                0.0
+            };
+            let decrescendo = clamp((av_slow_cur - av - 0.012) / 0.13, 0.0, 1.0);
+            let ts = if av < 0.82 {
+                0.038 * decrescendo + 0.016 * clamp((0.75 - av) / 0.28, 0.0, 1.0) * decrescendo
+            } else {
+                0.0
+            };
+            (ef, ts)
         };
         let sustain_soften = if voiced_dur_sec > 0.085 {
             0.012 * ((voiced_dur_sec - 0.085) / 0.12).min(1.0)
@@ -561,7 +580,14 @@ pub fn generate_glottal_source_with_ext(
             0.0
         };
 
-        let bass_closure = -0.18 * clamp((205.0 - safe_f0_ref) / 85.0, 0.0, 1.25);
+        let bass_closure = if is_singing {
+            // Track instantaneous F0 so wide-range songs only firm glottal closure on actual
+            // low-chest notes rather than across high falsetto passages.
+            let f0_inst_ref = clamp(f0_arr[base_idx], 36.0, 1480.0);
+            -0.10 * clamp((190.0 - f0_inst_ref) / 85.0, 0.0, 1.15)
+        } else {
+            -0.18 * clamp((205.0 - safe_f0_ref) / 85.0, 0.0, 1.25)
+        };
 
         let mut rd_eff = rd_base
             + effort_firm
@@ -623,8 +649,15 @@ pub fn generate_glottal_source_with_ext(
         *cur_rd_f = ((rd_eff - LF_RD_MIN) / (LF_RD_MAX - LF_RD_MIN)) * (LF_RD_STEPS as f64);
         *cur_cycle_pitch_mul = cycle_pitch_mul;
 
-        let f0_min_hz = if creak > 0.02 { 30.0 } else { 48.0 };
-        let f0_approx = clamp(f0_arr[base_idx] * cycle_pitch_mul, f0_min_hz, 1180.0);
+        let f0_min_hz = if creak > 0.02 {
+            30.0
+        } else if is_singing {
+            36.0
+        } else {
+            48.0
+        };
+        let f0_max_hz = if is_singing { 1480.0 } else { 1180.0 };
+        let f0_approx = clamp(f0_arr[base_idx] * cycle_pitch_mul, f0_min_hz, f0_max_hz);
         *cur_amp_scale = amp_creak
             * (1.0 + shimmer)
             * (f0_approx / safe_f0_ref).powf(0.21)
@@ -822,11 +855,17 @@ pub fn generate_glottal_source_with_ext(
                             .map_or(false, |v| v > 0.02)
                         {
                             30.0
+                        } else if is_singing {
+                            36.0
                         } else {
                             48.0
                         };
-                        let f0_inst =
-                            clamp(f0_base * cur_cycle_pitch_mul * flutter_mul, f0_min_sub, 1180.0);
+                        let f0_max_sub = if is_singing { 1480.0 } else { 1180.0 };
+                        let f0_inst = clamp(
+                            f0_base * cur_cycle_pitch_mul * flutter_mul,
+                            f0_min_sub,
+                            f0_max_sub,
+                        );
                         phase += f0_inst * inv_sr_os;
 
                         if phase >= 1.0 {

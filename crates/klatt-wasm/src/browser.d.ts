@@ -1,17 +1,23 @@
 /**
- * klatt-lf-synth v0.6.8 — Browser WebAudio Playback Runtime & Async Synthesis Declarations
+ * klatt-lf-synth v0.7.0 — Browser WebAudio Playback Runtime & Async Synthesis Declarations
  */
 
 export * from './index.js';
 
 import type {
+  AutoDoubleTrackOptions,
+  ChoirPart,
+  EnsembleOptions,
   IpaCompileOverrides,
   MultilingualCompileInput,
   MultilingualCompileOverrides,
   PhoneticsLanguage,
   SingOptions,
   SingResult,
+  SingToWavOptions,
+  SingToWavResult,
   SingingScoreInput,
+  StereoSingResult,
   SynthesizeIpaOptions,
   SynthesizeIpaResult,
   SynthesizeOptions,
@@ -22,6 +28,8 @@ import type {
 export type AsyncSynthesisResult = SynthesizeResult;
 export type AsyncIpaSynthesisResult = SynthesizeIpaResult;
 export type AsyncSingResult = SingResult;
+export type AsyncSingToWavResult = SingToWavResult;
+export type AsyncStereoSingResult = StereoSingResult;
 
 /** Whether WebAudio playback is currently active. */
 export declare function isPlaying(): boolean;
@@ -94,3 +102,29 @@ export declare function singAsync(
   overrides?: SingOptions | null,
   options?: SynthesizePlanOptions | null
 ): Promise<AsyncSingResult>;
+
+/**
+ * Compile, synthesize, and export RIFF WAVE + Praat `.TextGrid` + `.tsv` for a singing score asynchronously.
+ */
+export declare function singToWavAsync(
+  score: SingingScoreInput,
+  overrides?: SingToWavOptions | null,
+  options?: SynthesizePlanOptions | null
+): Promise<AsyncSingToWavResult>;
+
+/**
+ * Synthesize a multi-part stereo choir / harmony ensemble asynchronously.
+ */
+export declare function singEnsembleAsync(
+  parts: readonly ChoirPart[],
+  options?: EnsembleOptions | null
+): Promise<AsyncStereoSingResult>;
+
+/**
+ * Synthesize a lead singing score with stereo Auto-Double-Tracking (ADT) asynchronously.
+ */
+export declare function singAutoDoubleTrackAsync(
+  score: SingingScoreInput,
+  baseOptions?: SingOptions | null,
+  adtOptions?: AutoDoubleTrackOptions | null
+): Promise<AsyncStereoSingResult>;

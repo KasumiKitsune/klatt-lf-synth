@@ -77,13 +77,13 @@ impl fmt::Display for PhoneticsVoice {
 impl FromStr for PhoneticsVoice {
     type Err = ();
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.trim() {
+        match s.trim().to_ascii_lowercase().as_str() {
             "female" => Ok(PhoneticsVoice::Female),
-            "female_warm" => Ok(PhoneticsVoice::FemaleWarm),
-            "female_bright" => Ok(PhoneticsVoice::FemaleBright),
+            "female_warm" | "female-warm" => Ok(PhoneticsVoice::FemaleWarm),
+            "female_bright" | "female-bright" => Ok(PhoneticsVoice::FemaleBright),
             "male" => Ok(PhoneticsVoice::Male),
-            "male_bright" => Ok(PhoneticsVoice::MaleBright),
-            "male_deep" => Ok(PhoneticsVoice::MaleDeep),
+            "male_bright" | "male-bright" => Ok(PhoneticsVoice::MaleBright),
+            "male_deep" | "male-deep" => Ok(PhoneticsVoice::MaleDeep),
             _ => Err(()),
         }
     }
@@ -223,4 +223,18 @@ pub fn resolve_voice_profile_str(voice: Option<&str>) -> &'static VoiceProfile {
 
 pub fn resolve_voice_gender(voice: PhoneticsVoice) -> VoiceGender {
     resolve_voice_profile(voice).gender
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_phonetics_voice_case_insensitive_from_str() {
+        assert_eq!("Female".parse::<PhoneticsVoice>(), Ok(PhoneticsVoice::Female));
+        assert_eq!("MALE_BRIGHT".parse::<PhoneticsVoice>(), Ok(PhoneticsVoice::MaleBright));
+        assert_eq!("female-warm".parse::<PhoneticsVoice>(), Ok(PhoneticsVoice::FemaleWarm));
+        assert_eq!("  Male_Deep ".parse::<PhoneticsVoice>(), Ok(PhoneticsVoice::MaleDeep));
+        assert!("unknown".parse::<PhoneticsVoice>().is_err());
+    }
 }

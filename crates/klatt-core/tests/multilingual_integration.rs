@@ -369,3 +369,62 @@ fn test_p1_embedded_japanese_jpreprocess_end_to_end() {
         assert!(res.pcm.iter().all(|s| s.is_finite()), "{sent:?}: non-finite PCM");
     }
 }
+
+#[test]
+fn test_v070_japanese_singing_kanji_ha_not_rewritten_and_tempo_midi_sync() {
+    // 1) Regression: `愛しい君と 花も月も` and `赤き絹 花飾り` MUST sing `ha-na`, never `wa-na`
+    let sabi = klatt_core::preview_japanese_singing_moras("愛しい 君 と 花 も 月 も");
+    assert_eq!(sabi[3].surface, "花");
+    assert_eq!(
+        sabi[3].moras_romaji.first().map(String::as_str),
+        Some("ha"),
+        "花 in 愛しい君と 花も月も must start with 'ha', got {:?}",
+        sabi[3]
+    );
+
+    let kaza = klatt_core::preview_japanese_singing_moras("赤き 絹 花飾り");
+    assert_eq!(
+        kaza[2].moras_romaji.first().map(String::as_str),
+        Some("ha"),
+        "花飾り in 赤き絹 花飾り must start with 'ha', got {:?}",
+        kaza[2]
+    );
+
+    // 2) Genuine particles `名は一番` (`wa`) and `大路へ` (`e`) MUST still resolve
+    let na_wa = klatt_core::preview_japanese_singing_moras("名 は 一番");
+    assert_eq!(na_wa[1].moras_romaji, vec!["wa"]);
+    assert_eq!(na_wa[2].slot_count, 4); // い・ち・ば・ん
+    assert_eq!(na_wa[2].plus_slots_needed, 3);
+
+    let oji_e = klatt_core::preview_japanese_singing_moras("大路 へ");
+    assert_eq!(oji_e[1].moras_romaji, vec!["e"]);
+
+    // 3) TempoMapResolver::to_midi_tempo_events locks 138->94 BPM linear ritardando to < 0.1 ms
+    let events = [
+        klatt_core::TempoEvent {
+            beat: 0.0,
+            bpm: 138.0,
+            curve: klatt_core::TempoCurve::Step,
+        },
+        klatt_core::TempoEvent {
+            beat: 8.0,
+            bpm: 138.0,
+            curve: klatt_core::TempoCurve::Linear,
+        },
+        klatt_core::TempoEvent {
+            beat: 20.0,
+            bpm: 94.0,
+            curve: klatt_core::TempoCurve::Step,
+        },
+    ];
+    let tm = klatt_core::TempoMapResolver::new(138.0, Some(&events));
+    let midi_evs = tm.to_midi_tempo_events(24.0, 4);
+    let mut midi_sec = 0.0_f64;
+    for w in midi_evs.windows(2) {
+        midi_sec += (w[1].0 - w[0].0) * (w[0].1 as f64) * 1e-6;
+    }
+    if let Some(&(last_b, last_us)) = midi_evs.last() {
+        midi_sec += (24.0 - last_b) * (last_us as f64) * 1e-6;
+    }
+    assert!((midi_sec - tm.beat_to_sec(24.0)).abs() < 1e-4);
+}

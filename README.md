@@ -1,9 +1,9 @@
-# klatt-lf-synth (v0.6.8)
+# klatt-lf-synth (v0.7.0)
 
 **Zero-Dependency Physical Vocal-Tract Speech & Singing Synthesizer — Unified Pure-Rust Monorepo for Python (PyPI) & JavaScript/TypeScript (npm/WASM)**  
 **零第三方依赖物理声道语音与歌唱合成器 —— 纯 Rust 统一单仓驱动 Python 零拷贝原生扩展与 JS/TS 单文件同步 WebAssembly 包**
 
-[![Version](https://img.shields.io/badge/version-0.6.8-blue.svg)](./Cargo.toml)
+[![Version](https://img.shields.io/badge/version-0.7.0-blue.svg)](./Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![Python: 3.11+ abi3](https://img.shields.io/badge/Python-3.11%2B%20abi3-3776AB.svg)](./crates/klatt-py)
 [![JavaScript: Single-File Sync ESM](https://img.shields.io/badge/ESM-Zero--Dep%20Sync%20WASM-F7DF1E.svg)](./crates/klatt-wasm)
@@ -12,7 +12,7 @@
 
 ## English
 
-`klatt-lf-synth` v0.6.8 unifies the entire physical vocal-tract speech and singing synthesis stack into a **single zero-third-party-dependency Rust workspace (`klatt-core`)**, simultaneously targeting:
+`klatt-lf-synth` v0.7.0 unifies the entire physical vocal-tract speech and singing synthesis stack into a **single zero-third-party-dependency Rust workspace (`klatt-core`)**, simultaneously targeting:
 
 1. **Python (`pip install klatt-lf-synth` — `crates/klatt-py`)**: Prebuilt `abi3-py311` native Wheel with **zero `Requires-Dist` runtime dependencies**, **GIL-free multi-threaded synthesis**, and a **PEP 3118 zero-copy `AudioSamples` buffer** (`memoryview(res.pcm)` in the standard library and zero-copy `np.asarray(res.pcm)` in NumPy sharing the exact same memory address).
 2. **JavaScript / TypeScript (`npm install klatt-lf-synth` — `crates/klatt-wasm`)**: **Zero-dependency single-file synchronous ESM (`dist/index.js` + `dist/index.d.ts`)** with Base64-inlined `wasm-opt -Oz` WebAssembly and lazy `initSync()` initialization—no `await init()`, no bundler WASM plugins, and native `Float32Array` PCM + `Uint8Array` WAV outputs across Node.js, Browsers, Vite, Next.js, Deno, and Bun.
@@ -70,7 +70,7 @@ Unlike black-box neural TTS/SVS models whose frame alignments must be estimated 
 | `crates/klatt-japanese` | Kana/Romaji/Tokyo-Kanji parser, 4-way moraic nasal `ん` assimilation, geminate `っ`, `~21 ms` alveolar tap `[ɾ]`, labiodental `[v]`, high-vowel devoicing (`[i̥, ɯ̥]`), and critically damped Fujisaki pitch-accent contours. |
 | `crates/klatt-english` | 1,249-word American English lexicon + morphological G2P fallback, direct ARPAbet & `/IPA/` pass-through, cross-word C+V linking & alveolar flapping (`[ɾ]`), 4-way stop release/unreleased rules, and Pierrehumbert/ToBI prosody. |
 | `crates/klatt-ipa` | Universal Tonal IPA & X-SAMPA direct frontend supporting 36 vowels, 74 consonants, 4-way laryngeal VOT (`[p, pʰ, b, bʱ]`), Cantonese/Wu/Min unreleased checked codas (`[-p̚, -t̚, -k̚, -ʔ]`), Sinological extensions (`ɿ, ʅ, ʮ, ʯ`), SSP+MOP syllabification, and causal 2nd-order qTA 5-level Chao tone contours. |
-| `crates/klatt-singing` | Multilingual (`zh` / `ja` / `en` / `ipa`) physical Singing Voice Synthesis: Slash-DSL, Jianpu (`@key`), MML, and JSON `VocalScore` parsers; P-Center consonant pre-utterance; Saitou 2nd-order F0 & AM-FM vibrato; Cantor Digitalis open-jaw $F_1 \ge F_0 + 38\text{ Hz}$ tracking; Mandarin *yī zì xíng qiāng* (`ornamental`) & melisma coda deferral; 11 public-domain presets. |
+| `crates/klatt-singing` | Multilingual (`zh` / `ja` / `en` / `ipa`) physical Singing Voice Synthesis: Slash-DSL, Jianpu (`@key`), MML, JSON `VocalScore`, and SMF MIDI (`import_midi_vocal`) parsers; 8 vocal styles (`pop`, `ballad`, `classical`, `anime`, `opera`, `breathy_ballad`, `rock_belt`, `choir`); continuous `VocalAutomation` lanes & `TempoCurve::Linear` `@rit`/`@accel`; inline pitch ornaments (`[shakuri]`, `[kobushi]`, `[falloff]`, `[doit]`, `(F4)G4/1`, `E4-30c/1`); stereo `sing_ensemble` & `sing_auto_double_track`; enhanced `.lrc` & `.ass` karaoke export; 11 public-domain presets. |
 | `crates/klatt-core` | Unified facade combining automatic language detection, cross-language + inline `/IPA/` code-switching trajectory stitching, speaker `VoicePrint` adaptation, and one-call speech/IPA/singing synthesis. |
 | `crates/klatt-py` | PyO3 `abi3-py311` Python extension exposing `AudioSamples` (PEP 3118 zero-copy buffer), `speak`, `sing`, `extract_voice_print`, and complete `.pyi` type stubs with zero external Python dependencies. |
 | `crates/klatt-wasm` | `wasm-bindgen` + Binaryen `wasm-opt -Oz` single-file synchronous ESM npm package (`dist/index.js` + `dist/index.d.ts`). |
@@ -186,18 +186,81 @@ const cloned = speak('Cloned speaker vocal tract and mucosal residual.', {
 });
 ```
 
-### Singing Score DSL Quick Reference
+### Singing Score DSL Quick Reference & AI Cheat Sheet (v0.7.0)
 
 | Directive / Token | Example | Description |
 | :--- | :--- | :--- |
-| `@bpm` | `@bpm 88` (`20..320`) | Tempo in beats per minute (default `92`). |
-| `@lang` | `zh` \| `ja` \| `en` \| `ipa` \| `auto` | Lyric language or automatic script/lexicon detection. |
+| `@bpm` / `@rit` / `@accel` | `@bpm 138`, `@rit 138->94 /4`, `@accel 90->130 /4` | Base tempo or analytic `TempoCurve::Linear` ramp over `/beats` (exact $\Delta t = 60\Delta b \ln(b_2/b_1)/(b_2-b_1)$). |
+| `@lang` | `zh` \| `ja` \| `en` \| `ipa` \| `auto` | Lyric language (supports per-note `[lang=zh]` / `[lang=en]` code-switching). |
 | `@voice` | `female` \| `female_warm` \| `female_bright` \| `male` \| `male_bright` \| `male_deep` | Select one of the 6 physiological vocal-tract & register profiles. |
-| `@style` | `pop` \| `ballad` \| `classical` | Singing resonance, dynamics arch, and vibrato depth preset. |
-| `@key` | `@key D4`, `@key Eb3`, `@key F4` | Tonic reference pitch (`1 = Do`) for Jianpu scale degrees (`1..7`). |
-| `@tonemode` | `neutral` \| `ornamental` | Mandarin melody mode (`neutral` pure melody vs. `ornamental` *yī zì xíng qiāng* grace scoop). |
+| `@style` | `pop` \| `ballad` \| `classical` \| `anime` \| `opera` \| `breathy_ballad` \| `rock_belt` \| `choir` | All 8 singing styles (`opera` enables 3-formant Singer's Formant Cluster up to `A5`; `rock_belt` enables pressed chest-mix). |
+| `@key` / `@tonemode` | `@key D4`, `@tonemode ornamental` | Jianpu tonic (`1 = Do`) and Mandarin melody mode (`neutral` vs. `ornamental` *yī zì xíng qiāng*). |
+| `@leadsilence` / `@tailsilence` | `@leadsilence 0 @tailsilence 0.15` | Beat-locked rendering from sample 0 (`0.0` lead silence) for DAW/orchestra sync. |
 | `Pitch/Beats Lyric` | `G4/1.5 star`, `5,/1 红`, `1'/0.5 丽` | Scientific pitch or Jianpu degree (`'` octave up, `,` octave down) + beat duration + lyric. |
-| `+` / `-` / `0/0.5 br` | `C4/1 Twinkle C4/1 +`, `5/1 莉 6/0.5 -` | `+` English multi-syllable continuation; `-` melisma vowel tie; `0/0.5 br` or `换气` inhalation breath. |
+| Inline Pitch Ornaments | `(F4)G4/1 さ`, `E4-30c/1 く`, `G4/1[shakuri]`, `A4/1[kobushi,falloff]`, `C5/1[doit,bend=-25]` | Leading `(GracePitch)` grace note, trailing `±NNc` blue-note bend, and bracketed `[shakuri]`, `[scoop]`, `[kobushi]`, `[falloff]`, `[doit]`, `[bend=-30]`. |
+| Per-Note Expression Attrs | `G4/1[dyn=0.92,lang=zh,register=belt,breathiness=0.15,tension=0.25,growl=0.22]` | Inline per-note overrides: `dyn`, `lang`, `register` (`chest`/`mix`/`head`/`falsetto`/`belt`), `breathiness`, `tension`, `growl`, `portamento`/`~`, `legato`/`staccato`, `sigh`/`^`. |
+| `+` / `-` / `0/0.5 br` | `C4/1 Twinkle C4/1 +`, `5/1 花 6/0.5 +`, `5/1 莉 6/0.5 -` | `+` multi-syllable/multi-mora continuation (English & Japanese Kanji); `-` melisma vowel tie; `0/0.5 br` inhalation breath. |
+
+#### Critical Sign Convention: `tension` vs `rd_bias`
+
+> **Do NOT flip these signs!** `tension` and `rd_bias` have **opposite** sign directions:
+
+| Parameter | Range | Pressed / Belted / Bright | Relaxed / Soft / Breathy | Safe Production Guidance |
+| :--- | :--- | :--- | :--- | :--- |
+| **`tension`** (`SingingNote` / `VocalAutomation` / `[tension=...]`) | `[-1.0, +1.0]` | **`> 0`** (e.g. `+0.16..+0.30` for `rock_belt`) | **`< 0`** (e.g. `-0.18` for `breathy_ballad`) | Combine with `growl` (`0.15..0.35`) for musical rock grit without tearing. |
+| **`rd_bias`** (`VocalScore` / `SingOptions`) | global LF `Rd` offset | **`< 0`** (e.g. `-0.02` bright belt) | **`> 0`** (e.g. `+0.04..+0.05` intimate ballad) | Keep within **`[-0.03, +0.05]`**; values `< -0.10` risk metallic squeezing. |
+
+#### v0.7.0 Power Features Copy-Paste Cheat Sheet (Python & Rust)
+
+```python
+import klatt_lf_synth as klatt
+
+# 1) Inline ornaments + @rit tempo ramp + per-note expression in DSL
+score = klatt.parse_singing_dsl("""
+@bpm 138 @lang ja @voice female_bright @style rock_belt @key D4 @leadsilence 0
+(F#4)G4/0.5[shakuri,tension=0.25,growl=0.22] 誰  A4/0.5 +  B4/1[kobushi] がため
+@rit 138->94 /4
+A4/2[falloff] 夜  G4/2 へ
+""")
+
+# 2) Continuous VocalAutomation (Cubic Messa di voce, breathiness, tension, growl)
+score["automation"] = {
+    "dynamics": {"points": [
+        {"beat": 0.0, "value": 0.55, "interp": "cubic"},
+        {"beat": 2.0, "value": 1.00, "interp": "cubic"},
+        {"beat": 4.0, "value": 0.62, "interp": "cubic"},
+    ]},
+    "tension": {"points": [{"beat": 0.0, "value": 0.25}]},   # >0 = pressed/belted!
+    "growl": {"points": [{"beat": 1.0, "value": 0.26}, {"beat": 2.0, "value": 0.0}]},
+}
+
+# 3) Stereo Auto-Double-Track (ADT), Multi-Voice Ensemble, MIDI Import & LRC/ASS Karaoke
+adt = klatt.sing_auto_double_track(score, sample_rate=44100, copies=2, spread_pan=0.62, detune_cents=7.0)
+stereo_wav = klatt.encode_wav_stereo(adt.pcm_left, adt.pcm_right, sample_rate=44100)
+
+choir = klatt.sing_ensemble([
+    {"score": score, "voice": "female_bright", "style": "choir", "pan": -0.55, "gainDb": -3.0},
+    {"score": score, "voice": "male",          "style": "choir", "pan": +0.55, "gainDb": -4.0},
+], sample_rate=44100)
+
+midi_score = klatt.import_midi_vocal(open("vocal.mid", "rb").read(), default_lang="ja", default_style="opera")
+solo = klatt.sing(score, sample_rate=44100, noise_floor_db=None)
+lrc = klatt.singing_ground_truth_to_lrc(solo.ground_truth, title="Song", enhanced_word_tags=True)
+ass = klatt.singing_ground_truth_to_ass(solo.ground_truth, title="Song")
+```
+
+```rust
+// Rust API reminders (klatt-core / klatt-singing):
+// 1) `parse_singing_dsl` takes 3 args: `parse_singing_dsl(&dsl, None, None)?`
+// 2) Inspect Japanese Kanji mora counts & particle resolution ahead of synthesis:
+let preview = klatt_core::preview_japanese_singing_moras("愛しい 君 と 花 も 月 も");
+//    -> preview[3] = 花 { moras_romaji: ["ha", "na"], slot_count: 2, plus_slots_needed: 1 }
+// 3) Sync external MIDI/FluidSynth tracks to TempoCurve::Linear `@rit`/`@accel` with 0.0 ms drift:
+let tm = klatt_core::TempoMapResolver::new(138.0, score.tempo_map.as_deref());
+let midi_tempo_events: Vec<(f64, u32)> = tm.to_midi_tempo_events(total_beats, 4);
+// 4) Optional NLP features for production Kanji / Hanzi / English accuracy:
+//    cargo test -p klatt-core --features "ja-jpreprocess-embedded,zh-jieba,en-cmudict-full" --release
+```
 
 ### Building & Testing from Source
 
@@ -224,7 +287,7 @@ npm test        # runs node --test ./test/*.test.mjs
 
 ## 中文说明
 
-`klatt-lf-synth` v0.6.8 将完整的物理声道语音与歌唱合成技术栈统一重构为**单一零第三方依赖的纯 Rust 工作区（`klatt-core`）**，一套核心代码同时编译交付两大生态：
+`klatt-lf-synth` v0.7.0 将完整的物理声道语音与歌唱合成技术栈统一重构为**单一零第三方依赖的纯 Rust 工作区（`klatt-core`）**，一套核心代码同时编译交付两大生态：
 
 1. **Python 原生包（`pip install klatt-lf-synth` —— `crates/klatt-py`）**：基于 PyO3 `abi3-py311` 构建的**零外部依赖（零 `Requires-Dist`）**预编译 Wheel，内置 **PEP 3118 零拷贝 `AudioSamples` 缓冲协议**（标准库 `memoryview(res.pcm)` 即开即用，安装 NumPy 时 `np.asarray(res.pcm)` 直接零拷贝共享同一块 Rust 内存地址），并在合成期间完全释放 GIL 支持 Python 多线程真并发渲染。
 2. **JavaScript / TypeScript 单文件包（`npm install klatt-lf-synth` —— `crates/klatt-wasm`）**：基于 `wasm-bindgen` + Binaryen `wasm-opt -Oz` 瘦身并将 `.wasm` Base64 内联封装的**零依赖单文件同步 ESM（`dist/index.js` + `dist/index.d.ts`）**。内部通过懒加载 `ensureInit()` 自动执行 `initSync()`，在 Node.js、浏览器、Vite、Next.js、Deno 与 Bun 中**无需任何 `await init()`、无需任何打包器 WASM 插件**，一行 `import { speak, sing } from 'klatt-lf-synth'` 即可同步返回原生 `Float32Array` 波形与 `Uint8Array` WAV 字节流。
@@ -241,7 +304,7 @@ npm test        # runs node --test ./test/*.test.mjs
 | `crates/klatt-japanese` | 平片假名/罗马音/高频汉字音调解析、拨音 `ん` 四路逆向同化、促音 `っ`、`~21 ms` 齿龈闪音 `[ɾ]`、唇齿浊擦音 `[v]`、高元音无声化及二阶临界阻尼 Fujisaki 连续音调模型。 |
 | `crates/klatt-english` | `1,249` 词美式英语发音词典 + 词缀形态学 G2P 回退、ARPAbet 与 `/IPA/` 直通、自然空格跨词连读与齿龈闪音、塞音辅音前失爆/句末微释气及 Pierrehumbert 呼吸语调。 |
 | `crates/klatt-ipa` | 通用带声调 IPA 与 X-SAMPA 直驱前端：覆盖 `36` 元音、`74` 辅音、塞音四路 VOT（`[p, pʰ, b, bʱ]`）、粤闽吴入声唯闭促尾（`[-p̚, -t̚, -k̚, -ʔ]`）、汉学音标扩展（`ɿ, ʅ, ʮ, ʯ`）、最大声母分音节与因果二阶 qTA 任意五度声调曲线。 |
-| `crates/klatt-singing` | 中/日/英/通用 IPA 物理歌唱合成引擎：支持紧凑斜杠谱、简谱（`@key`）、MML 与 JSON `VocalScore`；P-Center 辅音拍前预发声；Saitou 二阶音高弹簧阻尼与渐进颤音；女高/男高音开颌 $F_1 \ge F_0 + 38\text{ Hz}$ 共鸣追踪；中文**依字行腔**润腔与一字多音延迟归韵；内置 11 首公有领域三语曲谱预设。 |
+| `crates/klatt-singing` | 中/日/英/通用 IPA 物理歌唱合成引擎：支持斜杠谱、简谱（`@key`）、MML、JSON `VocalScore` 与 SMF MIDI（`import_midi_vocal`）；8 种唱法（`pop`/`ballad`/`classical`/`anime`/`opera`/`breathy_ballad`/`rock_belt`/`choir`）；连续自动化通道 `VocalAutomation` 与线性渐慢/渐快 `@rit`/`@accel`；行内装饰音（`[shakuri]`/`[kobushi]`/`[falloff]`/`[doit]`/`(F4)G4/1`/`E4-30c/1`）；立体声 `sing_ensemble` 与 `sing_auto_double_track`；增强 `.lrc`/`.ass` 卡拉 OK 字幕导出；内置 11 首公有领域三语曲谱预设。 |
 | `crates/klatt-core` | 统一多语种门面：五级零回归语种检测、中英日+`/IPA/` 行内混排连续声道拼接、`VoicePrint` 自动声部适配，以及 `speak` / `synthesize_ipa` / `sing` 一站式入口。 |
 | `crates/klatt-py` | PyO3 `abi3-py311` 零依赖 Python 扩展包（含 PEP 3118 零拷贝 `AudioSamples`、GIL 释放并发合成与完整 `.pyi` 类型提示）。 |
 | `crates/klatt-wasm` | `wasm-bindgen` + `wasm-opt -Oz` Base64 内联单文件同步 ESM 包（`dist/index.js` + `dist/index.d.ts`）。 |

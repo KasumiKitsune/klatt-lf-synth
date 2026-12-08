@@ -26,7 +26,9 @@ import argparse
 import copy
 import json
 import math
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -343,6 +345,106 @@ def fit_plan_klatt_py(
     }
 
 
+def fit_plan_bridge(
+    ref_audio: np.ndarray,
+    sr: int,
+    text: str,
+    lang: str,
+    voice: str,
+    phone_label: str,
+    bridge_exe: Path,
+    method: str = "powell",
+    max_iter: int = 25,
+) -> Dict[str, Any]:
+    """Closed-loop AbS driving a persistent Rust `klatt_dsp::synthesize_from_plan` bridge binary."""
+    with tempfile.TemporaryDirectory(prefix="klatt_abs_") as td:
+        tmp_f32 = Path(td) / "pcm.f32"
+        proc = subprocess.Popen(
+            [str(bridge_exe)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+        )
+        assert proc.stdin is not None and proc.stdout is not None
+
+        def rpc(req: Dict[str, Any]) -> Dict[str, Any]:
+            proc.stdin.write(json.dumps(req, ensure_ascii=False) + "\n")
+            proc.stdin.flush()
+            line = proc.stdout.readline()
+            if not line:
+                raise RuntimeError("klatt-abs-bridge terminated unexpectedly")
+            resp = json.loads(line)
+            if not resp.get("ok"):
+                raise RuntimeError(f"klatt-abs-bridge error: {resp.get('error')}")
+            return resp
+
+        try:
+            comp = rpc({"cmd": "compile", "text": text, "lang": lang, "voice": voice})
+            base_plan = comp["plan"]
+            x0 = np.array([1.0, 1.0, 1.0, 0.0], dtype=np.float64)
+            bounds = [(0.86, 1.14), (0.86, 1.14), (0.90, 1.10), (-4.0, 4.0)]
+            eval_count = 0
+
+            def render_plan(x: np.ndarray) -> np.ndarray:
+                plan = copy.deepcopy(base_plan)
+                for k in plan.get("knots", []):
+                    if k.get("f1") is not None:
+                        k["f1"] = float(k["f1"]) * float(x[0])
+                    if k.get("f2") is not None:
+                        k["f2"] = float(k["f2"]) * float(x[1])
+                    if k.get("f3") is not None:
+                        k["f3"] = float(k["f3"]) * float(x[2])
+                    if k.get("tiltDb") is not None:
+                        k["tiltDb"] = float(k["tiltDb"]) + float(x[3])
+                rpc({"cmd": "synth_plan", "plan": plan, "sample_rate": sr, "out_f32": str(tmp_f32)})
+                return np.fromfile(str(tmp_f32), dtype="<f4").astype(np.float64)
+
+            def objective(x: np.ndarray) -> float:
+                nonlocal eval_count
+                eval_count += 1
+                cand = render_plan(x)
+                mel = multi_res_log_mel_loss(ref_audio, cand, sr, fft_sizes=(256, 512, 1024))
+                reg = 0.5 * float(np.sum((x[:3] - 1.0) ** 2))
+                return float(mel["total"] + reg)
+
+            loss_before = objective(x0)
+            res = optimize.minimize(
+                objective,
+                x0,
+                method="Powell" if method != "nelder-mead" else "Nelder-Mead",
+                bounds=bounds if method != "nelder-mead" else None,
+                options={"maxiter": max_iter, "ftol": 1e-3},
+            )
+            loss_after = float(res.fun)
+        finally:
+            try:
+                proc.stdin.close()
+                proc.wait(timeout=3)
+            except Exception:
+                proc.kill()
+
+    return {
+        "backend": "klatt-dsp-bridge",
+        "phone": phone_label,
+        "text": text,
+        "lang": lang,
+        "voice": voice,
+        "evaluations": eval_count,
+        "loss_before": round(loss_before, 4),
+        "loss_after": round(loss_after, 4),
+        "loss_reduction_pct": round(100.0 * (loss_before - loss_after) / max(loss_before, 1e-9), 2),
+        "fitted_multipliers": {
+            "f1_scale": round(float(res.x[0]), 4),
+            "f2_scale": round(float(res.x[1]), 4),
+            "f3_scale": round(float(res.x[2]), 4),
+            "tilt_delta_db": round(float(res.x[3]), 2),
+        },
+    }
+
+
 def format_rust_patch_suggestion(report: Dict[str, Any]) -> str:
     """Generate a review-ready Rust `acoustic_tables.rs` snippet from fitted parameters."""
     phone = report.get("phone", "a")
@@ -389,7 +491,8 @@ def main() -> None:
     ap.add_argument("--method", default="powell", choices=["powell", "nelder-mead", "de"])
     ap.add_argument("--max-iter", type=int, default=30, help="Optimizer max iterations")
     ap.add_argument("--nasal", action="store_true", help="Also optimize nasal coupling (w_nas, fnz)")
-    ap.add_argument("--backend", default="auto", choices=["auto", "klatt-py-plan", "klatt-proxy"])
+    ap.add_argument("--backend", default="auto", choices=["auto", "klatt-dsp-bridge", "klatt-py-plan", "klatt-proxy"])
+    ap.add_argument("--bridge-exe", type=Path, default=None, help="Path to standalone Rust klatt-abs-bridge executable")
     ap.add_argument("--analysis-backend", default="auto", choices=["auto", "praat", "lpc"])
     ap.add_argument("--text", type=str, default=None, help="Utterance text when using klatt-py-plan backend")
     ap.add_argument("--lang", type=str, default="ipa")
@@ -407,9 +510,18 @@ def main() -> None:
 
     chosen_backend = args.backend
     if chosen_backend == "auto":
-        chosen_backend = "klatt-py-plan" if (HAS_KLATT_PY_PLAN and args.text) else "klatt-proxy"
+        if args.bridge_exe is not None and args.bridge_exe.exists() and args.text:
+            chosen_backend = "klatt-dsp-bridge"
+        else:
+            chosen_backend = "klatt-py-plan" if (HAS_KLATT_PY_PLAN and args.text) else "klatt-proxy"
 
-    if chosen_backend == "klatt-py-plan":
+    if chosen_backend == "klatt-dsp-bridge":
+        if not args.text or args.bridge_exe is None:
+            ap.error("--backend klatt-dsp-bridge requires --text and --bridge-exe")
+        report = fit_plan_bridge(
+            audio, sr, args.text, args.lang, args.voice, args.phone, args.bridge_exe, method=args.method, max_iter=args.max_iter
+        )
+    elif chosen_backend == "klatt-py-plan":
         if not args.text:
             ap.error("--backend klatt-py-plan requires --text")
         report = fit_plan_klatt_py(

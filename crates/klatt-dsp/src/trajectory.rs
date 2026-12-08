@@ -231,9 +231,9 @@ pub fn eval_dual_scale_track(
             let Some(lm) = lm_mask else {
                 return out;
             };
-            smooth_3_pass_into(raw_work, 0.0038 * sr, scratch_a, scratch_b, fast_work);
+            smooth_3_pass_into(raw_work, 0.0048 * sr, scratch_a, scratch_b, fast_work);
             for i in 0..num_samples {
-                let w = 0.66 * lm[i];
+                let w = 0.54 * lm[i];
                 out[i] = out[i] * (1.0 - w) + fast_work[i] * w;
             }
             out

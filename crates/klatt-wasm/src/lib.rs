@@ -12,7 +12,9 @@ use klatt_core::{
     compile_multilingual_utterance as core_compile_multilingual_utterance,
     compile_singing as core_compile_singing,
     detect_language as core_detect_language,
+    detect_singing_language as core_detect_singing_language,
     encode_wav as core_encode_wav,
+    encode_wav_stereo as core_encode_wav_stereo,
     extract_preset_display_sub as core_extract_preset_display_sub,
     extract_preset_input as core_extract_preset_input,
     extract_voice_print as core_extract_voice_print,
@@ -25,16 +27,24 @@ use klatt_core::{
     hanzi_to_pinyin as core_hanzi_to_pinyin,
     has_japanese_dict as core_has_japanese_dict,
     has_japanese_lexicon as core_has_japanese_lexicon,
+    hz_to_midi as core_hz_to_midi,
+    import_midi_vocal as core_import_midi_vocal,
     is_jpreprocess_enabled as core_is_jpreprocess_enabled,
     is_universal_ipa_string as core_is_universal_ipa_string,
     load_japanese_dict_bytes as core_load_japanese_dict_bytes,
+    midi_to_hz as core_midi_to_hz,
     normalize_language_code as core_normalize_language_code,
+    parse_pitch_str_to_midi as core_parse_pitch_str_to_midi,
     parse_singing_dsl as core_parse_singing_dsl,
     register_japanese_lexicon_map as core_register_japanese_lexicon_map,
     resolve_voice_profile as core_resolve_voice_profile,
     segment_code_switched_utterance as core_segment_code_switched_utterance,
     sing as core_sing,
+    sing_auto_double_track as core_sing_auto_double_track,
+    sing_ensemble as core_sing_ensemble,
     sing_to_wav as core_sing_to_wav,
+    singing_ground_truth_to_ass as core_singing_ground_truth_to_ass,
+    singing_ground_truth_to_lrc as core_singing_ground_truth_to_lrc,
     singing_presets as core_singing_presets,
     studio_voice_prints as core_studio_voice_prints,
     synthesize as core_synthesize,
@@ -43,11 +53,12 @@ use klatt_core::{
     synthesize_ipa_to_wav as core_synthesize_ipa_to_wav,
     synthesize_to_wav as core_synthesize_to_wav,
     xsampa_to_ipa as core_xsampa_to_ipa,
+    AssExportOptions, AutoDoubleTrackOptions, ChoirPart, EnsembleOptions,
     ExtractVoicePrintOptions, GroundTruth, GroundTruthEvent, GroundTruthPhone,
     GroundTruthSyllable, IpaCompileOverrides, IpaInputFormat, JapaneseLexiconResult,
-    MultilingualCompileOverrides,
-    PhoneticsLanguage, PhoneticsVoice, PresetLikeObject, SingOptions, SingToWavOptions,
-    SingingScoreInput, SynthesisCurves, SynthesisPlan, SynthesizeIpaOptions,
+    LrcExportOptions, MidiImportOptions, MultilingualCompileOverrides, PhoneticsLanguage,
+    PhoneticsVoice, PresetLikeObject, SingOptions, SingToWavOptions, SingingGroundTruth,
+    SingingNote, SingingScoreInput, SynthesisCurves, SynthesisPlan, SynthesizeIpaOptions,
     SynthesizeIpaToWavOptions, SynthesizeOptions, SynthesizePlanOptions, SynthesizeToWavOptions,
     TargetGuide, TextGridExportOptions, TsvExportOptions, VocalScore, VoicePrint,
     VoicePrintSetting, VoiceSliceInput, WavEncodeOptions, SUPPORTED_VOICES, VOICE_PROFILES,
@@ -91,6 +102,17 @@ fn get_prop(obj: &JsValue, key: &str) -> JsValue {
         Reflect::get(obj, &JsValue::from_str(key)).unwrap_or(JsValue::UNDEFINED)
     } else {
         JsValue::UNDEFINED
+    }
+}
+
+#[inline]
+fn has_explicit_null_prop(obj: &JsValue, key: &str) -> bool {
+    if obj.is_object() && !obj.is_null() {
+        let js_key = JsValue::from_str(key);
+        Reflect::has(obj, &js_key).unwrap_or(false)
+            && Reflect::get(obj, &js_key).map_or(false, |v| v.is_null())
+    } else {
+        false
     }
 }
 
@@ -358,7 +380,7 @@ struct WasmWavExtraOptions {
 // Package Metadata & Voice / Preset Queries
 // ---------------------------------------------------------------------------
 
-/// Return crate / package version (`"0.6.8"`).
+/// Return crate / package version (`"0.7.0"`).
 #[wasm_bindgen]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -764,9 +786,13 @@ pub fn is_jpreprocess_enabled() -> bool {
 #[wasm_bindgen]
 pub fn sing(score_input: JsValue, options: JsValue) -> Result<JsValue, JsValue> {
     let parsed_input = parse_singing_score_input(score_input)?;
+    let explicit_clear_nf = has_explicit_null_prop(&options, "noiseFloorDb");
     let (mut opts, vp, vs) = parse_options_with_vp::<SingOptions>(options)?;
     opts.voice_print = vp;
     opts.voice_slice = vs;
+    if explicit_clear_nf && opts.clear_noise_floor.is_none() {
+        opts.clear_noise_floor = Some(true);
+    }
 
     let res = core_sing(&parsed_input, Some(&opts)).map_err(js_err)?;
     let body = JsSingResultBody {
@@ -789,7 +815,8 @@ pub fn sing(score_input: JsValue, options: JsValue) -> Result<JsValue, JsValue> 
 #[wasm_bindgen(js_name = singToWav)]
 pub fn sing_to_wav(score_input: JsValue, options: JsValue) -> Result<JsValue, JsValue> {
     let parsed_input = parse_singing_score_input(score_input)?;
-    let (sing_opts, wav_extra) = if options.is_undefined() || options.is_null() {
+    let explicit_clear_nf = has_explicit_null_prop(&options, "noiseFloorDb");
+    let (mut sing_opts, wav_extra) = if options.is_undefined() || options.is_null() {
         (SingOptions::default(), WasmWavExtraOptions::default())
     } else {
         if !options.is_object() {
@@ -815,6 +842,9 @@ pub fn sing_to_wav(score_input: JsValue, options: JsValue) -> Result<JsValue, Js
         let w_extra: WasmWavExtraOptions = from_js(clean_js)?;
         (s_opts, w_extra)
     };
+    if explicit_clear_nf && sing_opts.clear_noise_floor.is_none() {
+        sing_opts.clear_noise_floor = Some(true);
+    }
 
     let full_opts = SingToWavOptions {
         sing: sing_opts,
@@ -848,9 +878,13 @@ pub fn sing_to_wav(score_input: JsValue, options: JsValue) -> Result<JsValue, Js
 #[wasm_bindgen(js_name = compileSinging)]
 pub fn compile_singing(score_input: JsValue, options: JsValue) -> Result<JsValue, JsValue> {
     let parsed_input = parse_singing_score_input(score_input)?;
+    let explicit_clear_nf = has_explicit_null_prop(&options, "noiseFloorDb");
     let (mut opts, vp, vs) = parse_options_with_vp::<SingOptions>(options)?;
     opts.voice_print = vp;
     opts.voice_slice = vs;
+    if explicit_clear_nf && opts.clear_noise_floor.is_none() {
+        opts.clear_noise_floor = Some(true);
+    }
 
     let compiled = core_compile_singing(&parsed_input, Some(&opts)).map_err(js_err)?;
     to_js(&compiled)
@@ -872,6 +906,191 @@ pub fn parse_singing_dsl(
     let score =
         core_parse_singing_dsl(dsl, default_bpm, default_lang.as_deref()).map_err(js_err)?;
     to_js(&score)
+}
+
+/// Convert MIDI note number (e.g. `69`) to frequency in Hz (`440`).
+#[wasm_bindgen(js_name = midiToHz)]
+pub fn midi_to_hz(midi: f64) -> f64 {
+    core_midi_to_hz(midi)
+}
+
+/// Convert frequency in Hz (`440`) to MIDI note number (`69`).
+#[wasm_bindgen(js_name = hzToMidi)]
+pub fn hz_to_midi(hz: f64) -> f64 {
+    core_hz_to_midi(hz)
+}
+
+/// Parse a scientific pitch (`'C4'`, `'F#4'`), Jianpu degree (`"1'"`, `'5,'`), MIDI, Hz, or rest (`'R'`, `'0'`) into MIDI or `null`.
+#[wasm_bindgen(js_name = parsePitchStrToMidi)]
+pub fn parse_pitch_str_to_midi(
+    pitch: &str,
+    key_base_midi: Option<f64>,
+) -> Result<JsValue, JsValue> {
+    let base = key_base_midi.filter(|v| v.is_finite()).unwrap_or(60.0);
+    match core_parse_pitch_str_to_midi(pitch, base).map_err(js_err)? {
+        Some(m) => Ok(JsValue::from_f64(m)),
+        None => Ok(JsValue::NULL),
+    }
+}
+
+fn sing_result_to_js(res: &klatt_core::SingResult) -> Result<JsValue, JsValue> {
+    let body = JsSingResultBody {
+        sample_rate: res.sample_rate,
+        duration: res.duration,
+        curves: &res.curves,
+        plan: &res.plan,
+        ground_truth: &res.ground_truth,
+        score: &res.score,
+        meta: &res.meta,
+    };
+    let js_obj: Object = to_js(&body)?.unchecked_into();
+    let pcm_arr = Float32Array::from(res.pcm.as_slice());
+    set_prop(&js_obj, "pcm", &pcm_arr.into());
+    Ok(js_obj.into())
+}
+
+fn stereo_sing_result_to_js(res: &klatt_core::StereoSingResult) -> Result<JsValue, JsValue> {
+    let js_obj = Object::new();
+    set_prop(&js_obj, "pcmLeft", &Float32Array::from(res.pcm_left.as_slice()).into());
+    set_prop(&js_obj, "pcmRight", &Float32Array::from(res.pcm_right.as_slice()).into());
+    set_prop(
+        &js_obj,
+        "interleavedStereo",
+        &Float32Array::from(res.interleaved_stereo.as_slice()).into(),
+    );
+    set_prop(&js_obj, "sampleRate", &JsValue::from_f64(res.sample_rate as f64));
+    set_prop(&js_obj, "duration", &JsValue::from_f64(res.duration));
+    if let Some(ref stems) = res.stems {
+        let arr = Array::new_with_length(stems.len() as u32);
+        for (i, s) in stems.iter().enumerate() {
+            arr.set(i as u32, sing_result_to_js(s)?);
+        }
+        set_prop(&js_obj, "stems", &arr.into());
+    } else {
+        set_prop(&js_obj, "stems", &JsValue::NULL);
+    }
+    Ok(js_obj.into())
+}
+
+fn parse_js_vocal_score(score_input: JsValue) -> Result<VocalScore, JsValue> {
+    if let Some(dsl) = score_input.as_string() {
+        return core_parse_singing_dsl(&dsl, None, None).map_err(js_err);
+    }
+    if score_input.is_object() && !score_input.is_null() {
+        return from_js(score_input);
+    }
+    Err(js_err(
+        "Expected singing scoreInput to be a DSL string or VocalScore object",
+    ))
+}
+
+/// Synthesize a multi-part stereo choir / harmony ensemble (`ChoirPart[]`) into `{ pcmLeft, pcmRight, interleavedStereo, sampleRate, duration, stems }`.
+#[wasm_bindgen(js_name = singEnsemble)]
+pub fn sing_ensemble(parts: JsValue, options: JsValue) -> Result<JsValue, JsValue> {
+    if !Array::is_array(&parts) {
+        return Err(js_err("Expected parts to be an array of ChoirPart objects"));
+    }
+    let arr = Array::from(&parts);
+    let len = arr.length() as usize;
+    let mut parsed_parts: Vec<ChoirPart> = Vec::with_capacity(len);
+    for i in 0..len {
+        let raw_part = arr.get(i as u32);
+        if !raw_part.is_object() || raw_part.is_null() {
+            return Err(js_err("Each ChoirPart entry must be an object"));
+        }
+        let raw_score = get_prop(&raw_part, "score");
+        let score = parse_js_vocal_score(raw_score)?;
+        let raw_opts = get_prop(&raw_part, "options");
+        let part_opts = if raw_opts.is_undefined() || raw_opts.is_null() {
+            None
+        } else {
+            let explicit_clear_nf = has_explicit_null_prop(&raw_opts, "noiseFloorDb");
+            let (mut o, vp, vs) = parse_options_with_vp::<SingOptions>(raw_opts)?;
+            o.voice_print = vp;
+            o.voice_slice = vs;
+            if explicit_clear_nf && o.clear_noise_floor.is_none() {
+                o.clear_noise_floor = Some(true);
+            }
+            Some(o)
+        };
+        let shallow = Object::assign(&Object::new(), raw_part.unchecked_ref::<Object>());
+        let _ = Reflect::delete_property(&shallow, &JsValue::from_str("score"));
+        let _ = Reflect::delete_property(&shallow, &JsValue::from_str("options"));
+        let mut part: ChoirPart = from_js(shallow.into())?;
+        part.score = score;
+        part.options = part_opts;
+        parsed_parts.push(part);
+    }
+
+    let ens_opts: Option<EnsembleOptions> = if options.is_undefined() || options.is_null() {
+        None
+    } else {
+        Some(from_js(options)?)
+    };
+    let res = core_sing_ensemble(&parsed_parts, ens_opts).map_err(js_err)?;
+    stereo_sing_result_to_js(&res)
+}
+
+/// Synthesize a lead singing score with stereo Auto-Double-Tracking (ADT) layers.
+#[wasm_bindgen(js_name = singAutoDoubleTrack)]
+pub fn sing_auto_double_track(
+    score_input: JsValue,
+    base_options: JsValue,
+    adt_options: JsValue,
+) -> Result<JsValue, JsValue> {
+    let score = parse_js_vocal_score(score_input)?;
+    let base_opts = if base_options.is_undefined() || base_options.is_null() {
+        None
+    } else {
+        let explicit_clear_nf = has_explicit_null_prop(&base_options, "noiseFloorDb");
+        let (mut o, vp, vs) = parse_options_with_vp::<SingOptions>(base_options)?;
+        o.voice_print = vp;
+        o.voice_slice = vs;
+        if explicit_clear_nf && o.clear_noise_floor.is_none() {
+            o.clear_noise_floor = Some(true);
+        }
+        Some(o)
+    };
+    let adt: Option<AutoDoubleTrackOptions> = if adt_options.is_undefined() || adt_options.is_null() {
+        None
+    } else {
+        Some(from_js(adt_options)?)
+    };
+    let res = core_sing_auto_double_track(&score, base_opts, adt).map_err(js_err)?;
+    stereo_sing_result_to_js(&res)
+}
+
+/// Import a Standard MIDI File (SMF 0/1) vocal track (`Uint8Array`) into a structured `VocalScore`.
+#[wasm_bindgen(js_name = importMidiVocal)]
+pub fn import_midi_vocal(smf_bytes: &Uint8Array, options: JsValue) -> Result<JsValue, JsValue> {
+    let raw = smf_bytes.to_vec();
+    let opts: Option<MidiImportOptions> = if options.is_undefined() || options.is_null() {
+        None
+    } else {
+        Some(from_js(options)?)
+    };
+    let score = core_import_midi_vocal(&raw, opts).map_err(js_err)?;
+    to_js(&score)
+}
+
+/// Detect canonical singing language (`'zh' | 'ja' | 'en' | 'ipa'`) from a DSL string, `VocalScore`, or `SingingNote[]`.
+#[wasm_bindgen(js_name = detectSingingLanguage)]
+pub fn detect_singing_language(input: JsValue) -> Result<String, JsValue> {
+    if let Some(dsl) = input.as_string() {
+        let score = core_parse_singing_dsl(&dsl, None, None).map_err(js_err)?;
+        return Ok(core_detect_singing_language(&score.notes).as_str().to_string());
+    }
+    if Array::is_array(&input) {
+        let notes: Vec<SingingNote> = from_js(input)?;
+        return Ok(core_detect_singing_language(&notes).as_str().to_string());
+    }
+    if input.is_object() && !input.is_null() {
+        let score: VocalScore = from_js(input)?;
+        return Ok(core_detect_singing_language(&score.notes).as_str().to_string());
+    }
+    Err(js_err(
+        "Expected DSL string, VocalScore object, or SingingNote[] array",
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -1000,15 +1219,16 @@ impl JsGroundTruthIntervalLike {
         if !s.is_finite() || !e.is_finite() {
             return None;
         }
-        let text = self
-            .text
-            .as_deref()
-            .or(self.label.as_deref())
-            .or(self.phonetic.as_deref())
-            .or(self.pinyin.as_deref())
-            .or(self.kana.as_deref())
-            .or(self.romaji.as_deref())
-            .or(self.word.as_deref())
+        fn non_empty(o: &Option<String>) -> Option<&str> {
+            o.as_deref().filter(|v| !v.is_empty())
+        }
+        let text = non_empty(&self.text)
+            .or_else(|| non_empty(&self.label))
+            .or_else(|| non_empty(&self.phonetic))
+            .or_else(|| non_empty(&self.pinyin))
+            .or_else(|| non_empty(&self.kana))
+            .or_else(|| non_empty(&self.romaji))
+            .or_else(|| non_empty(&self.word))
             .unwrap_or("")
             .to_string();
         Some((s, e, text))
@@ -1102,12 +1322,15 @@ fn convert_js_ground_truth_like(
             if !t.is_finite() {
                 return None;
             }
-            let label = ev
-                .label
-                .or(ev.mark)
-                .or(ev.text)
-                .or_else(|| ev.kind.clone())
-                .unwrap_or_default();
+            fn non_empty(o: &Option<String>) -> Option<&str> {
+            o.as_deref().filter(|v| !v.is_empty())
+        }
+            let label = non_empty(&ev.label)
+                .or_else(|| non_empty(&ev.mark))
+                .or_else(|| non_empty(&ev.text))
+                .or_else(|| non_empty(&ev.kind))
+                .unwrap_or("")
+                .to_string();
             Some(GroundTruthEvent {
                 t,
                 kind: ev.kind.unwrap_or_default(),
@@ -1158,6 +1381,48 @@ pub fn ground_truth_to_tsv(gt: JsValue, options: JsValue) -> Result<String, JsVa
         from_js(options)?
     };
     Ok(core_ground_truth_to_tsv(&core_gt, tsv_opts))
+}
+
+/// Encode stereo left/right PCM channels (`Float32Array`) into a 16-bit 2-channel interleaved RIFF WAVE `Uint8Array`.
+#[wasm_bindgen(js_name = encodeWavStereo)]
+pub fn encode_wav_stereo(
+    left: JsValue,
+    right: JsValue,
+    sample_rate: Option<u32>,
+    dither: Option<bool>,
+) -> Result<Uint8Array, JsValue> {
+    let l_vec = js_value_to_f32_vec(&left)?;
+    let r_vec = js_value_to_f32_vec(&right)?;
+    let sr = sample_rate.unwrap_or(24000);
+    if sr == 0 {
+        return Err(js_range_err("Invalid WAV sampleRate: 0"));
+    }
+    let wav_bytes = core_encode_wav_stereo(&l_vec, &r_vec, sr, dither.unwrap_or(false));
+    Ok(Uint8Array::from(wav_bytes.as_slice()))
+}
+
+/// Export a `SingingGroundTruth` object into standard or enhanced karaoke `.lrc` format.
+#[wasm_bindgen(js_name = singingGroundTruthToLrc)]
+pub fn singing_ground_truth_to_lrc(gt: JsValue, options: JsValue) -> Result<String, JsValue> {
+    let sgt: SingingGroundTruth = from_js(gt)?;
+    let opts: Option<LrcExportOptions> = if options.is_undefined() || options.is_null() {
+        None
+    } else {
+        Some(from_js(options)?)
+    };
+    Ok(core_singing_ground_truth_to_lrc(&sgt, opts.as_ref()))
+}
+
+/// Export a `SingingGroundTruth` object into Advanced SubStation Alpha (`.ass`) karaoke subtitles with `{\k<cs>}` tags.
+#[wasm_bindgen(js_name = singingGroundTruthToAss)]
+pub fn singing_ground_truth_to_ass(gt: JsValue, options: JsValue) -> Result<String, JsValue> {
+    let sgt: SingingGroundTruth = from_js(gt)?;
+    let opts: Option<AssExportOptions> = if options.is_undefined() || options.is_null() {
+        None
+    } else {
+        Some(from_js(options)?)
+    };
+    Ok(core_singing_ground_truth_to_ass(&sgt, opts.as_ref()))
 }
 
 /// Decode a mono or stereo 16-bit PCM / 32-bit IEEE Float RIFF WAVE `Uint8Array` into `{ pcm: Float32Array, sampleRate }`.

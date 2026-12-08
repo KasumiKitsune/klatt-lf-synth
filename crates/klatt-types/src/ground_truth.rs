@@ -41,7 +41,7 @@ pub struct GroundTruthSyllable {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct GroundTruthPhone {
     pub xmin: f64,
     pub xmax: f64,
@@ -50,7 +50,7 @@ pub struct GroundTruthPhone {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct GroundTruthEvent {
     pub t: f64,
     pub kind: String,
@@ -88,7 +88,7 @@ pub struct GroundTruth {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct SingingNoteGroundTruth {
     pub index: usize,
     pub xmin: f64,
@@ -104,7 +104,7 @@ pub struct SingingNoteGroundTruth {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct SingingGroundTruth {
     pub duration: f64,
     pub syllables: Vec<SingingNoteGroundTruth>,

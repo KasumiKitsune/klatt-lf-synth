@@ -252,11 +252,13 @@ fn push_consonant_turbulence(
         release_ms: extra.release_ms,
         burst_peak_mul: extra.burst_peak_mul,
         end_floor: extra.end_floor,
-        use_jet_model: Some(if kind == "burst" {
-            false
-        } else {
-            spec.use_jet_model
-        }),
+        use_jet_model: Some(
+            if kind == "burst" && spec.transient_mode.as_deref() != Some("click") {
+                false
+            } else {
+                spec.use_jet_model
+            },
+        ),
         bp_low: Some(spec.bp_low),
         bp_high: Some(spec.bp_high),
         zero_hz: spec.zero_hz,
@@ -2034,7 +2036,7 @@ pub fn try_compile_ipa_from_tokens(
                                 landmarks.push(t_release);
                                 if o_item.burst_dur > 0.001 && sp.burst_amp > 0.0 {
                                     let peak_mul = if is_click {
-                                        7.8
+                                        6.4
                                     } else if sp.ejective {
                                         4.8
                                     } else if is_implosive {
@@ -2084,10 +2086,22 @@ pub fn try_compile_ipa_from_tokens(
                                             },
                                         );
                                     } else {
+                                        let burst_manner = if is_click {
+                                            match sp.base.as_str() {
+                                                "ʘ" => "click_bilabial",
+                                                "ǀ" => "click_dental",
+                                                "ǃ" => "click_postalveolar",
+                                                "ǂ" => "click_palatal",
+                                                "ǁ" => "click_lateral",
+                                                _ => "burst",
+                                            }
+                                        } else {
+                                            "burst"
+                                        };
                                         push_consonant_turbulence(
                                             &mut consonants,
                                             "burst",
-                                            "burst",
+                                            burst_manner,
                                             t_release,
                                             t_release + o_item.burst_dur,
                                             sp,
@@ -2095,7 +2109,7 @@ pub fn try_compile_ipa_from_tokens(
                                             TurbulenceExtra {
                                                 burst_peak_mul: Some(peak_mul),
                                                 zero_depth_db: if sp.base == "ǁ" {
-                                                    Some(-18.5)
+                                                    Some(-6.0)
                                                 } else {
                                                     None
                                                 },
@@ -2126,22 +2140,22 @@ pub fn try_compile_ipa_from_tokens(
                                             },
                                         );
                                     }
-                                    // Click accompaniment: delayed dorsal [k] release after 30-38ms post-click hold
+                                    // Click accompaniment: quick coupled dorsal [k] release gluing click onto vowel
                                     if is_click
                                         && o_item.seg.base.chars().count() >= 2
                                         && !sp.voiced
-                                        && o_item.vot_dur >= 0.018
+                                        && o_item.vot_dur >= 0.012
                                     {
-                                        let k_t0 = (t_c1 - 0.010).max(
-                                            t_release + o_item.burst_dur + o_item.fric_dur + 0.012,
+                                        let k_t0 = (t_c1 - 0.008).max(
+                                            t_release + o_item.burst_dur + o_item.fric_dur + 0.004,
                                         );
-                                        let k_t1 = (k_t0 + 0.006).min(t_c1);
+                                        let k_t1 = (k_t0 + 0.005).min(t_c1);
                                         let mut k_ac_sp = sp.clone();
                                         k_ac_sp.transient_mode = None;
-                                        k_ac_sp.bp_low = 1000.0;
-                                        k_ac_sp.bp_high = 4200.0;
-                                        k_ac_sp.peak1 = 1720.0;
-                                        k_ac_sp.peak2 = 2900.0;
+                                        k_ac_sp.bp_low = 950.0;
+                                        k_ac_sp.bp_high = 3800.0;
+                                        k_ac_sp.peak1 = 1650.0;
+                                        k_ac_sp.peak2 = 2700.0;
                                         k_ac_sp.peak3 = None;
                                         push_consonant_turbulence(
                                             &mut consonants,
@@ -2150,9 +2164,9 @@ pub fn try_compile_ipa_from_tokens(
                                             k_t0,
                                             k_t1,
                                             &k_ac_sp,
-                                            0.22,
+                                            0.08,
                                             TurbulenceExtra {
-                                                burst_peak_mul: Some(0.90),
+                                                burst_peak_mul: Some(0.65),
                                                 ..TurbulenceExtra::default()
                                             },
                                         );
@@ -2173,27 +2187,25 @@ pub fn try_compile_ipa_from_tokens(
                                     );
                                 }
 
-                                // Affricated click frication tail (ǀ, ǁ)
+                                // Subtle brief wet suction tail on affricated clicks (ǀ, ǁ)
                                 if is_click && o_item.fric_dur > 0.002 && sp.fric_amp > 1e-4 {
-                                    let f_start = t_release + o_item.burst_dur;
+                                    let f_start = t_release + o_item.burst_dur * 0.65;
                                     let f_end = (f_start + o_item.fric_dur).min(t_c1);
+                                    let mut tail_sp = sp.clone();
+                                    tail_sp.use_jet_model = false;
                                     push_consonant_turbulence(
                                         &mut consonants,
                                         "fricative",
-                                        if sp.use_jet_model {
-                                            "fricative_sib"
-                                        } else {
-                                            "fricative"
-                                        },
+                                        "fricative",
                                         f_start,
                                         f_end,
-                                        sp,
+                                        &tail_sp,
                                         sp.fric_amp,
                                         TurbulenceExtra {
-                                            attack_ms: Some(1.5),
-                                            release_ms: Some(8.0),
+                                            attack_ms: Some(1.0),
+                                            release_ms: Some(10.0),
                                             zero_depth_db: if sp.base == "ǁ" {
-                                                Some(-18.5)
+                                                Some(-8.5)
                                             } else {
                                                 None
                                             },
@@ -2237,15 +2249,15 @@ pub fn try_compile_ipa_from_tokens(
                                         ke1.voiced_stop = Some(0.0);
                                         push_knot(&mut knots, t_c1 - 0.001, ke1);
                                     } else if is_click && !sp.voiced {
-                                        // 30-38ms post-click dorsal hold separating click influx pop from vowel onset
-                                        let hold_end = (t_c1 - 0.008).max(t_burst_end + 0.004);
-                                        if hold_end - t_burst_end > 0.004 {
+                                        // Tight 12-18ms post-click dorsal release coupling click naturally into vowel
+                                        let hold_end = (t_c1 - 0.005).max(t_burst_end + 0.002);
+                                        if hold_end - t_burst_end > 0.003 {
                                             stop_closures.push(StopClosureInterval {
                                                 start: t_burst_end,
                                                 end: hold_end,
-                                                fade_in_ms: Some(1.5),
+                                                fade_in_ms: Some(1.2),
                                                 fade_out_ms: Some(1.5),
-                                                atten_db: Some(-46.0),
+                                                atten_db: Some(-36.0),
                                             });
                                         }
                                         let mut kcl0 = KnotInput::new(f0_onset, coart_locus);
@@ -3416,8 +3428,12 @@ pub fn try_compile_ipa_from_tokens(
 
                     let mut env_av = 0.84 * pr_amp * intra_exhale_mul;
                     if last_onset_is_click {
-                        // Slightly lower vowel level (~3 dB) after clicks so click influx pops independently
-                        env_av *= 0.72;
+                        // Preserve +6..+8 dB real-human click-to-vowel peak headroom + smooth 24 ms vowel
+                        // onset swell so booming [a] never backward-masks the open-air click pop.
+                        env_av *= 0.50;
+                        if dt_from_onset < 0.024 {
+                            env_av *= 0.14 + 0.86 * cos_smooth(dt_from_onset / 0.024);
+                        }
                     }
                     if last_onset_is_implosive && dt_from_onset < 0.024 {
                         // High-amplitude ingressive release boost on implosives

@@ -78,11 +78,12 @@ fn assert_strict_ground_truth(gt: &klatt_types::GroundTruth, plan_duration: f64,
 
 #[test]
 fn test_presets_and_acoustic_tables_completeness() {
+    // P3-b AbS calibrated Tokyo Japanese /ɯᵝ/ (female & male)
     let u_fem = japanese_vowel_formant("u").expect("expected female u formant");
-    assert!((u_fem[0] - 338.0).abs() < 1e-9 && (u_fem[1] - 1445.0).abs() < 1e-9);
+    assert!((u_fem[0] - 346.0).abs() < 1e-9 && (u_fem[1] - 1495.0).abs() < 1e-9);
     let u_male =
         japanese_vowel_formant_by_gender(VoiceGender::Male, "u").expect("expected male u formant");
-    assert!((u_male[0] - 302.0).abs() < 1e-9 && (u_male[1] - 1235.0).abs() < 1e-9);
+    assert!((u_male[0] - 309.0).abs() < 1e-9 && (u_male[1] - 1280.0).abs() < 1e-9);
 
     for v in [
         "a",

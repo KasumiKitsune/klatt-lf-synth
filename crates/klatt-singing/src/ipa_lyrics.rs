@@ -294,6 +294,10 @@ pub fn is_universal_ipa_singing_lyric(raw_lyric: &str) -> bool {
     }
     if is_delimited_ipa_lyric(s) {
         is_universal_ipa_string(s)
+    } else if s.chars().any(|c| !c.is_ascii()) {
+        // Contains non-ASCII IPA characters or diacritics (e.g. `yː`, `ỹ`, `qʼ`, `qʰ`):
+        // preserve `y` and `q` directly so French `[y]` / Arabic `[q]` are not stripped.
+        is_universal_ipa_string(s)
     } else {
         let probe: String = s
             .chars()
@@ -329,13 +333,17 @@ fn normalize_parsed_syllable_token(tok: &ParsedIpaSyllableToken) -> ParsedIpaSyl
     all_raw_segs.extend(tok.offglide.iter().cloned());
     all_raw_segs.extend(tok.coda.iter().cloned());
 
+    let has_untied_affricate = |segs: &[ParsedIpaSegment]| -> bool {
+        segs.windows(2)
+            .any(|w| affricate_pair(&w[0].base, &w[1].base).is_some())
+    };
     let needs_cleanup = all_raw_segs.iter().any(|s| {
         is_modifier_base(&s.base)
             || (s.category == IpaSegmentCategory::Stop
                 && lookup_ipa_consonant_female(&s.base).is_none()
                 && !matches!(s.base.as_str(), "g" | "gb" | "k͡p" | "ɡ͡b"))
-    }) || (tok.onset.len() >= 2
-        && affricate_pair(&tok.onset[0].base, &tok.onset[1].base).is_some());
+    }) || has_untied_affricate(&tok.onset)
+        || has_untied_affricate(&tok.coda);
 
     if !needs_cleanup {
         return tok.clone();
@@ -743,6 +751,130 @@ fn parse_raw_ipa_lyric_to_syllable_tokens(raw_lyric: &str) -> Vec<ParsedIpaSylla
         .collect()
 }
 
+/// Parse a potentially multi-syllable IPA lyric (e.g. `/sa.ku.ra/`, `[a.mo.re]`) into
+/// individual `IpaSingingSyllableSpec` items without dropping interior syllables.
+pub fn parse_ipa_singing_syllables(
+    raw_lyric: &str,
+    voice: PhoneticsVoice,
+    vt_scale: f64,
+) -> Vec<IpaSingingSyllableSpec> {
+    let syls = parse_raw_ipa_lyric_to_syllable_tokens(raw_lyric);
+    let trimmed = raw_lyric.trim();
+    let disp_head = if trimmed.is_empty() { "a" } else { trimmed };
+    let total = syls.len();
+    syls.iter()
+        .enumerate()
+        .map(|(idx, tok)| {
+            let disp = if idx == 0 {
+                disp_head.to_string()
+            } else {
+                format!("{disp_head}({})", idx + 1)
+            };
+            let mut spec = build_ipa_singing_syllable_spec(tok, &disp, voice, vt_scale);
+            spec.word_initial = idx == 0;
+            spec.word_final = idx + 1 == total;
+            spec
+        })
+        .collect()
+}
+
+/// Resolve an inline cross-language IPA lyric at `start_idx` together with any immediately
+/// following `+` continuation slots (e.g. `[sa.ku.ra]` `+` `+` inside a `Zh`/`Ja`/`En` score).
+/// Returns `(note_idx, ResolvedIpaSingingNoteItem)` pairs for every consumed note.
+pub fn resolve_inline_ipa_with_continuations(
+    notes: &[SingingNote],
+    parsed_midis: &[Option<f64>],
+    start_idx: usize,
+    voice: PhoneticsVoice,
+    vt_scale: f64,
+) -> Vec<(usize, ResolvedIpaSingingNoteItem)> {
+    let n = notes.len();
+    if start_idx >= n {
+        return Vec::new();
+    }
+    let raw_head = notes[start_idx].lyric.as_deref().unwrap_or("").trim();
+    let disp_head = if raw_head.is_empty() { "a" } else { raw_head };
+
+    let mut slot_indices = vec![start_idx];
+    let mut melisma_indices: Vec<usize> = Vec::new();
+    let mut scan = start_idx + 1;
+    while scan < n && parsed_midis.get(scan).copied().flatten().is_some() {
+        let scan_lyr = notes[scan].lyric.as_deref().unwrap_or("").trim();
+        let low = scan_lyr.to_ascii_lowercase();
+        if matches!(low.as_str(), "rest" | "sil") {
+            break;
+        }
+        if is_cont_plus(scan_lyr) {
+            slot_indices.push(scan);
+            scan += 1;
+        } else if is_melisma(scan_lyr) {
+            melisma_indices.push(scan);
+            scan += 1;
+        } else {
+            break;
+        }
+    }
+
+    let mut pairs: Vec<(usize, ResolvedIpaSingingNoteItem)> = Vec::new();
+    if slot_indices.len() == 1 {
+        let spec = parse_single_ipa_singing_lyric(disp_head, voice, vt_scale);
+        let phon = spec.phonetic_text.clone();
+        pairs.push((
+            start_idx,
+            ResolvedIpaSingingNoteItem {
+                kind: IpaNoteKind::Lyric,
+                display_text: disp_head.to_string(),
+                phonetic_text: phon,
+                syllable: Some(spec),
+                is_continuation_plus: None,
+            },
+        ));
+    } else {
+        let syl_specs = parse_ipa_singing_syllables(disp_head, voice, vt_scale);
+        for (s_idx, &n_idx) in slot_indices.iter().enumerate() {
+            if s_idx < syl_specs.len() {
+                let spec = syl_specs[s_idx].clone();
+                let disp = spec.display_text.clone();
+                let phon = spec.phonetic_text.clone();
+                pairs.push((
+                    n_idx,
+                    ResolvedIpaSingingNoteItem {
+                        kind: IpaNoteKind::Lyric,
+                        display_text: disp,
+                        phonetic_text: phon,
+                        syllable: Some(spec),
+                        is_continuation_plus: Some(s_idx > 0),
+                    },
+                ));
+            } else {
+                pairs.push((
+                    n_idx,
+                    ResolvedIpaSingingNoteItem {
+                        kind: IpaNoteKind::Melisma,
+                        display_text: "-".to_string(),
+                        phonetic_text: "-".to_string(),
+                        syllable: None,
+                        is_continuation_plus: Some(true),
+                    },
+                ));
+            }
+        }
+        for m_idx in melisma_indices {
+            pairs.push((
+                m_idx,
+                ResolvedIpaSingingNoteItem {
+                    kind: IpaNoteKind::Melisma,
+                    display_text: "-".to_string(),
+                    phonetic_text: "-".to_string(),
+                    syllable: None,
+                    is_continuation_plus: None,
+                },
+            ));
+        }
+    }
+    pairs
+}
+
 pub fn parse_single_ipa_singing_lyric(
     raw_lyric: &str,
     voice: PhoneticsVoice,
@@ -789,7 +921,8 @@ pub fn resolve_ipa_note_lyrics(
             .unwrap_or("")
             .trim()
             .to_ascii_lowercase();
-        matches!(l.as_str(), "r" | "rest" | "sil")
+        // Do not misclassify bare pitched `r` (alveolar trill [r]) as a rest
+        matches!(l.as_str(), "rest" | "sil")
     };
 
     let mut i = 0usize;

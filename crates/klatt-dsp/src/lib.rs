@@ -13,7 +13,6 @@ use std::borrow::Cow;
 use klatt_types::{
     create_prng, resolve_voice_profile, PhoneticsPrinciples, SynthesisCurves, SynthesisKnot,
     SynthesisOutput, SynthesisPlan, SynthesizePlanOptions, VoiceGender, VoicePrint,
-    VoicePrintSetting,
 };
 
 pub use consonants::{rms_normalize_slice, synthesize_consonant_track, ParallelTractTracks};
@@ -110,16 +109,26 @@ pub fn synthesize_from_plan(
 
     let active_voice_print: Option<Cow<'_, VoicePrint>> =
         if let Some(vp_opt) = options.and_then(|o| o.voice_print.as_ref()) {
-            match vp_opt {
-                VoicePrintSetting::Disabled(_) => None,
-                VoicePrintSetting::Custom(vp) => Some(Cow::Borrowed(vp)),
+            if vp_opt.is_disabled() {
+                None
+            } else if let Some(vp) = vp_opt.custom_voice_print() {
+                Some(Cow::Borrowed(vp))
+            } else if let Some(sl) = options.and_then(|o| o.voice_slice.as_ref()) {
+                Some(Cow::Owned(extract_voice_print(&sl.pcm, sl.sample_rate, None)))
+            } else {
+                Some(Cow::Borrowed(get_studio_voice_print_ref(profile.id)))
             }
         } else if let Some(sl) = options.and_then(|o| o.voice_slice.as_ref()) {
             Some(Cow::Owned(extract_voice_print(&sl.pcm, sl.sample_rate, None)))
         } else if let Some(vp_plan) = plan.voice_print.as_ref() {
-            match vp_plan {
-                VoicePrintSetting::Disabled(_) => None,
-                VoicePrintSetting::Custom(vp) => Some(Cow::Borrowed(vp)),
+            if vp_plan.is_disabled() {
+                None
+            } else if let Some(vp) = vp_plan.custom_voice_print() {
+                Some(Cow::Borrowed(vp))
+            } else if let Some(sl) = plan.voice_slice.as_ref() {
+                Some(Cow::Owned(extract_voice_print(&sl.pcm, sl.sample_rate, None)))
+            } else {
+                Some(Cow::Borrowed(get_studio_voice_print_ref(profile.id)))
             }
         } else if let Some(sl) = plan.voice_slice.as_ref() {
             Some(Cow::Owned(extract_voice_print(&sl.pcm, sl.sample_rate, None)))
@@ -369,10 +378,10 @@ pub fn synthesize_from_plan(
         k_f2[i] = valid_num(k.f2, def_f2);
         k_f3[i] = valid_num(k.f3, def_f3);
         k_f4[i] = valid_num(k.f4, def_f4);
-        k_bw1[i] = valid_num(k.bw1, def_bw1);
-        k_bw2[i] = valid_num(k.bw2, def_bw2);
-        k_bw3[i] = valid_num(k.bw3, def_bw3) * 1.02;
-        k_bw4[i] = valid_num(k.bw4, def_bw4) * 1.04;
+        k_bw1[i] = valid_num(k.bw1, def_bw1) * 1.12;
+        k_bw2[i] = valid_num(k.bw2, def_bw2) * 1.22;
+        k_bw3[i] = valid_num(k.bw3, def_bw3) * 1.22;
+        k_bw4[i] = valid_num(k.bw4, def_bw4) * 1.10;
     }
 
     // 2. Multi-Scale Articulatory Trajectories
@@ -1116,17 +1125,21 @@ pub fn synthesize_from_plan(
         695.0
     }) * inv_vt
         * profile.formant_scale[0];
-    let wall_box_damp = if voice == VoiceGender::Male {
+    let wall_box_damp = (if voice == VoiceGender::Male {
         112.0 * chest_mul.powf(1.8)
     } else if chest_mul > 1.06 {
         124.0
     } else {
         156.0
-    };
+    }) * if is_singing { 0.38 } else { 1.0 };
+    let open_rad_slope = if is_singing { 0.14 } else { 0.28 };
 
     let num_blocks = (n + DSP_FASTPATH_BLOCK - 1) / DSP_FASTPATH_BLOCK;
     let mut block_max_av = vec![0.0_f32; num_blocks];
     let mut block_max_ah = vec![0.0_f32; num_blocks];
+    let vel_step = ((0.004 * sr_f).round() as usize).max(1);
+    let bw2_base_floor = if voice == VoiceGender::Male { 108.0 } else { 118.0 };
+    let bw3_base_floor = if voice == VoiceGender::Male { 155.0 } else { 170.0 };
 
     for i in 0..n {
         let ah = if ah_arr[i] > 0.0 { ah_arr[i] } else { 0.0 };
@@ -1168,7 +1181,8 @@ pub fn synthesize_from_plan(
 
         let boxy_dist = (f1_arr[i] - boxy_f1_center) * boxy_f1_inv_width;
         let wall_loss = (-boxy_dist * boxy_dist).exp();
-        let open_rad_loss = (f1_arr[i] - open_jaw_thr).max(0.0) * 0.28;
+        let low_f1_wall_yield = 26.0 * clamp((390.0 - f1_arr[i]) / 160.0, 0.0, 1.0);
+        let open_rad_loss = (f1_arr[i] - open_jaw_thr).max(0.0) * open_rad_slope;
         let soft_effort_bw =
             18.0 * clamp((0.78 - av) / 0.42, 0.0, 1.0) * clamp(av * 4.0, 0.0, 1.0);
 
@@ -1191,18 +1205,66 @@ pub fn synthesize_from_plan(
             })
         .max(0.0);
 
+        // Close-formant proximity damping: prevents cascade Q-stacking ("BWOING-ERRR")
+        // on erhua, rhotics, palatals, and low-back vowels where adjacent formants converge.
+        let gap23 = (f3_arr[i] - f2_arr[i]).abs();
+        let prox23 = clamp((540.0 - gap23) / 540.0, 0.0, 1.0);
+        let gap12 = (f2_arr[i] - f1_arr[i]).abs();
+        let prox12 = clamp((400.0 - gap12) / 400.0, 0.0, 1.0);
+
+        // Dynamic formant-velocity damping: eliminates Jew's-harp harmonic pinging during
+        // rapid vowel glides and CV transitions while adding 0 Hz on steady vowels.
+        let i_prev = i.saturating_sub(vel_step);
+        let i_next = (i + vel_step).min(n - 1);
+        let span_s = (((i_next - i_prev).max(1)) as f64) / sr_f;
+        let v_f1 = (f1_arr[i_next] - f1_arr[i_prev]).abs() / (span_s * 1000.0); // Hz/ms
+        let v_f2 = (f2_arr[i_next] - f2_arr[i_prev]).abs() / (span_s * 1000.0); // Hz/ms
+        let v_f3 = (f3_arr[i_next] - f3_arr[i_prev]).abs() / (span_s * 1000.0); // Hz/ms
+        let vel_damp1 = 30.0 * clamp((v_f1 - 2.5) / 14.0, 0.0, 1.0);
+        let vel_damp2 = 54.0 * clamp((v_f2 - 5.5) / 26.0, 0.0, 1.0);
+        let vel_damp3 = 48.0 * clamp((v_f3 - 6.0) / 30.0, 0.0, 1.0);
+
+        // Pitch-adaptive harmonic-spacing damping for high F0 (female speech & singing vibrato)
+        // so narrow F1/F2 peaks do not pop individual harmonics sequentially like a jaw harp.
+        let f0_excess = (f0_arr[i] - 220.0).max(0.0);
+        let hi_f0_damp1 = (0.08 * f0_excess).min(34.0);
+        let hi_f0_damp2 = (0.14 * f0_excess).min(58.0);
+
+        // Creak-phase damping: prevents isolated creak impulses from ringing like a plucked spring.
+        let cr_i = creak_arr.as_ref().map_or(0.0, |c| clamp(c[i], 0.0, 1.0));
+        let creak_damp1 = 38.0 * cr_i;
+        let creak_damp2 = 50.0 * cr_i;
+
         bw1_arr[i] += wall_box_damp * wall_loss
+            + low_f1_wall_yield
             + open_rad_loss
             + soft_effort_bw
             + 92.0 * w_nas
-            + delta_b1_ah;
-        bw2_arr[i] += 15.0 * wall_loss
+            + delta_b1_ah
+            + 34.0 * prox12
+            + vel_damp1
+            + hi_f0_damp1
+            + creak_damp1;
+        bw2_arr[i] = (bw2_arr[i]
+            + 15.0 * wall_loss
             + 0.65 * open_rad_loss
             + pal_rad_loss
             + 0.55 * soft_effort_bw
             + 56.0 * w_nas
-            + delta_b2_ah;
-        bw3_arr[i] += 0.45 * pal_rad_loss + 42.0 * w_nas + 0.46 * delta_b1_ah;
+            + delta_b2_ah
+            + 44.0 * prox12
+            + 52.0 * prox23
+            + vel_damp2
+            + hi_f0_damp2
+            + creak_damp2)
+            .max(bw2_base_floor + 0.018 * f2_arr[i]);
+        bw3_arr[i] = (bw3_arr[i]
+            + 0.45 * pal_rad_loss
+            + 42.0 * w_nas
+            + 0.46 * delta_b1_ah
+            + 68.0 * prox23
+            + vel_damp3)
+            .max(bw3_base_floor + 0.022 * f3_arr[i]);
         bw4_arr[i] += 36.0 * w_nas + 0.58 * delta_b1_ah;
         bw5_arr[i] = bw5_ov_arr.as_ref().map_or(bw5_base, |b5| b5[i]) + 0.52 * delta_b1_ah;
         bw6_arr[i] = bw6_base + 0.62 * delta_b1_ah;
@@ -1356,7 +1418,11 @@ pub fn synthesize_from_plan(
 
     run_biquad_into(
         &av_arr,
-        biquad_coeffs_lpf(2.6, sr_f, std::f64::consts::FRAC_1_SQRT_2),
+        biquad_coeffs_lpf(
+            if is_singing { 0.85 } else { 2.6 },
+            sr_f,
+            std::f64::consts::FRAC_1_SQRT_2,
+        ),
         &mut scratch_a,
     );
     let base_tilt_db = (if voice == VoiceGender::Male {
@@ -1366,15 +1432,27 @@ pub fn synthesize_from_plan(
     }) - 0.85 * pres_offset_db;
     for i in 0..n {
         let av = av_arr[i];
-        let decresc = clamp((scratch_a[i] - av - 0.01) / 0.14, 0.0, 1.0);
-        let effort_brighten = if av > 0.82 {
-            -1.15 * clamp((av - 0.82) / 0.15, 0.0, 1.0)
+        let (effort_brighten, low_effort_soft, rd_tilt, knot_tilt) = if is_singing {
+            // Smooth C1 effort tilt + vibrato-safe decrescendo deadband + full-range Rd/knot tilt.
+            let u_e = clamp((av - 0.64) / 0.41, 0.0, 1.0);
+            let eb = -1.05 * u_e * u_e * (3.0 - 2.0 * u_e);
+            let decresc = clamp((scratch_a[i] - av - 0.065) / 0.16, 0.0, 1.0);
+            let les = 2.10 * clamp((0.66 - av) / 0.34, 0.0, 1.0) + 1.15 * decresc;
+            let rt = 1.45 * clamp(rd_arr[i] - def_modal_rd, -0.55, 1.45);
+            let kt = knot_tilt_arr.as_ref().map_or(0.0, |k| k[i]);
+            (eb, les, rt, kt)
         } else {
-            0.0
+            let decresc = clamp((scratch_a[i] - av - 0.01) / 0.14, 0.0, 1.0);
+            let eb = if av > 0.82 {
+                -1.15 * clamp((av - 0.82) / 0.15, 0.0, 1.0)
+            } else {
+                0.0
+            };
+            let les = 2.25 * clamp((0.68 - av) / 0.34, 0.0, 1.0) + 1.35 * decresc;
+            let rt = 1.45 * clamp(rd_arr[i] - def_modal_rd, -0.25, 0.85);
+            let kt = knot_tilt_arr.as_ref().map_or(0.0, |k| 0.40 * k[i]);
+            (eb, les, rt, kt)
         };
-        let low_effort_soft = 2.25 * clamp((0.68 - av) / 0.34, 0.0, 1.0) + 1.35 * decresc;
-        let rd_tilt = 1.45 * clamp(rd_arr[i] - def_modal_rd, -0.25, 0.85);
-        let knot_tilt = knot_tilt_arr.as_ref().map_or(0.0, |kt| 0.40 * kt[i]);
         let creak_warmth = creak_arr.as_ref().map_or(0.0, |cr| {
             if cr[i] > 0.04 {
                 1.8 * clamp((cr[i] - 0.04) / 0.50, 0.0, 1.0)
@@ -1587,7 +1665,12 @@ pub fn synthesize_from_plan(
                 continue;
             }
             let wide_open_atten = if f1_tract_arr[i] > 800.0 {
-                1.0 / (1.0 + 0.0028 * (f1_tract_arr[i] - 800.0))
+                let raw = 1.0 / (1.0 + 0.0028 * (f1_tract_arr[i] - 800.0));
+                if is_singing {
+                    raw.max(0.84)
+                } else {
+                    raw
+                }
             } else {
                 1.0
             };
@@ -1658,13 +1741,13 @@ pub fn synthesize_from_plan(
         } else {
             280.0
         }) * nas_scale;
-        // Narrower FNP bandwidth (58-64 Hz) when direct pole-zero is active keeps the ~265 Hz
-        // nasal murmur rich, resonant, and within 2-3 dB of oral vowels (prevents stuffy [b/d/g]).
+        // Warm natural FNP bandwidth (94-104 Hz) with zero-sweep fixed-frequency pole-zero cascade:
+        // keeps ~265 Hz nasal murmur rich and resonant without booming or springy pole-sweeping.
         let nas_pole_bw = if has_nas_direct {
             if voice == VoiceGender::Male {
-                58.0
+                94.0
             } else {
-                64.0
+                104.0
             }
         } else if voice == VoiceGender::Male {
             114.0
@@ -1673,9 +1756,9 @@ pub fn synthesize_from_plan(
         };
         let nas_zero_bw = if has_nas_direct {
             if voice == VoiceGender::Male {
-                112.0
+                138.0
             } else {
-                122.0
+                150.0
             }
         } else if voice == VoiceGender::Male {
             136.0
@@ -1821,9 +1904,9 @@ pub fn synthesize_from_plan(
         }
     }
 
-    let delta_bw1 = if principles.open_phase_breath { 32.0 } else { 0.0 };
-    let delta_bw2 = if principles.open_phase_breath { 24.0 } else { 0.0 };
-    let delta_bw3 = if principles.open_phase_breath { 10.0 } else { 0.0 };
+    let delta_bw1 = if principles.open_phase_breath { 48.0 } else { 0.0 };
+    let delta_bw2 = if principles.open_phase_breath { 34.0 } else { 0.0 };
+    let delta_bw3 = if principles.open_phase_breath { 16.0 } else { 0.0 };
 
     run_normal_form_resonator_in_place(
         &mut sig,
@@ -2000,7 +2083,7 @@ pub fn synthesize_from_plan(
         let nas_oral_atten = 1.0 - 0.14 * nas_cons;
         let cresc_g = implosive_cresc_mul.as_ref().map_or(1.0, |m| m[i]);
         let vs_mul = if cresc_g > 1.05 { 5.2 } else { 3.6 };
-        let occ_boost = (6.2 + 2.2 * nas_cons) * w_nas + 1.95 * w_lat + vs_mul * vs * cresc_g;
+        let occ_boost = (3.8 + 1.2 * nas_cons) * w_nas + 1.95 * w_lat + vs_mul * vs * cresc_g;
         sig[i] = sig[i] * oral_closure_gain * nas_oral_atten
             + if occ_boost > 1e-3 {
                 murmur_bp[i] * murmur_scale * occ_boost

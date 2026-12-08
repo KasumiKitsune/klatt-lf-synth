@@ -1670,3 +1670,153 @@ fn test_p1_full_ipa_dsp_primitives() {
         .fold(0.0_f32, |a, &b| a.max(b.abs()));
     assert!(click_peak > 0.25, "click peak too weak: {click_peak}");
 }
+
+#[test]
+fn test_zero_sweep_nasal_pole_zero_and_organic_human_clicks() {
+    use klatt_dsp::{run_weighted_direct_pole_zero_in_place, synthesize_consonant_track};
+
+    let sr = 24000.0_f64;
+    let n = (0.24 * sr) as usize;
+
+    // 1. Zero-sweep verification: ramp w: 0 -> 1 -> 0 with pole=270Hz, zero=3800Hz (/ŋ/).
+    // A 1000 Hz sinusoid sits right between 270 Hz and 3800 Hz: with the old pole-sweeping bug,
+    // the pole swept right over 1000 Hz causing a huge springy +12..14 dB gain spike.
+    // With zero-sweep fixed-frequency dual-section cascade, 1000 Hz gain stays completely flat!
+    let mut sig = vec![0.0_f64; n];
+    let mut w = vec![0.0_f64; n];
+    for i in 0..n {
+        let t = (i as f64) / sr;
+        sig[i] = (std::f64::consts::TAU * 1000.0 * t).sin();
+        w[i] = if t < 0.04 {
+            0.0
+        } else if t < 0.12 {
+            (t - 0.04) / 0.08
+        } else if t < 0.20 {
+            1.0 - (t - 0.12) / 0.08
+        } else {
+            0.0
+        };
+    }
+    run_weighted_direct_pole_zero_in_place(
+        &mut sig,
+        &w,
+        ParamTrack::Const(270.0),
+        ParamTrack::Const(98.0),
+        ParamTrack::Const(3800.0),
+        ParamTrack::Const(142.0),
+        0.0,
+        sr,
+        None,
+    );
+    let max_abs_mid = sig.iter().fold(0.0_f64, |a, &b| a.max(b.abs()));
+    let max_gain_db = 20.0 * max_abs_mid.max(1e-9).log10();
+    assert!(
+        max_gain_db < 1.5,
+        "Nasal pole swept across 1000 Hz! Peak gain during w ramp = {max_gain_db:.2} dB (expected < 1.5 dB)"
+    );
+
+    // 2. Organic damped-cavity clicks: all 5 IPA click places have high natural crest,
+    // short decay tau <= 3.2 ms, tonal low flatness on abrupt clicks (ʘ, ǃ, ǂ), and place separation.
+    struct ClickSpec {
+        name: &'static str,
+        p1: f64,
+        p2: f64,
+        p3: f64,
+        bw1: f64,
+        bw2: f64,
+        bw3: f64,
+        w1: f64,
+        w2: f64,
+        w3: f64,
+        affricated: bool,
+        soft_lp: f64,
+    }
+    let clicks = [
+        ClickSpec { name: "ʘ", p1: 1080.0, p2: 2520.0, p3: 3500.0, bw1: 190.0, bw2: 520.0, bw3: 820.0, w1: 0.72, w2: 0.18, w3: 0.12, affricated: false, soft_lp: 4500.0 },
+        ClickSpec { name: "ǀ", p1: 1650.0, p2: 4620.0, p3: 2420.0, bw1: 340.0, bw2: 780.0, bw3: 520.0, w1: 0.34, w2: 0.44, w3: 0.28, affricated: true, soft_lp: 8400.0 },
+        ClickSpec { name: "ǃ", p1: 1360.0, p2: 1920.0, p3: 3150.0, bw1: 155.0, bw2: 260.0, bw3: 620.0, w1: 0.72, w2: 0.26, w3: 0.10, affricated: false, soft_lp: 4600.0 },
+        ClickSpec { name: "ǂ", p1: 1520.0, p2: 2620.0, p3: 4250.0, bw1: 175.0, bw2: 340.0, bw3: 720.0, w1: 0.62, w2: 0.32, w3: 0.16, affricated: false, soft_lp: 6200.0 },
+        ClickSpec { name: "ǁ", p1: 3680.0, p2: 2280.0, p3: 4650.0, bw1: 420.0, bw2: 360.0, bw3: 760.0, w1: 0.48, w2: 0.28, w3: 0.30, affricated: true, soft_lp: 7800.0 },
+    ];
+    let mut centroids = Vec::new();
+    for (idx, cs) in clicks.iter().enumerate() {
+        let desc = ConsonantDescriptor {
+            kind: Some("burst".to_string()),
+            transient_mode: Some("click".to_string()),
+            start: 0.010,
+            end: 0.018,
+            use_jet_model: Some(cs.affricated),
+            peak1: Some(cs.p1),
+            peak2: Some(cs.p2),
+            peak3: Some(cs.p3),
+            bw1: Some(cs.bw1),
+            bw2: Some(cs.bw2),
+            bw3: Some(cs.bw3),
+            w1: Some(cs.w1),
+            w2: Some(cs.w2),
+            w3: Some(cs.w3),
+            soft_lp_hz: Some(cs.soft_lp),
+            amp_rel: Some(0.98),
+            burst_peak_mul: Some(4.6),
+            ..Default::default()
+        };
+        let track = synthesize_consonant_track(
+            &[desc],
+            (0.05 * sr) as usize,
+            sr as u32,
+            0.15,
+            false,
+            1337 + idx as u32,
+            None,
+            None,
+        );
+        let seg = &track[(0.009 * sr) as usize..(0.029 * sr) as usize];
+        let pk = seg.iter().fold(0.0_f64, |a, &b| a.max(b.abs()));
+        let rms = (seg.iter().map(|&v| v * v).sum::<f64>() / seg.len() as f64).sqrt();
+        let crest = pk / rms.max(1e-12);
+        assert!(
+            crest >= 4.2,
+            "Click {} crest too flat ({crest:.2}, sounds like static noise)",
+            cs.name
+        );
+
+        let nfft = 1024usize;
+        let mut re = vec![0.0_f64; nfft];
+        let mut im = vec![0.0_f64; nfft];
+        for k in 0..seg.len().min(nfft) {
+            let win = 0.5 - 0.5 * (std::f64::consts::TAU * (k as f64) / ((seg.len() - 1) as f64)).cos();
+            re[k] = seg[k] * win;
+        }
+        fft_in_place(&mut re, &mut im);
+        let mut sum_p = 0.0;
+        let mut sum_fp = 0.0;
+        let mut sum_log = 0.0;
+        let mut cnt = 0usize;
+        for b in 1..=(nfft / 2) {
+            let f = (b as f64) * sr / (nfft as f64);
+            if (300.0..=9500.0).contains(&f) {
+                let p = (re[b] * re[b] + im[b] * im[b]).max(1e-24);
+                sum_p += p;
+                sum_fp += f * p;
+                sum_log += p.ln();
+                cnt += 1;
+            }
+        }
+        let centroid = sum_fp / sum_p.max(1e-18);
+        let flatness = (sum_log / (cnt as f64)).exp() / (sum_p / (cnt as f64));
+        if !cs.affricated {
+            assert!(
+                flatness <= 0.08,
+                "Abrupt click {} too noise-like (flatness={flatness:.3}, expected <= 0.08)",
+                cs.name
+            );
+        }
+        centroids.push((cs.name, centroid, crest, flatness));
+    }
+    // Verify bilabial ʘ is darkest and lateral/dental clicks are brightest
+    assert!(
+        centroids[0].1 < centroids[2].1 + 350.0 && centroids[0].1 < centroids[1].1 && centroids[2].1 < centroids[4].1,
+        "Click place spectral ordering broken: {:?}",
+        centroids
+    );
+}

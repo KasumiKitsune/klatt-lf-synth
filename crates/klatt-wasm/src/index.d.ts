@@ -1,5 +1,5 @@
 /**
- * klatt-lf-synth v0.6.8 — Complete TypeScript Declarations for the Single-File Synchronous WASM Package
+ * klatt-lf-synth v0.7.0 — Complete TypeScript Declarations for the Single-File Synchronous WASM Package
  */
 
 export type VoiceGender = 'female' | 'male';
@@ -14,7 +14,15 @@ export type PhoneticsVoice =
 
 export type PhoneticsLanguage = 'zh' | 'ja' | 'en' | 'ipa';
 export type SingingLanguage = 'zh' | 'ja' | 'en' | 'ipa';
-export type SingingStyle = 'pop' | 'ballad' | 'classical';
+export type SingingStyle =
+  | 'pop'
+  | 'ballad'
+  | 'classical'
+  | 'anime'
+  | 'opera'
+  | 'breathy_ballad'
+  | 'rock_belt'
+  | 'choir';
 export type MandarinSingingToneMode = 'neutral' | 'ornamental';
 export type SingingPresetCategory = 'folk' | 'classical' | 'ballad' | 'pop';
 
@@ -521,8 +529,77 @@ export interface VibratoConfig {
 
 export type VibratoOverride = boolean | Partial<VibratoConfig>;
 
+export type AutomationInterp = 'linear' | 'cubic' | 'step';
+
+export interface AutomationPoint {
+  beat?: number;
+  sec?: number;
+  value: number;
+  interp?: AutomationInterp;
+}
+
+export interface AutomationLane {
+  points?: AutomationPoint[];
+  dtSec?: number;
+  startSec?: number;
+  values?: number[];
+}
+
+export interface VocalAutomation {
+  dynamics?: AutomationLane;
+  /** Continuous breathiness `[0.0, 1.0]` (`0.0` modal, `1.0` airy/whispery). */
+  breathiness?: AutomationLane;
+  /**
+   * Continuous vocal tension `[-1.0, 1.0]`: **`> 0` = pressed / belted** (e.g. `+0.25`),
+   * **`< 0` = relaxed / soft** (e.g. `-0.18`).
+   * Opposite sign from `rdBias` (`rdBias < 0` is pressed, `rdBias > 0` is breathy/relaxed).
+   */
+  tension?: AutomationLane;
+  vibratoDepthCents?: AutomationLane;
+  vibratoRateHz?: AutomationLane;
+  pitchBendCents?: AutomationLane;
+  vtScale?: AutomationLane;
+  /** Continuous musical vocal fry / rock growl grit `[0.0, 1.0]` (`0.15..0.35` recommended). */
+  growl?: AutomationLane;
+}
+
+export type PitchOrnament =
+  | { kind: 'shakuri'; depthCents?: number; durMs?: number }
+  | { kind: 'scoop'; depthCents?: number; durMs?: number }
+  | { kind: 'kobushi'; depthCents?: number; durMs?: number; cycles?: number }
+  | { kind: 'fallOff'; depthCents?: number; durMs?: number }
+  | { kind: 'doit'; depthCents?: number; durMs?: number }
+  | { kind: 'graceNote'; midi: number; durMs?: number }
+  | { kind: 'blueNoteBend'; cents: number; durMs?: number };
+
+export type PitchOverrideMode = 'replace' | 'residualCents';
+
+export interface ExternalPitchCurve {
+  dtSec: number;
+  startSec?: number;
+  f0Hz: number[];
+  mixMode: PitchOverrideMode;
+}
+
+export type TempoCurve = 'step' | 'linear';
+
+export interface TempoEvent {
+  beat: number;
+  bpm: number;
+  curve: TempoCurve;
+}
+
+export interface HumanizeConfig {
+  swingRatio?: number;
+  swingGridBeats?: number;
+  timingJitterMs?: number;
+  pitchDriftCents?: number;
+  dynamicsJitter?: number;
+  onsetBreathProb?: number;
+}
+
 export interface SingingNote {
-  pitch: string | number | null;
+  pitch?: string | number | null;
   beats?: number;
   durationSec?: number;
   lyric?: string;
@@ -534,6 +611,19 @@ export interface SingingNote {
   sigh?: boolean;
   vibrato?: VibratoOverride;
   consonantVelocity?: number;
+  lang?: SingingLanguage;
+  register?: string;
+  /** Per-note breathiness `[0.0, 1.0]` (`0.0` modal, `1.0` airy/whispery). */
+  breathiness?: number;
+  /**
+   * Per-note vocal tension `[-1.0, 1.0]`: **`> 0` = pressed / belted**, **`< 0` = relaxed / soft**.
+   * Opposite sign from `rdBias` (`rdBias < 0` is pressed, `rdBias > 0` is breathy/relaxed).
+   */
+  tension?: number;
+  /** Per-note musical vocal fry / rock growl grit `[0.0, 1.0]`. */
+  growl?: number;
+  ornaments?: PitchOrnament[];
+  pitchBendCents?: number;
 }
 
 export interface VocalScore {
@@ -547,12 +637,87 @@ export interface VocalScore {
   transposeSemitones?: number;
   vibrato?: VibratoOverride;
   vtScale?: number;
+  /**
+   * Global Fant LF glottal shape bias (`Rd` offset): **`< 0` = pressed / belted**,
+   * **`> 0` = breathy / relaxed**. Recommended safe range: `[-0.03, +0.05]`.
+   * Opposite sign from `tension` (`tension > 0` is pressed/belted).
+   */
   rdBias?: number;
   noiseFloorDb?: number | null;
   seed?: number;
   leadSilenceSec?: number;
   tailSilenceSec?: number;
+  timeSig?: string;
+  tempoMap?: TempoEvent[];
+  humanize?: HumanizeConfig;
+  automation?: VocalAutomation;
+  pitchOverride?: ExternalPitchCurve;
   notes: SingingNote[];
+}
+
+export interface ChoirPart {
+  score: SingingScoreInput;
+  voice?: PhoneticsVoice;
+  style?: SingingStyle;
+  gainDb?: number;
+  pan?: number;
+  timingJitterMs?: number;
+  pitchDetuneCents?: number;
+  vtScaleJitter?: number;
+  seedOffset?: number;
+  options?: SingOptions;
+}
+
+export interface AutoDoubleTrackOptions {
+  copies?: number;
+  spreadPan?: number;
+  maxDelayMs?: number;
+  detuneCents?: number;
+  formantSpread?: number;
+  includeCenterLead?: boolean;
+  doubleGainDb?: number;
+}
+
+export interface EnsembleOptions {
+  sampleRate?: number;
+  includeStems?: boolean;
+  normalizePeak?: number;
+  baseSeed?: number;
+}
+
+export interface StereoSingResult {
+  pcmLeft: Float32Array;
+  pcmRight: Float32Array;
+  interleavedStereo: Float32Array;
+  sampleRate: number;
+  duration: number;
+  stems: SingResult[] | null;
+}
+
+export type MidiOverlapPolicy = 'error' | 'truncatePrev' | 'splitVoice';
+
+export interface MidiImportOptions {
+  track?: number;
+  channel?: number;
+  defaultLang?: SingingLanguage;
+  pitchBendRangeCents?: number;
+  overlapPolicy?: MidiOverlapPolicy;
+  defaultVoice?: PhoneticsVoice;
+  defaultStyle?: SingingStyle;
+}
+
+export interface LrcExportOptions {
+  title?: string;
+  artist?: string;
+  enhancedWordTags?: boolean;
+  lineGapSec?: number;
+}
+
+export interface AssExportOptions {
+  title?: string;
+  fontName?: string;
+  fontSize?: number;
+  lineGapSec?: number;
 }
 
 export type SingingScoreInput = string | VocalScore;
@@ -608,8 +773,14 @@ export interface SingOptions extends SynthesizePlanOptions {
   toneMode?: MandarinSingingToneMode;
   vibrato?: VibratoOverride;
   vtScale?: number;
+  /**
+   * Global Fant LF glottal shape bias (`Rd` offset): **`< 0` = pressed / belted**,
+   * **`> 0` = breathy / relaxed**. Recommended safe range: `[-0.03, +0.05]`.
+   * Opposite sign from `tension` (`tension > 0` is pressed/belted).
+   */
   rdBias?: number;
   noiseFloorDb?: number | null;
+  clearNoiseFloor?: boolean;
   seed?: number;
   leadSilenceSec?: number;
   tailSilenceSec?: number;
@@ -766,6 +937,22 @@ export declare function singToWav(
   options?: SingToWavOptions | null
 ): SingToWavResult;
 
+export declare function singEnsemble(
+  parts: readonly ChoirPart[],
+  options?: EnsembleOptions | null
+): StereoSingResult;
+
+export declare function singAutoDoubleTrack(
+  scoreInput: SingingScoreInput,
+  baseOptions?: SingOptions | null,
+  adtOptions?: AutoDoubleTrackOptions | null
+): StereoSingResult;
+
+export declare function importMidiVocal(
+  smfBytes: Uint8Array,
+  options?: MidiImportOptions | null
+): VocalScore;
+
 export declare function compileSinging(
   scoreInput: SingingScoreInput,
   options?: SingOptions | null
@@ -782,6 +969,16 @@ export declare function parseSingingDsl(
   defaultLang?: string | null
 ): VocalScore;
 
+export declare function midiToHz(midi: number): number;
+export declare function hzToMidi(hz: number): number;
+export declare function parsePitchStrToMidi(
+  pitch: string,
+  keyBaseMidi?: number | null
+): number | null;
+export declare function detectSingingLanguage(
+  input: SingingScoreInput | readonly SingingNote[]
+): SingingLanguage;
+
 export declare function extractVoicePrint(
   pcm: Float32Array | Float64Array | ArrayLike<number>,
   sampleRateOrOptions?: number | ExtractVoicePrintOptions | null,
@@ -797,6 +994,13 @@ export declare function encodeWav(
   maybeOptions?: Omit<WavEncodeOptions, 'sampleRate'> | null
 ): Uint8Array;
 
+export declare function encodeWavStereo(
+  left: Float32Array | Float64Array | ArrayLike<number>,
+  right: Float32Array | Float64Array | ArrayLike<number>,
+  sampleRate?: number | null,
+  dither?: boolean | null
+): Uint8Array;
+
 export declare function decodeWav(wavBytes: Uint8Array): DecodedWavAudio;
 
 export declare function groundTruthToTextGrid(
@@ -807,6 +1011,16 @@ export declare function groundTruthToTextGrid(
 export declare function groundTruthToTsv(
   gt: GroundTruth | SingingGroundTruth | GroundTruthLike,
   options?: TsvExportOptions | null
+): string;
+
+export declare function singingGroundTruthToLrc(
+  gt: SingingGroundTruth,
+  options?: LrcExportOptions | null
+): string;
+
+export declare function singingGroundTruthToAss(
+  gt: SingingGroundTruth,
+  options?: AssExportOptions | null
 ): string;
 
 export declare function getPresets(lang: 'all' | '*'): Record<PhoneticsLanguage, LanguagePresetPack>;

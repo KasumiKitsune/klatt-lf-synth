@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use klatt_types::{SynthesisCurves, VoicePrint};
+use klatt_types::{SynthesisCurves, VoicePrint, VoicePrintSetting, VoiceSliceInput};
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::ffi;
@@ -208,6 +208,232 @@ pub fn py_to_json_value(
         "Unsupported value type in options/score: {}",
         obj.get_type().name().map(|n| n.to_string()).unwrap_or_else(|_| "<unknown>".to_string())
     )))
+}
+
+fn dict_get_any<'py>(
+    dict: &Bound<'py, PyDict>,
+    keys: &[&str],
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    for &k in keys {
+        if let Some(v) = dict.get_item(k)? {
+            if !v.is_none() {
+                return Ok(Some(v));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Fast zero-JSON extractor for a Python `VoiceSliceInput` dict (`{"pcm": AudioSamples|ndarray|..., "sample_rate": 24000}`).
+pub fn extract_voice_slice_fast(
+    py: Python<'_>,
+    obj: &Bound<'_, PyAny>,
+) -> PyResult<VoiceSliceInput> {
+    let dict = obj.downcast::<PyDict>().map_err(|_| {
+        PyTypeError::new_err("voice_slice must be a dict with keys 'pcm' and 'sample_rate'")
+    })?;
+    let pcm_obj = dict_get_any(dict, &["pcm"])?
+        .ok_or_else(|| PyValueError::new_err("voice_slice dictionary is missing required key 'pcm'"))?;
+    let pcm = extract_f32_pcm(py, &pcm_obj)?;
+    let sample_rate = match dict_get_any(dict, &["sampleRate", "sample_rate"])? {
+        Some(sr_obj) => {
+            let sr_f: f64 = sr_obj.extract().map_err(|_| {
+                PyValueError::new_err("voice_slice sample_rate must be a positive number")
+            })?;
+            if !sr_f.is_finite() || sr_f <= 0.0 {
+                return Err(PyValueError::new_err(format!(
+                    "Invalid voice_slice sample_rate: {sr_f}"
+                )));
+            }
+            sr_f.round() as u32
+        }
+        None => 24000,
+    };
+    Ok(VoiceSliceInput { pcm, sample_rate })
+}
+
+/// Fast zero-JSON extractor for Python `voice_print` (`VoicePrint` dict, `bool`, or `None`).
+pub fn extract_voice_print_setting_fast(
+    py: Python<'_>,
+    obj: &Bound<'_, PyAny>,
+) -> PyResult<Option<VoicePrintSetting>> {
+    if obj.is_none() {
+        return Ok(None);
+    }
+    if let Ok(b) = obj.downcast::<PyBool>() {
+        return if b.is_true() {
+            Ok(None)
+        } else {
+            Ok(Some(VoicePrintSetting::Disabled(false)))
+        };
+    }
+    let dict = obj.downcast::<PyDict>().map_err(|_| {
+        PyTypeError::new_err("voice_print must be a VoicePrint dict, bool, or None")
+    })?;
+
+    let id: String = match dict_get_any(dict, &["id"])? {
+        Some(v) => v
+            .extract()
+            .map_err(|e| PyValueError::new_err(format!("Invalid voice_print 'id': {e}")))?,
+        None => "custom".to_string(),
+    };
+    let sample_rate: u32 = match dict_get_any(dict, &["sampleRate", "sample_rate"])? {
+        Some(v) => {
+            let sr_f: f64 = v.extract().map_err(|e| {
+                PyValueError::new_err(format!("Invalid voice_print 'sampleRate': {e}"))
+            })?;
+            if !sr_f.is_finite() || sr_f <= 0.0 {
+                return Err(PyValueError::new_err(format!(
+                    "Invalid voice_print 'sampleRate': {sr_f}"
+                )));
+            }
+            sr_f.round() as u32
+        }
+        None => 24000,
+    };
+    let f0_median_hz: f64 = match dict_get_any(dict, &["f0MedianHz", "f0_median_hz"])? {
+        Some(v) => {
+            let f: f64 = v.extract().map_err(|e| {
+                PyValueError::new_err(format!("Invalid voice_print 'f0MedianHz': {e}"))
+            })?;
+            if !f.is_finite() {
+                return Err(PyValueError::new_err(format!(
+                    "Non-finite voice_print 'f0MedianHz': {f}"
+                )));
+            }
+            f
+        }
+        None => {
+            return Err(PyValueError::new_err(
+                "Invalid voice_print dictionary: missing required field 'f0MedianHz'",
+            ));
+        }
+    };
+    let glottal_obj = dict_get_any(
+        dict,
+        &["glottalResidual256", "glottal_residual256", "glottal_residual_256"],
+    )?
+    .ok_or_else(|| {
+        PyValueError::new_err(
+            "Invalid voice_print dictionary: missing required field 'glottalResidual256'",
+        )
+    })?;
+    let glottal_residual256 = extract_f32_pcm(py, &glottal_obj)?;
+    let cavity_obj = dict_get_any(dict, &["cavityFir64", "cavity_fir64", "cavity_fir_64"])?
+        .ok_or_else(|| {
+            PyValueError::new_err(
+                "Invalid voice_print dictionary: missing required field 'cavityFir64'",
+            )
+        })?;
+    let cavity_fir64 = extract_f32_pcm(py, &cavity_obj)?;
+    let residual_mix: f64 = match dict_get_any(dict, &["residualMix", "residual_mix"])? {
+        Some(v) => v.extract().map_err(|e| {
+            PyValueError::new_err(format!("Invalid voice_print 'residualMix': {e}"))
+        })?,
+        None => 0.15,
+    };
+    let cavity_mix: f64 = match dict_get_any(dict, &["cavityMix", "cavity_mix"])? {
+        Some(v) => v.extract().map_err(|e| {
+            PyValueError::new_err(format!("Invalid voice_print 'cavityMix': {e}"))
+        })?,
+        None => 1.0,
+    };
+    let flutter_cents: f64 = match dict_get_any(dict, &["flutterCents", "flutter_cents"])? {
+        Some(v) => v.extract().map_err(|e| {
+            PyValueError::new_err(format!("Invalid voice_print 'flutterCents': {e}"))
+        })?,
+        None => 3.8,
+    };
+
+    Ok(Some(VoicePrintSetting::Custom(VoicePrint {
+        id,
+        sample_rate,
+        f0_median_hz,
+        glottal_residual256,
+        cavity_fir64,
+        residual_mix,
+        cavity_mix,
+        flutter_cents,
+    })))
+}
+
+/// Merge optional `options` dict, explicit named keyword arguments, and `**kwargs` into a target
+/// Rust options struct `T`, while extracting `voice_print` and `voice_slice` via zero-JSON fast paths.
+pub fn deserialize_merged_options_with_vp<T: DeserializeOwned + Default>(
+    py: Python<'_>,
+    options: Option<&Bound<'_, PyDict>>,
+    explicit_pairs: &[(&str, Option<&Bound<'_, PyAny>>)],
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<(Option<T>, Option<VoicePrintSetting>, Option<VoiceSliceInput>)> {
+    let mut map = Map::new();
+    let mut vp_out: Option<VoicePrintSetting> = None;
+    let mut vs_out: Option<VoiceSliceInput> = None;
+    let mut has_vp_or_vs = false;
+
+    let mut handle_entry = |camel_key: String, val: &Bound<'_, PyAny>| -> PyResult<()> {
+        if camel_key == "voicePrint" {
+            vp_out = extract_voice_print_setting_fast(py, val)?;
+            has_vp_or_vs = true;
+            return Ok(());
+        }
+        if camel_key == "voiceSlice" {
+            vs_out = if val.is_none() {
+                None
+            } else {
+                Some(extract_voice_slice_fast(py, val)?)
+            };
+            has_vp_or_vs = true;
+            return Ok(());
+        }
+        if !val.is_none() {
+            map.insert(camel_key, py_to_json_value(py, val, true)?);
+        }
+        Ok(())
+    };
+
+    if let Some(opt_dict) = options {
+        for (k, v) in opt_dict.iter() {
+            if v.is_none() {
+                continue;
+            }
+            let raw_k: String = k
+                .extract()
+                .map_err(|_| PyTypeError::new_err("options dictionary keys must be strings"))?;
+            handle_entry(snake_to_camel(&raw_k), &v)?;
+        }
+    }
+
+    for &(camel_key, val_opt) in explicit_pairs {
+        if let Some(val) = val_opt {
+            if !val.is_none() {
+                handle_entry(camel_key.to_string(), val)?;
+            }
+        }
+    }
+
+    if let Some(kw_dict) = kwargs {
+        for (k, v) in kw_dict.iter() {
+            if v.is_none() {
+                continue;
+            }
+            let raw_k: String = k
+                .extract()
+                .map_err(|_| PyTypeError::new_err("keyword argument names must be strings"))?;
+            handle_entry(snake_to_camel(&raw_k), &v)?;
+        }
+    }
+
+    if map.is_empty() && !has_vp_or_vs {
+        return Ok((None, None, None));
+    }
+
+    let parsed: T = if map.is_empty() {
+        T::default()
+    } else {
+        serde_json::from_value(Value::Object(map))
+            .map_err(|e| PyValueError::new_err(format!("Invalid options: {e}")))?
+    };
+    Ok((Some(parsed), vp_out, vs_out))
 }
 
 /// Merge optional `options` dict, explicit named keyword arguments, and `**kwargs` into a single

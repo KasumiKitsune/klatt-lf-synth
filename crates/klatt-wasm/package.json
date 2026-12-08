@@ -1,6 +1,6 @@
 {
   "name": "klatt-lf-synth",
-  "version": "0.6.8",
+  "version": "0.7.0",
   "description": "Zero-dependency physical vocal-tract speech & singing synthesizer powered by a unified Rust + WebAssembly core (4x-oversampled Fant LF glottal source, normal-form Klatt vocal tract, Universal Tonal IPA, and SVS).",
   "author": "KasumiKitsune & T·Grid Contributors",
   "license": "MIT",

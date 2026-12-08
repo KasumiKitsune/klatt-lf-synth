@@ -11,14 +11,16 @@ use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use klatt_core::{
-    IpaCompileOverrides, JapaneseLexiconResult, MultilingualCompileOverrides, SingOptions,
-    SingToWavOptions, SingingScoreInput, SynthesizeIpaOptions, SynthesizeIpaToWavOptions,
-    SynthesizeOptions, SynthesizeToWavOptions, VocalScore, ALL_PHONETICS_LANGUAGES,
+    AutoDoubleTrackOptions, ChoirPart, EnsembleOptions, IpaCompileOverrides, JapaneseLexiconResult,
+    MidiImportOptions, MultilingualCompileOverrides, SingOptions, SingToWavOptions, SingingNote,
+    SingingScoreInput, SynthesizeIpaOptions, SynthesizeIpaToWavOptions, SynthesizeOptions,
+    SynthesizeToWavOptions, VocalScore, ALL_PHONETICS_LANGUAGES,
 };
 use klatt_types::{
-    ExtractVoicePrintOptions, GroundTruth, SingingGroundTruth, SynthesisOutput, SynthesisPlan,
-    SynthesizePlanOptions, TextGridExportOptions, TsvExportOptions, WavEncodeOptions,
-    SUPPORTED_VOICES,
+    AssExportOptions, ExtractVoicePrintOptions, GroundTruth, GroundTruthEvent, GroundTruthPhone,
+    GroundTruthSyllable, LrcExportOptions, PhoneticsVoice, SingingGroundTruth, SynthesisOutput,
+    SynthesisPlan, SynthesizePlanOptions, TargetGuide, TextGridExportOptions, TsvExportOptions,
+    WavEncodeOptions, SUPPORTED_VOICES, VOICE_PROFILES,
 };
 use pyo3::exceptions::{PyIndexError, PyTypeError, PyValueError};
 use pyo3::ffi;
@@ -26,10 +28,13 @@ use pyo3::gc::PyVisit;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList, PyString, PyTuple};
 use pyo3::PyTraverseError;
+use serde::Deserialize;
 
 use crate::convert::{
-    deserialize_merged_options, extract_f32_pcm, py_to_json_value, serialize_to_pydict,
-     serialize_to_pylist, LazyCurvesDict, LazyPyDict, LazyPyList,
+    deserialize_merged_options, deserialize_merged_options_with_vp, extract_f32_pcm,
+    extract_voice_print_setting_fast, extract_voice_slice_fast, py_to_json_value,
+    serialize_to_pydict, serialize_to_pylist, snake_to_camel, LazyCurvesDict, LazyPyDict,
+    LazyPyList,
 };
 
 // ============================================================================
@@ -702,6 +707,96 @@ impl PlanSynthResult {
     }
 }
 
+/// Stereo ensemble / auto-double-track output returned by `sing_ensemble()` and `sing_auto_double_track()`.
+#[pyclass(frozen, module = "klatt_lf_synth")]
+pub struct StereoSingResult {
+    #[pyo3(get)]
+    pub pcm_left: Py<AudioSamples>,
+    #[pyo3(get)]
+    pub pcm_right: Py<AudioSamples>,
+    #[pyo3(get)]
+    pub interleaved_stereo: Py<AudioSamples>,
+    #[pyo3(get)]
+    pub sample_rate: u32,
+    #[pyo3(get)]
+    pub duration: f64,
+    stems: Option<Vec<Py<SingResult>>>,
+}
+
+impl StereoSingResult {
+    fn from_core(py: Python<'_>, res: klatt_core::StereoSingResult) -> PyResult<Self> {
+        let stems = match res.stems {
+            Some(list) => {
+                let mut out = Vec::with_capacity(list.len());
+                for item in list {
+                    out.push(Py::new(py, SingResult::from_core(py, item)?)?);
+                }
+                Some(out)
+            }
+            None => None,
+        };
+        Ok(Self {
+            pcm_left: Py::new(py, AudioSamples::from_vec(res.pcm_left))?,
+            pcm_right: Py::new(py, AudioSamples::from_vec(res.pcm_right))?,
+            interleaved_stereo: Py::new(py, AudioSamples::from_vec(res.interleaved_stereo))?,
+            sample_rate: res.sample_rate,
+            duration: res.duration,
+            stems,
+        })
+    }
+}
+
+#[pymethods]
+impl StereoSingResult {
+    #[getter]
+    pub fn stems<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyList>>> {
+        match &self.stems {
+            Some(items) => {
+                let list = PyList::empty(py);
+                for s in items {
+                    list.append(s.bind(py))?;
+                }
+                Ok(Some(list))
+            }
+            None => Ok(None),
+        }
+    }
+
+    pub fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let d = PyDict::new(py);
+        d.set_item("pcm_left", self.pcm_left.bind(py))?;
+        d.set_item("pcm_right", self.pcm_right.bind(py))?;
+        d.set_item("interleaved_stereo", self.interleaved_stereo.bind(py))?;
+        d.set_item("sample_rate", self.sample_rate)?;
+        d.set_item("duration", self.duration)?;
+        match self.stems(py)? {
+            Some(s) => d.set_item("stems", s)?,
+            None => d.set_item("stems", py.None())?,
+        }
+        Ok(d)
+    }
+
+    pub fn __repr__(&self, py: Python<'_>) -> String {
+        let n = self.pcm_left.bind(py).get().__len__();
+        format!(
+            "StereoSingResult(frames={}, sample_rate={}, duration={:.3}s)",
+            n, self.sample_rate, self.duration
+        )
+    }
+
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(&self.pcm_left)?;
+        visit.call(&self.pcm_right)?;
+        visit.call(&self.interleaved_stereo)?;
+        if let Some(ref stems) = self.stems {
+            for s in stems {
+                visit.call(s)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 // ============================================================================
 // 3. Pythonic Top-Level Synthesis, Singing, VoicePrint & Utility Functions
 // ============================================================================
@@ -742,8 +837,12 @@ fn run_speak_impl(
         ("voicePrint", voice_print),
         ("voiceSlice", voice_slice),
     ];
-    let opts: Option<SynthesizeOptions> =
-        deserialize_merged_options(py, options, &explicit, kwargs)?;
+    let (mut opts, vp, vs): (Option<SynthesizeOptions>, _, _) =
+        deserialize_merged_options_with_vp(py, options, &explicit, kwargs)?;
+    if let Some(ref mut o) = opts {
+        o.voice_print = vp;
+        o.voice_slice = vs;
+    }
     let text_owned = text.to_owned();
     let res = py
         .allow_threads(move || klatt_core::synthesize(&text_owned, opts.as_ref()))
@@ -776,8 +875,12 @@ fn run_speak_to_wav_impl(
         ("voicePrint", voice_print),
         ("voiceSlice", voice_slice),
     ];
-    let opts: Option<SynthesizeToWavOptions> =
-        deserialize_merged_options(py, options, &explicit, kwargs)?;
+    let (mut opts, vp, vs): (Option<SynthesizeToWavOptions>, _, _) =
+        deserialize_merged_options_with_vp(py, options, &explicit, kwargs)?;
+    if let Some(ref mut o) = opts {
+        o.voice_print = vp;
+        o.voice_slice = vs;
+    }
     let text_owned = text.to_owned();
     let res = py
         .allow_threads(move || klatt_core::synthesize_to_wav(&text_owned, opts.as_ref()))
@@ -1003,8 +1106,12 @@ pub fn synthesize_ipa(
         ("voicePrint", voice_print),
         ("voiceSlice", voice_slice),
     ];
-    let opts: Option<SynthesizeIpaOptions> =
-        deserialize_merged_options(py, options, &explicit, kwargs)?;
+    let (mut opts, vp, vs): (Option<SynthesizeIpaOptions>, _, _) =
+        deserialize_merged_options_with_vp(py, options, &explicit, kwargs)?;
+    if let Some(ref mut o) = opts {
+        o.voice_print = vp;
+        o.voice_slice = vs;
+    }
     let ipa_owned = ipa_text.to_owned();
     let res = py
         .allow_threads(move || klatt_core::synthesize_ipa(&ipa_owned, opts.as_ref()))
@@ -1059,8 +1166,12 @@ pub fn synthesize_ipa_to_wav(
         ("voicePrint", voice_print),
         ("voiceSlice", voice_slice),
     ];
-    let opts: Option<SynthesizeIpaToWavOptions> =
-        deserialize_merged_options(py, options, &explicit, kwargs)?;
+    let (mut opts, vp, vs): (Option<SynthesizeIpaToWavOptions>, _, _) =
+        deserialize_merged_options_with_vp(py, options, &explicit, kwargs)?;
+    if let Some(ref mut o) = opts {
+        o.voice_print = vp;
+        o.voice_slice = vs;
+    }
     let ipa_owned = ipa_text.to_owned();
     let res = py
         .allow_threads(move || klatt_core::synthesize_ipa_to_wav(&ipa_owned, opts.as_ref()))
@@ -1080,7 +1191,21 @@ pub fn synthesize_ipa_to_wav(
     lang = None,
     tone_mode = None,
     transpose_semitones = None,
+    f1_tracking = None,
+    auto_dynamics = None,
+    vibrato = None,
+    vt_scale = None,
+    rd_bias = None,
+    noise_floor_db = None,
+    clear_noise_floor = None,
+    seed = None,
+    lead_silence_sec = None,
+    tail_silence_sec = None,
     sample_rate = None,
+    oversample = None,
+    principles = None,
+    max_duration_sec = None,
+    is_singing = None,
     voice_print = None,
     voice_slice = None,
     **kwargs
@@ -1096,7 +1221,21 @@ pub fn sing(
     lang: Option<&Bound<'_, PyAny>>,
     tone_mode: Option<&Bound<'_, PyAny>>,
     transpose_semitones: Option<&Bound<'_, PyAny>>,
+    f1_tracking: Option<&Bound<'_, PyAny>>,
+    auto_dynamics: Option<&Bound<'_, PyAny>>,
+    vibrato: Option<&Bound<'_, PyAny>>,
+    vt_scale: Option<&Bound<'_, PyAny>>,
+    rd_bias: Option<&Bound<'_, PyAny>>,
+    noise_floor_db: Option<&Bound<'_, PyAny>>,
+    clear_noise_floor: Option<&Bound<'_, PyAny>>,
+    seed: Option<&Bound<'_, PyAny>>,
+    lead_silence_sec: Option<&Bound<'_, PyAny>>,
+    tail_silence_sec: Option<&Bound<'_, PyAny>>,
     sample_rate: Option<&Bound<'_, PyAny>>,
+    oversample: Option<&Bound<'_, PyAny>>,
+    principles: Option<&Bound<'_, PyAny>>,
+    max_duration_sec: Option<&Bound<'_, PyAny>>,
+    is_singing: Option<&Bound<'_, PyAny>>,
     voice_print: Option<&Bound<'_, PyAny>>,
     voice_slice: Option<&Bound<'_, PyAny>>,
     kwargs: Option<&Bound<'_, PyDict>>,
@@ -1109,11 +1248,30 @@ pub fn sing(
         ("lang", lang),
         ("toneMode", tone_mode),
         ("transposeSemitones", transpose_semitones),
+        ("f1Tracking", f1_tracking),
+        ("autoDynamics", auto_dynamics),
+        ("vibrato", vibrato),
+        ("vtScale", vt_scale),
+        ("rdBias", rd_bias),
+        ("noiseFloorDb", noise_floor_db),
+        ("clearNoiseFloor", clear_noise_floor),
+        ("seed", seed),
+        ("leadSilenceSec", lead_silence_sec),
+        ("tailSilenceSec", tail_silence_sec),
         ("sampleRate", sample_rate),
+        ("oversample", oversample),
+        ("principles", principles),
+        ("maxDurationSec", max_duration_sec),
+        ("isSinging", is_singing),
         ("voicePrint", voice_print),
         ("voiceSlice", voice_slice),
     ];
-    let opts: Option<SingOptions> = deserialize_merged_options(py, options, &explicit, kwargs)?;
+    let (mut opts, vp, vs): (Option<SingOptions>, _, _) =
+        deserialize_merged_options_with_vp(py, options, &explicit, kwargs)?;
+    if let Some(ref mut o) = opts {
+        o.voice_print = vp;
+        o.voice_slice = vs;
+    }
     let res = py
         .allow_threads(move || klatt_core::sing(&score_input, opts.as_ref()))
         .map_err(PyValueError::new_err)?;
@@ -1132,9 +1290,25 @@ pub fn sing(
     lang = None,
     tone_mode = None,
     transpose_semitones = None,
+    f1_tracking = None,
+    auto_dynamics = None,
+    vibrato = None,
+    vt_scale = None,
+    rd_bias = None,
+    noise_floor_db = None,
+    clear_noise_floor = None,
+    seed = None,
+    lead_silence_sec = None,
+    tail_silence_sec = None,
     sample_rate = None,
+    oversample = None,
+    principles = None,
+    max_duration_sec = None,
+    is_singing = None,
     bit_depth = None,
     dither = None,
+    text_grid_options = None,
+    tsv_options = None,
     voice_print = None,
     voice_slice = None,
     **kwargs
@@ -1150,9 +1324,25 @@ pub fn sing_to_wav(
     lang: Option<&Bound<'_, PyAny>>,
     tone_mode: Option<&Bound<'_, PyAny>>,
     transpose_semitones: Option<&Bound<'_, PyAny>>,
+    f1_tracking: Option<&Bound<'_, PyAny>>,
+    auto_dynamics: Option<&Bound<'_, PyAny>>,
+    vibrato: Option<&Bound<'_, PyAny>>,
+    vt_scale: Option<&Bound<'_, PyAny>>,
+    rd_bias: Option<&Bound<'_, PyAny>>,
+    noise_floor_db: Option<&Bound<'_, PyAny>>,
+    clear_noise_floor: Option<&Bound<'_, PyAny>>,
+    seed: Option<&Bound<'_, PyAny>>,
+    lead_silence_sec: Option<&Bound<'_, PyAny>>,
+    tail_silence_sec: Option<&Bound<'_, PyAny>>,
     sample_rate: Option<&Bound<'_, PyAny>>,
+    oversample: Option<&Bound<'_, PyAny>>,
+    principles: Option<&Bound<'_, PyAny>>,
+    max_duration_sec: Option<&Bound<'_, PyAny>>,
+    is_singing: Option<&Bound<'_, PyAny>>,
     bit_depth: Option<&Bound<'_, PyAny>>,
     dither: Option<&Bound<'_, PyAny>>,
+    text_grid_options: Option<&Bound<'_, PyAny>>,
+    tsv_options: Option<&Bound<'_, PyAny>>,
     voice_print: Option<&Bound<'_, PyAny>>,
     voice_slice: Option<&Bound<'_, PyAny>>,
     kwargs: Option<&Bound<'_, PyDict>>,
@@ -1165,18 +1355,636 @@ pub fn sing_to_wav(
         ("lang", lang),
         ("toneMode", tone_mode),
         ("transposeSemitones", transpose_semitones),
+        ("f1Tracking", f1_tracking),
+        ("autoDynamics", auto_dynamics),
+        ("vibrato", vibrato),
+        ("vtScale", vt_scale),
+        ("rdBias", rd_bias),
+        ("noiseFloorDb", noise_floor_db),
+        ("clearNoiseFloor", clear_noise_floor),
+        ("seed", seed),
+        ("leadSilenceSec", lead_silence_sec),
+        ("tailSilenceSec", tail_silence_sec),
         ("sampleRate", sample_rate),
+        ("oversample", oversample),
+        ("principles", principles),
+        ("maxDurationSec", max_duration_sec),
+        ("isSinging", is_singing),
         ("bitDepth", bit_depth),
         ("dither", dither),
+        ("textGridOptions", text_grid_options),
+        ("tsvOptions", tsv_options),
         ("voicePrint", voice_print),
         ("voiceSlice", voice_slice),
     ];
-    let opts: Option<SingToWavOptions> =
-        deserialize_merged_options(py, options, &explicit, kwargs)?;
+    let (mut opts, vp, vs): (Option<SingToWavOptions>, _, _) =
+        deserialize_merged_options_with_vp(py, options, &explicit, kwargs)?;
+    if let Some(ref mut o) = opts {
+        o.sing.voice_print = vp;
+        o.sing.voice_slice = vs;
+    }
     let res = py
         .allow_threads(move || klatt_core::sing_to_wav(&score_input, opts.as_ref()))
         .map_err(PyValueError::new_err)?;
     SingWavResult::from_core(py, res)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_compile_singing_impl<'py>(
+    py: Python<'py>,
+    score: &Bound<'py, PyAny>,
+    options: Option<&Bound<'py, PyDict>>,
+    voice: Option<&Bound<'py, PyAny>>,
+    style: Option<&Bound<'py, PyAny>>,
+    bpm: Option<&Bound<'py, PyAny>>,
+    lang: Option<&Bound<'py, PyAny>>,
+    tone_mode: Option<&Bound<'py, PyAny>>,
+    transpose_semitones: Option<&Bound<'py, PyAny>>,
+    f1_tracking: Option<&Bound<'py, PyAny>>,
+    auto_dynamics: Option<&Bound<'py, PyAny>>,
+    vibrato: Option<&Bound<'py, PyAny>>,
+    vt_scale: Option<&Bound<'py, PyAny>>,
+    rd_bias: Option<&Bound<'py, PyAny>>,
+    noise_floor_db: Option<&Bound<'py, PyAny>>,
+    clear_noise_floor: Option<&Bound<'py, PyAny>>,
+    seed: Option<&Bound<'py, PyAny>>,
+    lead_silence_sec: Option<&Bound<'py, PyAny>>,
+    tail_silence_sec: Option<&Bound<'py, PyAny>>,
+    voice_print: Option<&Bound<'py, PyAny>>,
+    voice_slice: Option<&Bound<'py, PyAny>>,
+    kwargs: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let score_input = parse_singing_score_arg(py, score)?;
+    let explicit = [
+        ("voice", voice),
+        ("style", style),
+        ("bpm", bpm),
+        ("lang", lang),
+        ("toneMode", tone_mode),
+        ("transposeSemitones", transpose_semitones),
+        ("f1Tracking", f1_tracking),
+        ("autoDynamics", auto_dynamics),
+        ("vibrato", vibrato),
+        ("vtScale", vt_scale),
+        ("rdBias", rd_bias),
+        ("noiseFloorDb", noise_floor_db),
+        ("clearNoiseFloor", clear_noise_floor),
+        ("seed", seed),
+        ("leadSilenceSec", lead_silence_sec),
+        ("tailSilenceSec", tail_silence_sec),
+        ("voicePrint", voice_print),
+        ("voiceSlice", voice_slice),
+    ];
+    let (mut opts, vp, vs): (Option<SingOptions>, _, _) =
+        deserialize_merged_options_with_vp(py, options, &explicit, kwargs)?;
+    if let Some(ref mut o) = opts {
+        o.voice_print = vp;
+        o.voice_slice = vs;
+    }
+    let compiled = py
+        .allow_threads(move || klatt_core::compile_singing(&score_input, opts.as_ref()))
+        .map_err(PyValueError::new_err)?;
+    serialize_to_pydict(py, &compiled)
+}
+
+/// Compile a singing DSL string or `VocalScore` dictionary into `{plan, groundTruth, score, meta}` without rendering PCM.
+#[pyfunction]
+#[pyo3(signature = (
+    score,
+    options = None,
+    *,
+    voice = None,
+    style = None,
+    bpm = None,
+    lang = None,
+    tone_mode = None,
+    transpose_semitones = None,
+    f1_tracking = None,
+    auto_dynamics = None,
+    vibrato = None,
+    vt_scale = None,
+    rd_bias = None,
+    noise_floor_db = None,
+    clear_noise_floor = None,
+    seed = None,
+    lead_silence_sec = None,
+    tail_silence_sec = None,
+    voice_print = None,
+    voice_slice = None,
+    **kwargs
+))]
+#[allow(clippy::too_many_arguments)]
+pub fn compile_singing<'py>(
+    py: Python<'py>,
+    score: &Bound<'py, PyAny>,
+    options: Option<&Bound<'py, PyDict>>,
+    voice: Option<&Bound<'py, PyAny>>,
+    style: Option<&Bound<'py, PyAny>>,
+    bpm: Option<&Bound<'py, PyAny>>,
+    lang: Option<&Bound<'py, PyAny>>,
+    tone_mode: Option<&Bound<'py, PyAny>>,
+    transpose_semitones: Option<&Bound<'py, PyAny>>,
+    f1_tracking: Option<&Bound<'py, PyAny>>,
+    auto_dynamics: Option<&Bound<'py, PyAny>>,
+    vibrato: Option<&Bound<'py, PyAny>>,
+    vt_scale: Option<&Bound<'py, PyAny>>,
+    rd_bias: Option<&Bound<'py, PyAny>>,
+    noise_floor_db: Option<&Bound<'py, PyAny>>,
+    clear_noise_floor: Option<&Bound<'py, PyAny>>,
+    seed: Option<&Bound<'py, PyAny>>,
+    lead_silence_sec: Option<&Bound<'py, PyAny>>,
+    tail_silence_sec: Option<&Bound<'py, PyAny>>,
+    voice_print: Option<&Bound<'py, PyAny>>,
+    voice_slice: Option<&Bound<'py, PyAny>>,
+    kwargs: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    run_compile_singing_impl(
+        py,
+        score,
+        options,
+        voice,
+        style,
+        bpm,
+        lang,
+        tone_mode,
+        transpose_semitones,
+        f1_tracking,
+        auto_dynamics,
+        vibrato,
+        vt_scale,
+        rd_bias,
+        noise_floor_db,
+        clear_noise_floor,
+        seed,
+        lead_silence_sec,
+        tail_silence_sec,
+        voice_print,
+        voice_slice,
+        kwargs,
+    )
+}
+
+/// Alias for [`compile_singing`].
+#[pyfunction]
+#[pyo3(signature = (
+    score,
+    options = None,
+    *,
+    voice = None,
+    style = None,
+    bpm = None,
+    lang = None,
+    tone_mode = None,
+    transpose_semitones = None,
+    f1_tracking = None,
+    auto_dynamics = None,
+    vibrato = None,
+    vt_scale = None,
+    rd_bias = None,
+    noise_floor_db = None,
+    clear_noise_floor = None,
+    seed = None,
+    lead_silence_sec = None,
+    tail_silence_sec = None,
+    voice_print = None,
+    voice_slice = None,
+    **kwargs
+))]
+#[allow(clippy::too_many_arguments)]
+pub fn compile_singing_score<'py>(
+    py: Python<'py>,
+    score: &Bound<'py, PyAny>,
+    options: Option<&Bound<'py, PyDict>>,
+    voice: Option<&Bound<'py, PyAny>>,
+    style: Option<&Bound<'py, PyAny>>,
+    bpm: Option<&Bound<'py, PyAny>>,
+    lang: Option<&Bound<'py, PyAny>>,
+    tone_mode: Option<&Bound<'py, PyAny>>,
+    transpose_semitones: Option<&Bound<'py, PyAny>>,
+    f1_tracking: Option<&Bound<'py, PyAny>>,
+    auto_dynamics: Option<&Bound<'py, PyAny>>,
+    vibrato: Option<&Bound<'py, PyAny>>,
+    vt_scale: Option<&Bound<'py, PyAny>>,
+    rd_bias: Option<&Bound<'py, PyAny>>,
+    noise_floor_db: Option<&Bound<'py, PyAny>>,
+    clear_noise_floor: Option<&Bound<'py, PyAny>>,
+    seed: Option<&Bound<'py, PyAny>>,
+    lead_silence_sec: Option<&Bound<'py, PyAny>>,
+    tail_silence_sec: Option<&Bound<'py, PyAny>>,
+    voice_print: Option<&Bound<'py, PyAny>>,
+    voice_slice: Option<&Bound<'py, PyAny>>,
+    kwargs: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    run_compile_singing_impl(
+        py,
+        score,
+        options,
+        voice,
+        style,
+        bpm,
+        lang,
+        tone_mode,
+        transpose_semitones,
+        f1_tracking,
+        auto_dynamics,
+        vibrato,
+        vt_scale,
+        rd_bias,
+        noise_floor_db,
+        clear_noise_floor,
+        seed,
+        lead_silence_sec,
+        tail_silence_sec,
+        voice_print,
+        voice_slice,
+        kwargs,
+    )
+}
+
+/// Parse a Slash-DSL, Jianpu (`@key`), or MML bar-score string into a structured `VocalScore` dict.
+#[pyfunction]
+#[pyo3(signature = (dsl, default_bpm = None, default_lang = None))]
+pub fn parse_singing_dsl<'py>(
+    py: Python<'py>,
+    dsl: &str,
+    default_bpm: Option<f64>,
+    default_lang: Option<&str>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let score = klatt_core::parse_singing_dsl(dsl, default_bpm, default_lang)
+        .map_err(PyValueError::new_err)?;
+    serialize_to_pydict(py, &score)
+}
+
+/// Convert MIDI note number (e.g. `69.0`) to frequency in Hz (`440.0`).
+#[pyfunction]
+pub fn midi_to_hz(midi: f64) -> f64 {
+    klatt_core::midi_to_hz(midi)
+}
+
+/// Convert frequency in Hz (`440.0`) to MIDI note number (`69.0`).
+#[pyfunction]
+pub fn hz_to_midi(hz: f64) -> f64 {
+    klatt_core::hz_to_midi(hz)
+}
+
+/// Parse a scientific pitch (`"C4"`, `"F#4"`), Jianpu degree (`"1'"`, `"5,"`), MIDI, Hz, or rest (`"R"`, `"0"`) into MIDI or `None`.
+#[pyfunction]
+#[pyo3(signature = (pitch, key_base_midi = 60.0))]
+pub fn parse_pitch_str_to_midi(pitch: &str, key_base_midi: f64) -> PyResult<Option<f64>> {
+    klatt_core::parse_pitch_str_to_midi(pitch, key_base_midi).map_err(PyValueError::new_err)
+}
+
+/// Detect canonical singing language (`"zh"`, `"ja"`, `"en"`, `"ipa"`) from a DSL string, `VocalScore` dict, or list of `SingingNote` dicts.
+#[pyfunction]
+pub fn detect_singing_language(py: Python<'_>, score_or_notes: &Bound<'_, PyAny>) -> PyResult<String> {
+    if let Ok(dsl) = score_or_notes.downcast::<PyString>() {
+        let parsed = klatt_core::parse_singing_dsl(dsl.to_str()?, None, None)
+            .map_err(PyValueError::new_err)?;
+        return Ok(klatt_core::detect_singing_language(&parsed.notes)
+            .as_str()
+            .to_owned());
+    }
+    if score_or_notes.is_instance_of::<PyDict>() {
+        let json_val = py_to_json_value(py, score_or_notes, true)?;
+        let score: VocalScore = serde_json::from_value(json_val)
+            .map_err(|e| PyValueError::new_err(format!("Invalid VocalScore dictionary: {e}")))?;
+        return Ok(klatt_core::detect_singing_language(&score.notes)
+            .as_str()
+            .to_owned());
+    }
+    if score_or_notes.is_instance_of::<PyList>() || score_or_notes.is_instance_of::<PyTuple>() {
+        let json_val = py_to_json_value(py, score_or_notes, true)?;
+        let notes: Vec<SingingNote> = serde_json::from_value(json_val)
+            .map_err(|e| PyValueError::new_err(format!("Invalid SingingNote list: {e}")))?;
+        return Ok(klatt_core::detect_singing_language(&notes).as_str().to_owned());
+    }
+    Err(PyTypeError::new_err(
+        "score_or_notes must be a DSL str, VocalScore dict, or sequence of SingingNote dicts",
+    ))
+}
+
+fn parse_vocal_score_arg(py: Python<'_>, score: &Bound<'_, PyAny>) -> PyResult<VocalScore> {
+    if let Ok(s) = score.downcast::<PyString>() {
+        return klatt_core::parse_singing_dsl(s.to_str()?, None, None)
+            .map_err(PyValueError::new_err);
+    }
+    if score.is_instance_of::<PyDict>() {
+        let json_val = py_to_json_value(py, score, true)?;
+        let vocal_score: VocalScore = serde_json::from_value(json_val)
+            .map_err(|e| PyValueError::new_err(format!("Invalid singing score dictionary: {e}")))?;
+        return Ok(vocal_score);
+    }
+    Err(PyTypeError::new_err(
+        "score must be a Jianpu/DSL str or a VocalScore dict",
+    ))
+}
+
+fn parse_choir_parts_arg(py: Python<'_>, parts: &Bound<'_, PyAny>) -> PyResult<Vec<ChoirPart>> {
+    let iter = parts
+        .try_iter()
+        .map_err(|_| PyTypeError::new_err("parts must be a sequence of ChoirPart dicts"))?;
+    let mut out = Vec::new();
+    for item_res in iter {
+        let item = item_res?;
+        let dict = item
+            .downcast::<PyDict>()
+            .map_err(|_| PyTypeError::new_err("Each choir part must be a dict"))?;
+        let score_obj = dict
+            .get_item("score")?
+            .ok_or_else(|| PyValueError::new_err("ChoirPart dict is missing required key 'score'"))?;
+        let score = parse_vocal_score_arg(py, &score_obj)?;
+
+        let mut map = serde_json::Map::with_capacity(dict.len());
+        let mut part_opts_override: Option<SingOptions> = None;
+        for (k, v) in dict.iter() {
+            let raw_k: String = k
+                .extract()
+                .map_err(|_| PyTypeError::new_err("ChoirPart dictionary keys must be strings"))?;
+            let camel_k = snake_to_camel(&raw_k);
+            if camel_k == "score" || v.is_none() {
+                continue;
+            }
+            if camel_k == "options" {
+                let opt_dict = v
+                    .downcast::<PyDict>()
+                    .map_err(|_| PyTypeError::new_err("ChoirPart 'options' must be a dict"))?;
+                let (mut opts, vp, vs): (Option<SingOptions>, _, _) =
+                    deserialize_merged_options_with_vp(py, Some(opt_dict), &[], None)?;
+                if let Some(ref mut o) = opts {
+                    o.voice_print = vp;
+                    o.voice_slice = vs;
+                }
+                part_opts_override = opts;
+                continue;
+            }
+            map.insert(camel_k, py_to_json_value(py, &v, true)?);
+        }
+        let mut part: ChoirPart = serde_json::from_value(serde_json::Value::Object(map))
+            .map_err(|e| PyValueError::new_err(format!("Invalid ChoirPart dictionary: {e}")))?;
+        part.score = score;
+        if part_opts_override.is_some() {
+            part.options = part_opts_override;
+        }
+        out.push(part);
+    }
+    Ok(out)
+}
+
+/// Synthesize a multi-part stereo choir / harmony ensemble into left, right, and interleaved stereo buffers.
+#[pyfunction]
+#[pyo3(signature = (
+    parts,
+    options = None,
+    *,
+    sample_rate = None,
+    include_stems = None,
+    normalize_peak = None,
+    base_seed = None,
+    **kwargs
+))]
+#[allow(clippy::too_many_arguments)]
+pub fn sing_ensemble(
+    py: Python<'_>,
+    parts: &Bound<'_, PyAny>,
+    options: Option<&Bound<'_, PyDict>>,
+    sample_rate: Option<&Bound<'_, PyAny>>,
+    include_stems: Option<&Bound<'_, PyAny>>,
+    normalize_peak: Option<&Bound<'_, PyAny>>,
+    base_seed: Option<&Bound<'_, PyAny>>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<StereoSingResult> {
+    let parsed_parts = parse_choir_parts_arg(py, parts)?;
+    let explicit = [
+        ("sampleRate", sample_rate),
+        ("includeStems", include_stems),
+        ("normalizePeak", normalize_peak),
+        ("baseSeed", base_seed),
+    ];
+    let opts: Option<EnsembleOptions> =
+        deserialize_merged_options(py, options, &explicit, kwargs)?;
+    let res = py
+        .allow_threads(move || klatt_core::sing_ensemble(&parsed_parts, opts))
+        .map_err(PyValueError::new_err)?;
+    StereoSingResult::from_core(py, res)
+}
+
+/// Synthesize a lead singing score with lush stereo Auto-Double-Tracking (ADT) layers.
+#[pyfunction]
+#[pyo3(signature = (
+    score,
+    options = None,
+    adt_options = None,
+    *,
+    copies = None,
+    spread_pan = None,
+    max_delay_ms = None,
+    detune_cents = None,
+    formant_spread = None,
+    include_center_lead = None,
+    double_gain_db = None,
+    voice = None,
+    style = None,
+    bpm = None,
+    lang = None,
+    sample_rate = None,
+    voice_print = None,
+    voice_slice = None,
+    **kwargs
+))]
+#[allow(clippy::too_many_arguments)]
+pub fn sing_auto_double_track(
+    py: Python<'_>,
+    score: &Bound<'_, PyAny>,
+    options: Option<&Bound<'_, PyDict>>,
+    adt_options: Option<&Bound<'_, PyDict>>,
+    copies: Option<&Bound<'_, PyAny>>,
+    spread_pan: Option<&Bound<'_, PyAny>>,
+    max_delay_ms: Option<&Bound<'_, PyAny>>,
+    detune_cents: Option<&Bound<'_, PyAny>>,
+    formant_spread: Option<&Bound<'_, PyAny>>,
+    include_center_lead: Option<&Bound<'_, PyAny>>,
+    double_gain_db: Option<&Bound<'_, PyAny>>,
+    voice: Option<&Bound<'_, PyAny>>,
+    style: Option<&Bound<'_, PyAny>>,
+    bpm: Option<&Bound<'_, PyAny>>,
+    lang: Option<&Bound<'_, PyAny>>,
+    sample_rate: Option<&Bound<'_, PyAny>>,
+    voice_print: Option<&Bound<'_, PyAny>>,
+    voice_slice: Option<&Bound<'_, PyAny>>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<StereoSingResult> {
+    let vocal_score = parse_vocal_score_arg(py, score)?;
+    let base_explicit = [
+        ("voice", voice),
+        ("style", style),
+        ("bpm", bpm),
+        ("lang", lang),
+        ("sampleRate", sample_rate),
+        ("voicePrint", voice_print),
+        ("voiceSlice", voice_slice),
+    ];
+    let (mut base_opts, vp, vs): (Option<SingOptions>, _, _) =
+        deserialize_merged_options_with_vp(py, options, &base_explicit, kwargs)?;
+    if let Some(ref mut o) = base_opts {
+        o.voice_print = vp;
+        o.voice_slice = vs;
+    }
+    let adt_explicit = [
+        ("copies", copies),
+        ("spreadPan", spread_pan),
+        ("maxDelayMs", max_delay_ms),
+        ("detuneCents", detune_cents),
+        ("formantSpread", formant_spread),
+        ("includeCenterLead", include_center_lead),
+        ("doubleGainDb", double_gain_db),
+    ];
+    let adt: Option<AutoDoubleTrackOptions> =
+        deserialize_merged_options(py, adt_options, &adt_explicit, None)?;
+    let res = py
+        .allow_threads(move || klatt_core::sing_auto_double_track(&vocal_score, base_opts, adt))
+        .map_err(PyValueError::new_err)?;
+    StereoSingResult::from_core(py, res)
+}
+
+/// Import a Standard MIDI File (SMF 0/1) vocal track with tempo map, lyrics, pitch bend, and CC11/CC1 into a `VocalScore` dict.
+#[pyfunction]
+#[pyo3(signature = (
+    smf_bytes,
+    options = None,
+    *,
+    track = None,
+    channel = None,
+    default_lang = None,
+    pitch_bend_range_cents = None,
+    overlap_policy = None,
+    default_voice = None,
+    default_style = None,
+    **kwargs
+))]
+#[allow(clippy::too_many_arguments)]
+pub fn import_midi_vocal<'py>(
+    py: Python<'py>,
+    smf_bytes: &[u8],
+    options: Option<&Bound<'py, PyDict>>,
+    track: Option<&Bound<'py, PyAny>>,
+    channel: Option<&Bound<'py, PyAny>>,
+    default_lang: Option<&Bound<'py, PyAny>>,
+    pitch_bend_range_cents: Option<&Bound<'py, PyAny>>,
+    overlap_policy: Option<&Bound<'py, PyAny>>,
+    default_voice: Option<&Bound<'py, PyAny>>,
+    default_style: Option<&Bound<'py, PyAny>>,
+    kwargs: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let explicit = [
+        ("track", track),
+        ("channel", channel),
+        ("defaultLang", default_lang),
+        ("pitchBendRangeCents", pitch_bend_range_cents),
+        ("overlapPolicy", overlap_policy),
+        ("defaultVoice", default_voice),
+        ("defaultStyle", default_style),
+    ];
+    let opts: Option<MidiImportOptions> =
+        deserialize_merged_options(py, options, &explicit, kwargs)?;
+    let raw = smf_bytes.to_vec();
+    let score = py
+        .allow_threads(move || klatt_core::import_midi_vocal(&raw, opts))
+        .map_err(PyValueError::new_err)?;
+    serialize_to_pydict(py, &score)
+}
+
+/// Encode stereo left/right PCM channels into 16-bit 2-channel interleaved RIFF WAVE bytes.
+#[pyfunction]
+#[pyo3(signature = (left, right, sample_rate = 24000, dither = false))]
+pub fn encode_wav_stereo<'py>(
+    py: Python<'py>,
+    left: &Bound<'py, PyAny>,
+    right: &Bound<'py, PyAny>,
+    sample_rate: u32,
+    dither: bool,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let l_vec = extract_f32_pcm(py, left)?;
+    let r_vec = extract_f32_pcm(py, right)?;
+    let wav = py.allow_threads(move || {
+        klatt_core::encode_wav_stereo(&l_vec, &r_vec, sample_rate, dither)
+    });
+    Ok(PyBytes::new(py, &wav))
+}
+
+/// Export a `SingingGroundTruth` dictionary into standard or enhanced karaoke LRC lyrics format.
+#[pyfunction]
+#[pyo3(signature = (
+    ground_truth,
+    options = None,
+    *,
+    title = None,
+    artist = None,
+    enhanced_word_tags = None,
+    line_gap_sec = None,
+    **kwargs
+))]
+#[allow(clippy::too_many_arguments)]
+pub fn singing_ground_truth_to_lrc(
+    py: Python<'_>,
+    ground_truth: &Bound<'_, PyDict>,
+    options: Option<&Bound<'_, PyDict>>,
+    title: Option<&Bound<'_, PyAny>>,
+    artist: Option<&Bound<'_, PyAny>>,
+    enhanced_word_tags: Option<&Bound<'_, PyAny>>,
+    line_gap_sec: Option<&Bound<'_, PyAny>>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<String> {
+    let gt_val = py_to_json_value(py, ground_truth.as_any(), true)?;
+    let sgt: SingingGroundTruth = serde_json::from_value(gt_val).map_err(|e| {
+        PyValueError::new_err(format!("Invalid SingingGroundTruth dictionary: {e}"))
+    })?;
+    let explicit = [
+        ("title", title),
+        ("artist", artist),
+        ("enhancedWordTags", enhanced_word_tags),
+        ("lineGapSec", line_gap_sec),
+    ];
+    let opts: Option<LrcExportOptions> =
+        deserialize_merged_options(py, options, &explicit, kwargs)?;
+    Ok(klatt_core::singing_ground_truth_to_lrc(&sgt, opts.as_ref()))
+}
+
+/// Export a `SingingGroundTruth` dictionary into ASS (`.ass`) karaoke subtitles with `{\k<cs>}` tags.
+#[pyfunction]
+#[pyo3(signature = (
+    ground_truth,
+    options = None,
+    *,
+    title = None,
+    font_name = None,
+    font_size = None,
+    line_gap_sec = None,
+    **kwargs
+))]
+#[allow(clippy::too_many_arguments)]
+pub fn singing_ground_truth_to_ass(
+    py: Python<'_>,
+    ground_truth: &Bound<'_, PyDict>,
+    options: Option<&Bound<'_, PyDict>>,
+    title: Option<&Bound<'_, PyAny>>,
+    font_name: Option<&Bound<'_, PyAny>>,
+    font_size: Option<&Bound<'_, PyAny>>,
+    line_gap_sec: Option<&Bound<'_, PyAny>>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<String> {
+    let gt_val = py_to_json_value(py, ground_truth.as_any(), true)?;
+    let sgt: SingingGroundTruth = serde_json::from_value(gt_val).map_err(|e| {
+        PyValueError::new_err(format!("Invalid SingingGroundTruth dictionary: {e}"))
+    })?;
+    let explicit = [
+        ("title", title),
+        ("fontName", font_name),
+        ("fontSize", font_size),
+        ("lineGapSec", line_gap_sec),
+    ];
+    let opts: Option<AssExportOptions> =
+        deserialize_merged_options(py, options, &explicit, kwargs)?;
+    Ok(klatt_core::singing_ground_truth_to_ass(&sgt, opts.as_ref()))
 }
 
 /// Extract an acoustic `VoicePrint` dictionary from any mono PCM buffer or float sequence.
@@ -1263,6 +2071,41 @@ pub fn studio_voice_prints<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>>
     Ok(out)
 }
 
+/// Return a single built-in studio `VoicePrint` dict by voice ID (defaults to `"female"`).
+#[pyfunction]
+#[pyo3(signature = (voice = None))]
+pub fn get_studio_voice_print<'py>(
+    py: Python<'py>,
+    voice: Option<&str>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let resolved = match voice {
+        None => PhoneticsVoice::Female,
+        Some(s) if s.trim().is_empty() => PhoneticsVoice::Female,
+        Some(s) => s
+            .parse::<PhoneticsVoice>()
+            .map_err(|_| PyValueError::new_err(format!("Unsupported PhoneticsVoice: {s:?}")))?,
+    };
+    let vp = klatt_core::get_studio_voice_print_ref(resolved);
+    serialize_to_pydict(py, vp)
+}
+
+/// Return all 6 physiological vocal-tract `VoiceProfile` descriptors.
+#[pyfunction]
+pub fn get_voice_profiles<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+    serialize_to_pylist(py, &VOICE_PROFILES)
+}
+
+/// Resolve a `VoiceProfile` descriptor dict by voice ID (defaults to `"female"`).
+#[pyfunction]
+#[pyo3(signature = (voice = None))]
+pub fn resolve_voice_profile<'py>(
+    py: Python<'py>,
+    voice: Option<&str>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let v = PhoneticsVoice::parse_opt(voice);
+    serialize_to_pydict(py, klatt_core::resolve_voice_profile(v))
+}
+
 /// Return all supported built-in voice IDs (`["female", "female_warm", "female_bright", "male", "male_bright", "male_deep"]`).
 #[pyfunction]
 pub fn supported_voices() -> Vec<String> {
@@ -1305,6 +2148,24 @@ pub fn singing_presets<'py>(py: Python<'py>, lang: Option<&str>) -> PyResult<Bou
     serialize_to_pylist(py, items)
 }
 
+/// Look up a single curated singing preset by stable ID (e.g. `"zh_molihua"`), or `None` if not found.
+#[pyfunction]
+pub fn get_singing_preset_by_id<'py>(
+    py: Python<'py>,
+    id: &str,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    match klatt_core::get_singing_preset_by_id(id) {
+        Some(item) => Ok(Some(serialize_to_pydict(py, item)?)),
+        None => Ok(None),
+    }
+}
+
+/// Return grouped trilingual singing presets (`SINGING_PRESET_GROUPS`).
+#[pyfunction]
+pub fn get_singing_preset_groups<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+    serialize_to_pylist(py, klatt_core::singing_presets())
+}
+
 /// Synthesize mono `float32` PCM directly from a pre-compiled `SynthesisPlan` dictionary.
 #[pyfunction]
 #[pyo3(signature = (
@@ -1330,9 +2191,33 @@ pub fn synthesize_from_plan(
     voice_slice: Option<&Bound<'_, PyAny>>,
     kwargs: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<PlanSynthResult> {
-    let plan_val = py_to_json_value(py, plan.as_any(), true)?;
-    let plan_struct: SynthesisPlan = serde_json::from_value(plan_val)
+    let mut plan_map = serde_json::Map::with_capacity(plan.len());
+    let mut plan_vp = None;
+    let mut plan_vs = None;
+    for (k, v) in plan.iter() {
+        let raw_k: String = k
+            .extract()
+            .map_err(|_| PyTypeError::new_err("SynthesisPlan dictionary keys must be strings"))?;
+        let camel_k = snake_to_camel(&raw_k);
+        if camel_k == "voicePrint" {
+            plan_vp = extract_voice_print_setting_fast(py, &v)?;
+            continue;
+        }
+        if camel_k == "voiceSlice" {
+            plan_vs = if v.is_none() {
+                None
+            } else {
+                Some(extract_voice_slice_fast(py, &v)?)
+            };
+            continue;
+        }
+        plan_map.insert(camel_k, py_to_json_value(py, &v, true)?);
+    }
+    let mut plan_struct: SynthesisPlan = serde_json::from_value(serde_json::Value::Object(plan_map))
         .map_err(|e| PyValueError::new_err(format!("Invalid SynthesisPlan dictionary: {e}")))?;
+    plan_struct.voice_print = plan_vp;
+    plan_struct.voice_slice = plan_vs;
+
     let explicit = [
         ("sampleRate", sample_rate),
         ("oversample", oversample),
@@ -1340,8 +2225,12 @@ pub fn synthesize_from_plan(
         ("voicePrint", voice_print),
         ("voiceSlice", voice_slice),
     ];
-    let opts: Option<SynthesizePlanOptions> =
-        deserialize_merged_options(py, options, &explicit, kwargs)?;
+    let (mut opts, opt_vp, opt_vs): (Option<SynthesizePlanOptions>, _, _) =
+        deserialize_merged_options_with_vp(py, options, &explicit, kwargs)?;
+    if let Some(ref mut o) = opts {
+        o.voice_print = opt_vp;
+        o.voice_slice = opt_vs;
+    }
     let rendered = py.allow_threads(move || {
         klatt_core::synthesize_from_plan(&plan_struct, opts.as_ref())
     });
@@ -1420,7 +2309,158 @@ pub fn compile_ipa_utterance<'py>(
     serialize_to_pydict(py, &compiled)
 }
 
-/// Serialize a speech or singing `ground_truth` dictionary into a Praat UTF-8 `.TextGrid`.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct PyGroundTruthIntervalLike {
+    xmin: Option<f64>,
+    xmax: Option<f64>,
+    start: Option<f64>,
+    end: Option<f64>,
+    text: Option<String>,
+    label: Option<String>,
+    phonetic: Option<String>,
+    pinyin: Option<String>,
+    kana: Option<String>,
+    romaji: Option<String>,
+    word: Option<String>,
+    role: Option<String>,
+}
+
+impl PyGroundTruthIntervalLike {
+    fn to_bounds_and_label(&self) -> Option<(f64, f64, String)> {
+        let s = self.xmin.or(self.start)?;
+        let e = self.xmax.or(self.end)?;
+        if !s.is_finite() || !e.is_finite() {
+            return None;
+        }
+        fn non_empty(o: &Option<String>) -> Option<&str> {
+            o.as_deref().filter(|v| !v.is_empty())
+        }
+        let text = non_empty(&self.text)
+            .or_else(|| non_empty(&self.label))
+            .or_else(|| non_empty(&self.phonetic))
+            .or_else(|| non_empty(&self.pinyin))
+            .or_else(|| non_empty(&self.kana))
+            .or_else(|| non_empty(&self.romaji))
+            .or_else(|| non_empty(&self.word))
+            .unwrap_or("")
+            .to_string();
+        Some((s, e, text))
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct PyGroundTruthEventLike {
+    t: Option<f64>,
+    time: Option<f64>,
+    number: Option<f64>,
+    label: Option<String>,
+    mark: Option<String>,
+    text: Option<String>,
+    kind: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct PyGroundTruthLike {
+    duration: Option<f64>,
+    xmin: Option<f64>,
+    xmax: Option<f64>,
+    syllables: Option<Vec<PyGroundTruthIntervalLike>>,
+    moras: Option<Vec<PyGroundTruthIntervalLike>>,
+    words: Option<Vec<PyGroundTruthIntervalLike>>,
+    phones: Option<Vec<PyGroundTruthIntervalLike>>,
+    events: Option<Vec<PyGroundTruthEventLike>>,
+}
+
+fn convert_py_ground_truth_like(
+    gt_val: serde_json::Value,
+) -> Result<(GroundTruth, &'static str, Option<f64>, Option<f64>), String> {
+    let raw: PyGroundTruthLike = serde_json::from_value(gt_val).map_err(|e| e.to_string())?;
+    let (unit_slice, default_tier_name): (&[PyGroundTruthIntervalLike], &'static str) =
+        if let Some(s) = raw.syllables.as_ref().filter(|v| !v.is_empty()) {
+            (s.as_slice(), "syllables")
+        } else if let Some(m) = raw.moras.as_ref().filter(|v| !v.is_empty()) {
+            (m.as_slice(), "moras")
+        } else if let Some(w) = raw.words.as_ref().filter(|v| !v.is_empty()) {
+            (w.as_slice(), "words")
+        } else if let Some(s) = raw.syllables.as_ref() {
+            (s.as_slice(), "syllables")
+        } else if let Some(m) = raw.moras.as_ref() {
+            (m.as_slice(), "moras")
+        } else if let Some(w) = raw.words.as_ref() {
+            (w.as_slice(), "words")
+        } else {
+            (&[], "syllables")
+        };
+
+    let syllables: Vec<GroundTruthSyllable> = unit_slice
+        .iter()
+        .filter_map(|iv| {
+            let (xmin, xmax, text) = iv.to_bounds_and_label()?;
+            Some(GroundTruthSyllable {
+                xmin,
+                xmax,
+                text,
+                ..GroundTruthSyllable::default()
+            })
+        })
+        .collect();
+
+    let phones: Vec<GroundTruthPhone> = raw
+        .phones
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|iv| {
+            let (xmin, xmax, text) = iv.to_bounds_and_label()?;
+            Some(GroundTruthPhone {
+                xmin,
+                xmax,
+                text,
+                role: iv.role.unwrap_or_default(),
+            })
+        })
+        .collect();
+
+    let events: Vec<GroundTruthEvent> = raw
+        .events
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|ev| {
+            let t = ev.t.or(ev.time).or(ev.number)?;
+            if !t.is_finite() {
+                return None;
+            }
+            fn non_empty(o: &Option<String>) -> Option<&str> {
+            o.as_deref().filter(|v| !v.is_empty())
+        }
+            let label = non_empty(&ev.label)
+                .or_else(|| non_empty(&ev.mark))
+                .or_else(|| non_empty(&ev.text))
+                .or_else(|| non_empty(&ev.kind))
+                .unwrap_or("")
+                .to_string();
+            Some(GroundTruthEvent {
+                t,
+                kind: ev.kind.unwrap_or_default(),
+                label,
+            })
+        })
+        .collect();
+
+    let duration = raw.duration.filter(|d| d.is_finite()).unwrap_or(0.0);
+    let gt = GroundTruth {
+        duration,
+        syllables,
+        phones,
+        events,
+        target_guide: TargetGuide::default(),
+    };
+    Ok((gt, default_tier_name, raw.xmin, raw.xmax))
+}
+
+/// Serialize a speech, singing, or `GroundTruthLike` dictionary into a Praat UTF-8 `.TextGrid`.
 #[pyfunction]
 #[pyo3(signature = (ground_truth, options = None, **kwargs))]
 pub fn ground_truth_to_textgrid(
@@ -1430,20 +2470,45 @@ pub fn ground_truth_to_textgrid(
     kwargs: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<String> {
     let gt_val = py_to_json_value(py, ground_truth.as_any(), true)?;
-    let opts: TextGridExportOptions =
+    let mut opts: TextGridExportOptions =
         deserialize_merged_options(py, options, &[], kwargs)?.unwrap_or_default();
-    if let Ok(gt) = serde_json::from_value::<GroundTruth>(gt_val.clone()) {
-        return Ok(klatt_core::ground_truth_to_textgrid(&gt, opts));
+    let has_target_guide = gt_val.get("targetGuide").is_some();
+    let has_loose_units = gt_val.get("moras").is_some()
+        || gt_val.get("words").is_some()
+        || gt_val.get("xmin").is_some()
+        || gt_val.get("xmax").is_some();
+
+    if has_target_guide {
+        if let Ok(gt) = serde_json::from_value::<GroundTruth>(gt_val.clone()) {
+            return Ok(klatt_core::ground_truth_to_textgrid(&gt, opts));
+        }
+    } else if !has_loose_units {
+        if let Ok(sgt) = serde_json::from_value::<SingingGroundTruth>(gt_val.clone()) {
+            if !sgt.syllables.is_empty() || !sgt.phones.is_empty() || !sgt.events.is_empty() {
+                return Ok(klatt_core::singing_ground_truth_to_textgrid(&sgt, opts));
+            }
+        }
     }
-    if let Ok(sgt) = serde_json::from_value::<SingingGroundTruth>(gt_val) {
-        return Ok(klatt_core::singing_ground_truth_to_textgrid(&sgt, opts));
+
+    let (core_gt, default_tier_name, gt_xmin, gt_xmax) =
+        convert_py_ground_truth_like(gt_val).map_err(|e| {
+            PyValueError::new_err(format!(
+                "Invalid ground_truth dictionary: expected GroundTruth, SingingGroundTruth, or GroundTruthLike ({e})"
+            ))
+        })?;
+    if opts.syllable_tier_name.is_none() {
+        opts.syllable_tier_name = Some(default_tier_name.to_string());
     }
-    Err(PyValueError::new_err(
-        "Invalid ground_truth dictionary: expected GroundTruth or SingingGroundTruth",
-    ))
+    if opts.xmin.is_none() {
+        opts.xmin = gt_xmin;
+    }
+    if opts.xmax.is_none() {
+        opts.xmax = gt_xmax;
+    }
+    Ok(klatt_core::ground_truth_to_textgrid(&core_gt, opts))
 }
 
-/// Export a speech or singing `ground_truth` dictionary into `start\tend\tlabel` TSV format.
+/// Export a speech, singing, or `GroundTruthLike` dictionary into `start\tend\tlabel` TSV format.
 #[pyfunction]
 #[pyo3(signature = (ground_truth, options = None, **kwargs))]
 pub fn ground_truth_to_tsv(
@@ -1455,15 +2520,27 @@ pub fn ground_truth_to_tsv(
     let gt_val = py_to_json_value(py, ground_truth.as_any(), true)?;
     let opts: TsvExportOptions =
         deserialize_merged_options(py, options, &[], kwargs)?.unwrap_or_default();
-    if let Ok(gt) = serde_json::from_value::<GroundTruth>(gt_val.clone()) {
-        return Ok(klatt_core::ground_truth_to_tsv(&gt, opts));
+    let has_target_guide = gt_val.get("targetGuide").is_some();
+    let has_loose_units = gt_val.get("moras").is_some() || gt_val.get("words").is_some();
+
+    if has_target_guide {
+        if let Ok(gt) = serde_json::from_value::<GroundTruth>(gt_val.clone()) {
+            return Ok(klatt_core::ground_truth_to_tsv(&gt, opts));
+        }
+    } else if !has_loose_units {
+        if let Ok(sgt) = serde_json::from_value::<SingingGroundTruth>(gt_val.clone()) {
+            if !sgt.syllables.is_empty() || !sgt.phones.is_empty() || !sgt.events.is_empty() {
+                return Ok(klatt_core::singing_ground_truth_to_tsv(&sgt, opts));
+            }
+        }
     }
-    if let Ok(sgt) = serde_json::from_value::<SingingGroundTruth>(gt_val) {
-        return Ok(klatt_core::singing_ground_truth_to_tsv(&sgt, opts));
-    }
-    Err(PyValueError::new_err(
-        "Invalid ground_truth dictionary: expected GroundTruth or SingingGroundTruth",
-    ))
+
+    let (core_gt, _, _, _) = convert_py_ground_truth_like(gt_val).map_err(|e| {
+        PyValueError::new_err(format!(
+            "Invalid ground_truth dictionary: expected GroundTruth, SingingGroundTruth, or GroundTruthLike ({e})"
+        ))
+    })?;
+    Ok(klatt_core::ground_truth_to_tsv(&core_gt, opts))
 }
 
 /// Register custom runtime Japanese lexicon overrides (`{"表面形": "かな"}` or `{"表面形": {"kana": "かな", "accent": 0}}`).
@@ -1547,6 +2624,7 @@ fn klatt_lf_synth(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<SynthWavResult>()?;
     m.add_class::<SingResult>()?;
     m.add_class::<SingWavResult>()?;
+    m.add_class::<StereoSingResult>()?;
     m.add_class::<PlanSynthResult>()?;
 
     m.add_function(wrap_pyfunction!(speak, m)?)?;
@@ -1562,16 +2640,34 @@ fn klatt_lf_synth(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ground_truth_to_tsv, m)?)?;
     m.add_function(wrap_pyfunction!(sing, m)?)?;
     m.add_function(wrap_pyfunction!(sing_to_wav, m)?)?;
+    m.add_function(wrap_pyfunction!(sing_ensemble, m)?)?;
+    m.add_function(wrap_pyfunction!(sing_auto_double_track, m)?)?;
+    m.add_function(wrap_pyfunction!(import_midi_vocal, m)?)?;
+    m.add_function(wrap_pyfunction!(compile_singing, m)?)?;
+    m.add_function(wrap_pyfunction!(compile_singing_score, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_singing_dsl, m)?)?;
+    m.add_function(wrap_pyfunction!(midi_to_hz, m)?)?;
+    m.add_function(wrap_pyfunction!(hz_to_midi, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_pitch_str_to_midi, m)?)?;
+    m.add_function(wrap_pyfunction!(detect_singing_language, m)?)?;
     m.add_function(wrap_pyfunction!(extract_voice_print, m)?)?;
     m.add_function(wrap_pyfunction!(detect_language, m)?)?;
     m.add_function(wrap_pyfunction!(hanzi_to_pinyin, m)?)?;
     m.add_function(wrap_pyfunction!(xsampa_to_ipa, m)?)?;
     m.add_function(wrap_pyfunction!(encode_wav, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_wav_stereo, m)?)?;
     m.add_function(wrap_pyfunction!(decode_wav, m)?)?;
+    m.add_function(wrap_pyfunction!(singing_ground_truth_to_lrc, m)?)?;
+    m.add_function(wrap_pyfunction!(singing_ground_truth_to_ass, m)?)?;
     m.add_function(wrap_pyfunction!(studio_voice_prints, m)?)?;
+    m.add_function(wrap_pyfunction!(get_studio_voice_print, m)?)?;
+    m.add_function(wrap_pyfunction!(get_voice_profiles, m)?)?;
+    m.add_function(wrap_pyfunction!(resolve_voice_profile, m)?)?;
     m.add_function(wrap_pyfunction!(supported_voices, m)?)?;
     m.add_function(wrap_pyfunction!(presets, m)?)?;
     m.add_function(wrap_pyfunction!(singing_presets, m)?)?;
+    m.add_function(wrap_pyfunction!(get_singing_preset_by_id, m)?)?;
+    m.add_function(wrap_pyfunction!(get_singing_preset_groups, m)?)?;
     m.add_function(wrap_pyfunction!(register_japanese_lexicon, m)?)?;
     m.add_function(wrap_pyfunction!(clear_japanese_lexicon, m)?)?;
     m.add_function(wrap_pyfunction!(has_japanese_lexicon, m)?)?;

@@ -72,7 +72,7 @@ function assertValidWavHeader(wav, expectedSampleRate, expectedBitDepth = 16) {
 }
 
 test('synchronous zero-await metadata, voices, presets & phonetic utilities', () => {
-  assert.equal(version(), '0.6.8');
+  assert.equal(version(), '0.7.0');
   assert.equal(MAX_SPEECH_DURATION_SEC, 600.0);
   assert.equal(MAX_SING_DURATION_SEC, 600.0);
 
@@ -293,7 +293,7 @@ test('/browser async synthesis, WebAudio playback runtime & v0.5.x subpath expor
   const browserMod = await import('../dist/browser.js');
 
   // Re-exported core helpers
-  assert.equal(browserMod.version(), '0.6.8');
+  assert.equal(browserMod.version(), '0.7.0');
   assert.equal(typeof browserMod.synthesize, 'function');
   assert.equal(typeof browserMod.sing, 'function');
 

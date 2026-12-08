@@ -4,9 +4,9 @@
 
 use klatt_english::{
     english_consonant_spec, english_vowel_def, english_vowel_formant_for_gender,
-    format_phone_ipa_positional, is_aspirated_onset_stop_ext, lookup_english_lexicon,
-    parse_arpabet_string, parse_english_sequence, EnglishConsonantKind, EnglishConsonantSpec,
-    ParsedEnglishToken,
+    format_phone_ipa_positional, is_aspirated_onset_stop_ext, is_known_english_word,
+    lookup_english_lexicon, parse_arpabet_string, parse_english_sequence, EnglishConsonantKind,
+    EnglishConsonantSpec, ParsedEnglishToken, FUNCTION_WEAK_FORMS,
 };
 use klatt_mandarin::is_hanzi_char;
 use klatt_types::VoiceGender;
@@ -497,10 +497,13 @@ fn strip_outer_non_word_chars(raw: &str) -> String {
 
 /// Auto-detect `'zh' | 'ja' | 'en' | 'ipa'` from score note lyrics.
 pub fn detect_singing_language(notes: &[SingingNote]) -> SingingLanguage {
+    let mut saw_kana = false;
+    let mut saw_hanzi = false;
     let mut saw_universal_ipa = false;
     let mut saw_english_phonetic = false;
     let mut saw_non_phonetic_word = false;
 
+    // Scan ALL notes first so Kanji-initial Japanese scores (`桜 の 花`) still detect `Ja`.
     for nt in notes {
         let lyr = nt.lyric.as_deref().unwrap_or("").trim();
         if lyr.is_empty() || is_melisma_lyric_token(lyr) {
@@ -511,10 +514,12 @@ pub fn detect_singing_language(notes: &[SingingNote]) -> SingingLanguage {
             continue;
         }
         if has_kana_char(lyr) {
-            return SingingLanguage::Ja;
+            saw_kana = true;
+            continue;
         }
         if lyr.chars().any(is_hanzi_char) {
-            return SingingLanguage::Zh;
+            saw_hanzi = true;
+            continue;
         }
         if is_syllable_cont_token(lyr) {
             continue;
@@ -534,6 +539,12 @@ pub fn detect_singing_language(notes: &[SingingNote]) -> SingingLanguage {
         saw_non_phonetic_word = true;
     }
 
+    if saw_kana {
+        return SingingLanguage::Ja;
+    }
+    if saw_hanzi {
+        return SingingLanguage::Zh;
+    }
     if saw_universal_ipa && !saw_non_phonetic_word {
         return SingingLanguage::Ipa;
     }
@@ -594,15 +605,17 @@ pub fn detect_singing_language(notes: &[SingingNote]) -> SingingLanguage {
             en_weak += 2;
         }
 
-        let is_en_distinct = has_distinctive_english_orthography(&lower);
         let is_zh_py = is_strict_mandarin_pinyin(&lower);
         let is_ja_rom = is_strict_japanese_romaji(&lower);
+        let is_known_en = is_known_english_word(&lower);
+        let is_en_distinct = has_distinctive_english_orthography(&lower)
+            || (is_known_en && !is_weak_english_overlap_word(&lower) && !is_zh_py && !is_ja_rom);
 
         if is_en_distinct && !is_zh_py && !is_ja_rom {
             en_strong += 3;
         } else if is_en_distinct {
             en_strong += 2;
-        } else if is_weak_english_overlap_word(&lower) {
+        } else if is_weak_english_overlap_word(&lower) || (is_known_en && lower.len() >= 3) {
             en_weak += 1;
         }
 
@@ -644,6 +657,68 @@ pub fn detect_singing_language(notes: &[SingingNote]) -> SingingLanguage {
         SingingLanguage::Ja
     } else {
         SingingLanguage::Zh
+    }
+}
+
+/// Returns `true` if a raw lyric token looks like an unambiguous English word
+/// (useful for J-Pop / C-Pop per-note code-switching).
+pub fn is_likely_english_code_switch_lyric(raw: &str, host_lang: SingingLanguage) -> bool {
+    let s = raw.trim();
+    if s.is_empty()
+        || is_melisma_lyric_token(s)
+        || is_syllable_cont_token(s)
+        || is_universal_ipa_singing_lyric(s)
+        || has_kana_char(s)
+        || s.chars().any(is_hanzi_char)
+    {
+        return false;
+    }
+    if is_arpabet_lyric_string(s) {
+        return true;
+    }
+    let stripped = strip_outer_non_word_chars(s);
+    if stripped.is_empty() || !stripped.is_ascii() {
+        return false;
+    }
+    let lower = stripped.to_ascii_lowercase();
+    if matches!(lower.as_str(), "r" | "rest" | "sil" | "br" | "breath" | "q") {
+        return false;
+    }
+    // Reject numbered Pinyin like `chun1` in Mandarin host
+    if host_lang == SingingLanguage::Zh && lower.len() >= 2 {
+        let last = lower.as_bytes()[lower.len() - 1];
+        if (b'1'..=b'5').contains(&last)
+            && lower[..lower.len() - 1]
+                .chars()
+                .all(|c| c.is_ascii_lowercase())
+        {
+            return false;
+        }
+    }
+    let is_zh_py = is_strict_mandarin_pinyin(&lower);
+    let is_ja_rom = is_strict_japanese_romaji(&lower);
+    let known = is_known_english_word(&lower);
+    match host_lang {
+        SingingLanguage::Ja => {
+            if is_unambiguous_english_word(&lower) {
+                return true;
+            }
+            if known && !is_ja_rom && lower.len() >= 2 {
+                return true;
+            }
+            has_distinctive_english_orthography(&lower) && !is_ja_rom && lower.len() >= 3
+        }
+        SingingLanguage::Zh => {
+            if is_unambiguous_english_word(&lower) {
+                return true;
+            }
+            if known && !is_zh_py && lower.len() >= 2 {
+                return true;
+            }
+            has_distinctive_english_orthography(&lower) && !is_zh_py && lower.len() >= 3
+        }
+        SingingLanguage::En => true,
+        SingingLanguage::Ipa => false,
     }
 }
 
@@ -1077,12 +1152,201 @@ fn find_next_lexical_word<'a>(
     None
 }
 
+fn is_function_weak_form_word(lower: &str) -> bool {
+    FUNCTION_WEAK_FORMS
+        .binary_search_by_key(&lower, |&(k, _)| k)
+        .is_ok()
+}
+
+fn note_effective_beats(note: &SingingNote) -> f64 {
+    if let Some(b) = note.beats {
+        if b.is_finite() && b > 0.0 {
+            return b;
+        }
+    }
+    if let Some(ds) = note.duration_sec {
+        if ds.is_finite() && ds > 0.0 {
+            return ds / 0.6;
+        }
+    }
+    1.0
+}
+
+fn is_plain_orthographic_english_token(raw: &str) -> bool {
+    !raw.is_empty()
+        && !is_melisma_lyric_token(raw)
+        && !is_syllable_cont_token(raw)
+        && !raw.starts_with('/')
+        && !raw.starts_with('[')
+        && !has_en_ipa_char(raw)
+        && !is_arpabet_lyric_string(raw)
+}
+
+fn group_parsed_tokens_by_word(tokens: Vec<ParsedEnglishToken>) -> Vec<Vec<ParsedEnglishToken>> {
+    let mut groups: Vec<Vec<ParsedEnglishToken>> = Vec::new();
+    for tok in tokens {
+        if tok.kind != "syllable" {
+            continue;
+        }
+        if tok.word_initial || groups.is_empty() {
+            groups.push(vec![tok]);
+        } else {
+            groups.last_mut().unwrap().push(tok);
+        }
+    }
+    groups
+}
+
+/// Build a phrase-level lookup map (`head_note_idx -> contextual ParsedEnglishToken list`)
+/// across contiguous English lyric phrases so contextual heteronyms (`live/read/wind/tear/record`)
+/// and duration-aware weak forms (`< 0.5` beat pickups vs sustained full vowels) work naturally in singing.
+fn build_english_phrase_context_tokens(
+    notes: &[SingingNote],
+    parsed_midis: &[Option<f64>],
+) -> std::collections::HashMap<usize, Vec<ParsedEnglishToken>> {
+    let mut ctx_map: std::collections::HashMap<usize, Vec<ParsedEnglishToken>> =
+        std::collections::HashMap::new();
+    let n = notes.len();
+    let mut phrase_words: Vec<(usize, String, f64)> = Vec::new();
+
+    let flush_phrase = |phrase_words: &mut Vec<(usize, String, f64)>,
+                        ctx_map: &mut std::collections::HashMap<usize, Vec<ParsedEnglishToken>>| {
+        if phrase_words.len() < 2 {
+            phrase_words.clear();
+            return;
+        }
+        let phrase_text = phrase_words
+            .iter()
+            .map(|(_, w, _)| w.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let parsed_groups = group_parsed_tokens_by_word(parse_english_sequence(&phrase_text));
+        if parsed_groups.len() == phrase_words.len() {
+            for ((head_idx, word, total_beats), syls) in
+                phrase_words.iter().zip(parsed_groups.into_iter())
+            {
+                let lower = word.to_ascii_lowercase();
+                if singing_word_syllables_override(&lower).is_some()
+                    || standalone_syllable_arpabet(&lower).is_some()
+                {
+                    continue;
+                }
+                let is_weak_func = is_function_weak_form_word(&lower);
+                // Duration-aware weak forms:
+                // - Short pickup/function words (< 0.5 beats): keep connected weak form from clause parser.
+                // - Sustained melodic notes (>= 0.5 beats) on weak function words (other than `the`/`a`/`an`):
+                //   prefer full vowel citation pronunciation instead of reduced schwa.
+                if is_weak_func && *total_beats >= 0.5 && !matches!(lower.as_str(), "the" | "a" | "an")
+                {
+                    continue;
+                }
+                if matches!(lower.as_str(), "the" | "a" | "an") && *total_beats >= 1.5 {
+                    continue;
+                }
+                if !syls.is_empty() {
+                    ctx_map.insert(*head_idx, syls);
+                }
+            }
+        }
+        phrase_words.clear();
+    };
+
+    let mut i = 0usize;
+    while i < n {
+        if is_rest_note(&notes[i], parsed_midis.get(i).copied().flatten()) {
+            flush_phrase(&mut phrase_words, &mut ctx_map);
+            i += 1;
+            continue;
+        }
+        let raw = notes[i].lyric.as_deref().unwrap_or("").trim();
+        if is_melisma_lyric_token(raw) || is_syllable_cont_token(raw) {
+            i += 1;
+            continue;
+        }
+        if !is_plain_orthographic_english_token(raw) {
+            flush_phrase(&mut phrase_words, &mut ctx_map);
+            i += 1;
+            continue;
+        }
+
+        // Gather either `+` continuation slots OR N-note hyphenated / bound-syllable chain
+        let mut total_beats = note_effective_beats(&notes[i]);
+        let mut scan = i + 1;
+        let mut has_plus = false;
+        while scan < n && !is_rest_note(&notes[scan], parsed_midis.get(scan).copied().flatten()) {
+            let sl = notes[scan].lyric.as_deref().unwrap_or("").trim();
+            if is_syllable_cont_token(sl) {
+                has_plus = true;
+                total_beats += note_effective_beats(&notes[scan]);
+                scan += 1;
+            } else if is_melisma_lyric_token(sl) {
+                total_beats += note_effective_beats(&notes[scan]);
+                scan += 1;
+            } else {
+                break;
+            }
+        }
+
+        let mut joined_clean = clean_word_surface(raw).trim_matches('-').to_string();
+        if !has_plus {
+            let mut prev_raw = raw;
+            let mut chain_len = 1usize;
+            while scan < n && !is_rest_note(&notes[scan], parsed_midis.get(scan).copied().flatten())
+            {
+                let next_raw = notes[scan].lyric.as_deref().unwrap_or("").trim();
+                if !is_plain_orthographic_english_token(next_raw) {
+                    break;
+                }
+                let has_hyphen = prev_raw.ends_with('-') || next_raw.starts_with('-');
+                let c_next = clean_word_surface(next_raw).trim_matches('-');
+                let candidate = format!("{}{}", joined_clean.to_ascii_lowercase(), c_next.to_ascii_lowercase());
+                let can_join = !joined_clean.is_empty()
+                    && !c_next.is_empty()
+                    && (has_hyphen
+                        || (chain_len == 1
+                            && is_bound_second_syllable(&c_next.to_ascii_lowercase())
+                            && (singing_word_syllables_override(&candidate).is_some()
+                                || lookup_english_lexicon(&candidate).is_some())));
+                if !can_join {
+                    break;
+                }
+                joined_clean.push_str(c_next);
+                total_beats += note_effective_beats(&notes[scan]);
+                prev_raw = next_raw;
+                chain_len += 1;
+                scan += 1;
+                while scan < n
+                    && !is_rest_note(&notes[scan], parsed_midis.get(scan).copied().flatten())
+                    && is_melisma_lyric_token(notes[scan].lyric.as_deref().unwrap_or("").trim())
+                {
+                    total_beats += note_effective_beats(&notes[scan]);
+                    scan += 1;
+                }
+            }
+        }
+
+        if !joined_clean.is_empty()
+            && joined_clean
+                .chars()
+                .all(|c| c.is_ascii_alphabetic() || c == '\'')
+        {
+            phrase_words.push((i, joined_clean, total_beats));
+        } else {
+            flush_phrase(&mut phrase_words, &mut ctx_map);
+        }
+        i = scan;
+    }
+    flush_phrase(&mut phrase_words, &mut ctx_map);
+    ctx_map
+}
+
 pub fn resolve_english_note_lyrics(
     notes: &[SingingNote],
     parsed_midis: &[Option<f64>],
 ) -> Vec<ResolvedEnglishNoteItem> {
     let n = notes.len();
     let mut out: Vec<Option<ResolvedEnglishNoteItem>> = vec![None; n];
+    let phrase_ctx = build_english_phrase_context_tokens(notes, parsed_midis);
 
     let mut i = 0usize;
     while i < n {
@@ -1158,103 +1422,142 @@ pub fn resolve_english_note_lyrics(
             }
         }
 
+        // Generalize N-note hyphenated chains (`beau-ti-ful`, `for-ev-er`, `di-a-mond`)
+        // as well as 2-note bound-syllable joins (`twin` + `kle`)
         if slot_note_indices.len() == 1
             && scan < n
             && !is_rest_note(&notes[scan], parsed_midis.get(scan).copied().flatten())
-            && !raw_lyric.starts_with('/')
-            && !raw_lyric.starts_with('[')
-            && !is_arpabet_lyric_string(raw_lyric)
+            && is_plain_orthographic_english_token(raw_lyric)
         {
-            let next_raw = notes[scan].lyric.as_deref().unwrap_or("").trim();
-            if !next_raw.is_empty()
-                && !is_melisma_lyric_token(next_raw)
-                && !is_syllable_cont_token(next_raw)
-                && !next_raw.starts_with('/')
-                && !next_raw.starts_with('[')
-                && !is_arpabet_lyric_string(next_raw)
+            let mut split_note_indices: Vec<usize> = vec![i];
+            let mut disp_parts: Vec<&str> = vec![{
+                let s = clean_word_surface(raw_lyric);
+                if s.is_empty() { raw_lyric } else { s }
+            }];
+            let mut joined = clean_word_surface(raw_lyric)
+                .trim_matches('-')
+                .to_ascii_lowercase();
+            let mut prev_raw = raw_lyric;
+            let mut chain_scan = scan;
+            let mut trailing_melismas: Vec<usize> = Vec::new();
+
+            while chain_scan < n
+                && !is_rest_note(
+                    &notes[chain_scan],
+                    parsed_midis.get(chain_scan).copied().flatten(),
+                )
             {
-                let has_explicit_hyphen = raw_lyric.ends_with('-') || next_raw.starts_with('-');
-                let c1 = clean_word_surface(raw_lyric)
-                    .trim_matches('-')
-                    .to_ascii_lowercase();
-                let c2 = clean_word_surface(next_raw)
-                    .trim_matches('-')
-                    .to_ascii_lowercase();
-                let joined = format!("{c1}{c2}");
-                let is_known_split_word = !c1.is_empty()
-                    && !c2.is_empty()
-                    && (has_explicit_hyphen
-                        || (is_bound_second_syllable(&c2)
-                            && (singing_word_syllables_override(&joined).is_some()
-                                || lookup_english_lexicon(&joined).is_some())));
-
-                if is_known_split_word {
-                    let split_note_indices = [i, scan];
-                    let disp_parts = [
-                        {
-                            let s = clean_word_surface(raw_lyric);
-                            if s.is_empty() { raw_lyric } else { s }
-                        },
-                        {
-                            let s = clean_word_surface(next_raw);
-                            if s.is_empty() { next_raw } else { s }
-                        },
-                    ];
-                    let mut scan_after = scan + 1;
-                    while scan_after < n
-                        && !is_rest_note(
-                            &notes[scan_after],
-                            parsed_midis.get(scan_after).copied().flatten(),
-                        )
-                    {
-                        let l_after = notes[scan_after].lyric.as_deref().unwrap_or("").trim();
-                        if is_melisma_lyric_token(l_after) {
-                            out[scan_after] = Some(ResolvedEnglishNoteItem {
-                                kind: EnglishNoteKind::Melisma,
-                                display_text: "-".to_string(),
-                                phonetic_text: "-".to_string(),
-                                syllable: None,
-                                is_continuation_plus: None,
-                                liaison_event_label: None,
-                            });
-                            scan_after += 1;
-                        } else {
-                            break;
-                        }
-                    }
-
-                    let next_word_after_pair =
-                        find_next_lexical_word(notes, parsed_midis, scan_after);
-                    let raw_tokens =
-                        parse_word_into_tokens(&joined, next_word_after_pair, false);
-                    let fitted =
-                        fit_parsed_syllables_to_slots(&raw_tokens, split_note_indices.len());
-
-                    for (s_idx, &n_idx) in split_note_indices.iter().enumerate() {
-                        let p_tok = &fitted[s_idx.min(fitted.len() - 1)];
-                        let disp = disp_parts[s_idx];
-                        let mut syl_spec = build_syllable_spec_from_token(p_tok, disp);
-                        syl_spec.word_initial = s_idx == 0;
-                        syl_spec.word_final = s_idx == split_note_indices.len() - 1;
-                        let phon = syl_spec.phonetic_text.clone();
-                        out[n_idx] = Some(ResolvedEnglishNoteItem {
-                            kind: EnglishNoteKind::Lyric,
-                            display_text: disp.to_string(),
-                            phonetic_text: phon,
-                            syllable: Some(syl_spec),
-                            is_continuation_plus: None,
-                            liaison_event_label: None,
-                        });
-                    }
-                    i = scan_after;
-                    continue;
+                let next_raw = notes[chain_scan].lyric.as_deref().unwrap_or("").trim();
+                if !is_plain_orthographic_english_token(next_raw) {
+                    break;
                 }
+                let has_explicit_hyphen = prev_raw.ends_with('-') || next_raw.starts_with('-');
+                let c_next = clean_word_surface(next_raw)
+                    .trim_matches('-')
+                    .to_ascii_lowercase();
+                let candidate = format!("{joined}{c_next}");
+                let is_known_split = !joined.is_empty()
+                    && !c_next.is_empty()
+                    && (has_explicit_hyphen
+                        || (split_note_indices.len() == 1
+                            && is_bound_second_syllable(&c_next)
+                            && (singing_word_syllables_override(&candidate).is_some()
+                                || lookup_english_lexicon(&candidate).is_some())));
+                if !is_known_split {
+                    break;
+                }
+                split_note_indices.push(chain_scan);
+                let disp_s = clean_word_surface(next_raw);
+                disp_parts.push(if disp_s.is_empty() { next_raw } else { disp_s });
+                joined = candidate;
+                prev_raw = next_raw;
+                chain_scan += 1;
+
+                // Absorb any melisma notes immediately following this syllable before checking next hyphenated piece
+                while chain_scan < n
+                    && !is_rest_note(
+                        &notes[chain_scan],
+                        parsed_midis.get(chain_scan).copied().flatten(),
+                    )
+                {
+                    let l_after = notes[chain_scan].lyric.as_deref().unwrap_or("").trim();
+                    if is_melisma_lyric_token(l_after) {
+                        trailing_melismas.push(chain_scan);
+                        chain_scan += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+
+            if split_note_indices.len() >= 2 {
+                for m_idx in trailing_melismas {
+                    out[m_idx] = Some(ResolvedEnglishNoteItem {
+                        kind: EnglishNoteKind::Melisma,
+                        display_text: "-".to_string(),
+                        phonetic_text: "-".to_string(),
+                        syllable: None,
+                        is_continuation_plus: None,
+                        liaison_event_label: None,
+                    });
+                }
+                let next_word_after_chain =
+                    find_next_lexical_word(notes, parsed_midis, chain_scan);
+                let raw_tokens = if let Some(ctx_toks) = phrase_ctx.get(&i) {
+                    ctx_toks.clone()
+                } else {
+                    parse_word_into_tokens(&joined, next_word_after_chain, false)
+                };
+                let fitted =
+                    fit_parsed_syllables_to_slots(&raw_tokens, split_note_indices.len());
+                let last_real_idx = fitted.len().min(split_note_indices.len()).saturating_sub(1);
+
+                for (s_idx, &n_idx) in split_note_indices.iter().enumerate() {
+                    let p_tok = &fitted[s_idx.min(fitted.len() - 1)];
+                    let disp = disp_parts[s_idx];
+                    let mut syl_spec = build_syllable_spec_from_token(p_tok, disp);
+                    syl_spec.word_initial = s_idx == 0;
+                    syl_spec.word_final = s_idx == last_real_idx;
+                    let phon = syl_spec.phonetic_text.clone();
+                    out[n_idx] = Some(ResolvedEnglishNoteItem {
+                        kind: EnglishNoteKind::Lyric,
+                        display_text: disp.to_string(),
+                        phonetic_text: phon,
+                        syllable: Some(syl_spec),
+                        is_continuation_plus: None,
+                        liaison_event_label: None,
+                    });
+                }
+                i = chain_scan;
+                continue;
             }
         }
 
         let next_word_after = find_next_lexical_word(notes, parsed_midis, scan);
         let eff_lyric = if raw_lyric.is_empty() { "ah" } else { raw_lyric };
-        let raw_tokens = parse_word_into_tokens(eff_lyric, next_word_after, false);
+        let word_beats: f64 = slot_note_indices
+            .iter()
+            .map(|&idx| note_effective_beats(&notes[idx]))
+            .sum();
+        let raw_tokens = if let Some(ctx_toks) = phrase_ctx.get(&i) {
+            ctx_toks.clone()
+        } else {
+            let clean_low = clean_word_surface(eff_lyric)
+                .trim_matches('-')
+                .to_ascii_lowercase();
+            // On long sustained notes (>= 1.5 beats), keep full citation vowels for `a`/`an`/`the`
+            // instead of overly weak unstressed schwa `AX0`.
+            if word_beats >= 1.5 && matches!(clean_low.as_str(), "a" | "an" | "the") {
+                let strong_arpa = match clean_low.as_str() {
+                    "a" => "EY1",
+                    "an" => "AE1 N",
+                    _ => "DH IY1",
+                };
+                parse_arpabet_string(strong_arpa, Some(clean_word_surface(eff_lyric)))
+            } else {
+                parse_word_into_tokens(eff_lyric, next_word_after, false)
+            }
+        };
         let fitted = fit_parsed_syllables_to_slots(&raw_tokens, slot_note_indices.len());
         let clean_head_ref = clean_word_surface(raw_lyric);
         let clean_disp_head = if !clean_head_ref.is_empty() {
@@ -1264,6 +1567,7 @@ pub fn resolve_english_note_lyrics(
         } else {
             "ah"
         };
+        let last_real_syl_idx = fitted.len().min(slot_note_indices.len()).saturating_sub(1);
 
         for (s_idx, &n_idx) in slot_note_indices.iter().enumerate() {
             if s_idx < fitted.len() {
@@ -1275,7 +1579,7 @@ pub fn resolve_english_note_lyrics(
                 };
                 let mut syl_spec = build_syllable_spec_from_token(p_tok, &disp);
                 syl_spec.word_initial = s_idx == 0;
-                syl_spec.word_final = s_idx == slot_note_indices.len() - 1;
+                syl_spec.word_final = s_idx == last_real_syl_idx;
                 let phon = syl_spec.phonetic_text.clone();
                 out[n_idx] = Some(ResolvedEnglishNoteItem {
                     kind: EnglishNoteKind::Lyric,

@@ -667,3 +667,1007 @@ fn test_full_senbonzakura_162_bars_json_release_benchmark() {
         yin_n
     );
 }
+
+#[test]
+fn test_p0_female_bright_bandwidths_formant_ordering_and_no_vt_double_scaling() {
+    use klatt_singing::{
+        compute_singing_bandwidths, tune_singing_formants, TuneSingingFormantsOptions,
+    };
+    use klatt_types::{resolve_voice_profile, VoiceGender};
+
+    // 1. FemaleBright must use explicit VoiceGender::Female (not male-tract B2 over-damping)
+    let fb = resolve_voice_profile(PhoneticsVoice::FemaleBright);
+    assert_eq!(fb.gender, VoiceGender::Female);
+    let fb_bw = compute_singing_bandwidths([52.0, 75.0, 110.0, 150.0], 880.0, fb.gender, true);
+    assert!(
+        fb_bw[1] < 130.0,
+        "FemaleBright B2 at A5 must not be male-over-damped (<130 Hz), got {:.1}",
+        fb_bw[1]
+    );
+
+    // 2. Monotonic formant ordering invariant F1+185 <= F2, F2+235 <= F3, F3+255 <= F4
+    // across all 6 voices, all 8 SingingStyles, extreme back/high vowels, C3..=C6
+    let all_styles = [
+        SingingStyle::Pop,
+        SingingStyle::Ballad,
+        SingingStyle::Classical,
+        SingingStyle::Anime,
+        SingingStyle::Opera,
+        SingingStyle::BreathyBallad,
+        SingingStyle::RockBelt,
+        SingingStyle::Choir,
+    ];
+    let base_vowels: [[f64; 4]; 4] = [
+        // /u/ (most prone to F1/F2 collision on FemaleWarm B5/C6)
+        [310.0, 870.0, 2350.0, 3450.0],
+        // /o/
+        [460.0, 880.0, 2450.0, 3500.0],
+        // /i/
+        [300.0, 2450.0, 3100.0, 3750.0],
+        // /a/
+        [760.0, 1260.0, 2650.0, 3650.0],
+    ];
+    for voice in PhoneticsVoice::ALL {
+        let prof = resolve_voice_profile(voice);
+        for style in all_styles {
+            for &vowel in &base_vowels {
+                for midi in [48.0, 60.0, 72.0, 83.0, 84.0] {
+                    let f0 = midi_to_hz(midi);
+                    let q = tune_singing_formants(&TuneSingingFormantsOptions {
+                        base_formants: vowel,
+                        f0_hz: f0,
+                        dynamics: 0.78,
+                        gender: prof.gender,
+                        style,
+                        f1_tracking: true,
+                        vib_signal: 0.0,
+                    });
+                    assert!(
+                        q.iter().all(|v| v.is_finite()),
+                        "Non-finite formants for {voice:?} {style:?} midi={midi}"
+                    );
+                    assert!(
+                        q[1] >= q[0] + 185.0 && q[2] >= q[1] + 235.0 && q[3] >= q[2] + 255.0,
+                        "Monotonic formant guard failed for {voice:?} {style:?} midi={midi}: {q:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    // 3. No double high_formant_scale in singing plans (`plan.vt_scale == requested vt_scale`)
+    let score = VocalScore {
+        bpm: Some(100.0),
+        lang: Some("ja".to_string()),
+        voice: Some(PhoneticsVoice::FemaleBright),
+        notes: vec![SingingNote::new("A4", 1.0, "あ")],
+        ..VocalScore::default()
+    };
+    let comp = compile_singing(&SingingScoreInput::Score(score), None).expect("compile");
+    assert!(
+        (comp.plan.vt_scale - 1.0).abs() < 1e-6,
+        "Singing plan.vt_scale must equal user vt_scale (1.0), not double-scaled 1/high_formant_scale, got {}",
+        comp.plan.vt_scale
+    );
+}
+
+#[test]
+fn test_p0_p1_registers_expression_singers_formant_and_nasal_zero() {
+    // 1. Per-note registers (`belt`, `falsetto`, `breathy`, `fry` + `growl`) unlock full DSP params
+    let mut n_belt = SingingNote::new("A4", 1.0, "あ");
+    n_belt.register = Some("belt".to_string());
+    n_belt.dynamics = Some(0.92);
+
+    let mut n_falsetto = SingingNote::new("E5", 1.0, "あ");
+    n_falsetto.register = Some("falsetto".to_string());
+    n_falsetto.dynamics = Some(0.55);
+
+    let mut n_breathy = SingingNote::new("C5", 1.0, "あ");
+    n_breathy.register = Some("breathy".to_string());
+    n_breathy.breathiness = Some(0.55);
+
+    let mut n_fry = SingingNote::new("C4", 1.0, "あ");
+    n_fry.register = Some("fry".to_string());
+    n_fry.growl = Some(0.65);
+
+    let reg_score = VocalScore {
+        bpm: Some(92.0),
+        lang: Some("ja".to_string()),
+        voice: Some(PhoneticsVoice::Female),
+        style: Some(SingingStyle::Pop),
+        vibrato: Some(VibratoOverride::Enabled(false)),
+        notes: vec![n_belt, n_falsetto, n_breathy, n_fry],
+        ..VocalScore::default()
+    };
+    let reg_res = sing(&SingingScoreInput::Score(reg_score), None).expect("sing registers");
+    assert_pcm_clean(&reg_res.pcm, "registers_expression");
+
+    let knot_near = |t_target: f64| {
+        reg_res
+            .plan
+            .knots
+            .iter()
+            .min_by(|a, b| (a.t - t_target).abs().partial_cmp(&(b.t - t_target).abs()).unwrap())
+            .unwrap()
+    };
+    let belt_k = knot_near(
+        0.5 * (reg_res.ground_truth.syllables[0].beat_time + reg_res.ground_truth.syllables[0].xmax),
+    );
+    let fal_k = knot_near(
+        0.5 * (reg_res.ground_truth.syllables[1].beat_time + reg_res.ground_truth.syllables[1].xmax),
+    );
+    let br_k = knot_near(
+        0.5 * (reg_res.ground_truth.syllables[2].beat_time + reg_res.ground_truth.syllables[2].xmax),
+    );
+    let fry_k = knot_near(
+        0.5 * (reg_res.ground_truth.syllables[3].beat_time + reg_res.ground_truth.syllables[3].xmax),
+    );
+
+    assert!(
+        belt_k.rd.unwrap_or(1.0) < 0.62 && belt_k.tilt_db.unwrap_or(0.0) < 0.0,
+        "Belt must unlock pressed Rd (<0.62) & bright tilt (<0), got rd={:?} tilt={:?}",
+        belt_k.rd,
+        belt_k.tilt_db
+    );
+    assert!(
+        fal_k.rd.unwrap_or(1.0) > 1.70
+            && fal_k.breathy_ah.unwrap_or(0.0) >= 0.14
+            && fal_k.oq_override.unwrap_or(0.0) >= 0.72,
+        "Falsetto must emit soft Rd>1.70, breathy_ah>=0.14, oq_override>=0.72; got rd={:?} ah={:?} oq={:?}",
+        fal_k.rd,
+        fal_k.breathy_ah,
+        fal_k.oq_override
+    );
+    assert!(
+        br_k.breathy_ah.unwrap_or(0.0) >= 0.25,
+        "Breathy register + breathiness must emit strong breathy_ah, got {:?}",
+        br_k.breathy_ah
+    );
+    assert!(
+        fry_k.creak.unwrap_or(0.0) >= 0.35 && fry_k.subharmonic_mix.unwrap_or(0.0) >= 0.08,
+        "Fry + growl must emit creak & subharmonic_mix, got creak={:?} sub={:?}",
+        fry_k.creak,
+        fry_k.subharmonic_mix
+    );
+
+    // 2. Opera & Classical emit 3-formant F5 Singer's Formant Cluster & synthesize cleanly with vibrato
+    for style in [
+        SingingStyle::Classical,
+        SingingStyle::Opera,
+        SingingStyle::BreathyBallad,
+        SingingStyle::RockBelt,
+        SingingStyle::Choir,
+    ] {
+        let s = VocalScore {
+            bpm: Some(84.0),
+            lang: Some("en".to_string()),
+            voice: Some(PhoneticsVoice::Male),
+            style: Some(style),
+            notes: vec![
+                SingingNote::new("C4", 1.5, "la"),
+                SingingNote::new("E4", 1.5, "so"),
+                SingingNote::new("G4", 2.0, "sing"),
+            ],
+            ..VocalScore::default()
+        };
+        let res = sing(&SingingScoreInput::Score(s), None).expect("sing new style");
+        assert_pcm_clean(&res.pcm, &format!("style_{style:?}"));
+        if matches!(style, SingingStyle::Classical | SingingStyle::Opera) {
+            let has_f5 = res.plan.knots.iter().any(|k| {
+                k.f5.is_some_and(|f5| (2900.0..=3900.0).contains(&f5))
+                    && k.bw5.is_some_and(|bw5| (80.0..=260.0).contains(&bw5))
+            });
+            assert!(has_f5, "{style:?} must emit F5 Singer's Formant Cluster knots");
+        }
+    }
+
+    // 3. Velar nasal zero must be > 2000 Hz with direct pole-zero enabled across Zh, En, IPA
+    let zh_ng = compile_singing(
+        &SingingScoreInput::from("@bpm 90 @lang zh @voice female\nG4/1.5 方"),
+        None,
+    )
+    .expect("zh -ng");
+    assert!(
+        zh_ng.plan.knots.iter().any(|k| {
+            k.nas_zero_direct == Some(true)
+                && k.nas_zero_hz.is_some_and(|hz| hz > 2000.0)
+        }),
+        "Mandarin -ng must use high velar nas_zero_hz > 2000 Hz with nas_zero_direct=true"
+    );
+
+    let ipa_phonation = compile_singing(
+        &SingingScoreInput::from("@bpm 88 @lang ipa @voice female\nG4/1 [bʱa] A4/1 [a̰] G4/1 [kʷɔːŋ]"),
+        None,
+    )
+    .expect("ipa breathy/creaky/velar");
+    assert!(
+        ipa_phonation
+            .plan
+            .knots
+            .iter()
+            .any(|k| k.breathy_ah.unwrap_or(0.0) >= 0.10),
+        "IPA breathy [bʱa] must emit breathy_ah >= 0.10"
+    );
+    assert!(
+        ipa_phonation
+            .plan
+            .knots
+            .iter()
+            .any(|k| k.creak.unwrap_or(0.0) >= 0.25),
+        "IPA creaky [a̰] must emit creak >= 0.25"
+    );
+    assert!(
+        ipa_phonation.plan.knots.iter().any(|k| {
+            k.nas_zero_direct == Some(true) && k.nas_zero_hz.is_some_and(|hz| hz > 2000.0)
+        }),
+        "IPA [ŋ] must use velar nas_zero_hz > 2000 Hz with nas_zero_direct=true"
+    );
+}
+
+#[test]
+fn test_p0_legato_detachment_onset_continuity_and_audible_breath() {
+    // 1. Detached (`legato: false`) notes must have clean acoustic gap and no <=1ms step clicks
+    let mut n1 = SingingNote::new("C4", 1.0, "あ");
+    n1.legato = Some(false);
+    let mut n2 = SingingNote::new("G4", 1.0, "い");
+    n2.legato = Some(false);
+    let detached = VocalScore {
+        bpm: Some(100.0),
+        lang: Some("ja".to_string()),
+        voice: Some(PhoneticsVoice::Female),
+        vibrato: Some(VibratoOverride::Enabled(false)),
+        notes: vec![n1, n2],
+        ..VocalScore::default()
+    };
+    let det_res = sing(&SingingScoreInput::Score(detached), None).expect("detached sing");
+    assert_pcm_clean(&det_res.pcm, "detached_legato_false");
+
+    let t_boundary = det_res.ground_truth.syllables[1].beat_time;
+    let has_gap_dip = det_res
+        .plan
+        .knots
+        .iter()
+        .any(|k| k.t > t_boundary - 0.08 && k.t < t_boundary && k.av.unwrap_or(1.0) <= 0.06);
+    assert!(
+        has_gap_dip,
+        "legato: false must produce an audible acoustic detachment dip before next beat"
+    );
+    for w in det_res.plan.knots.windows(2) {
+        let dt = w[1].t - w[0].t;
+        assert!(
+            dt >= 0.0004,
+            "Knots must remain strictly monotonic without click-inducing collisions (dt={dt:.6}s at t={:.4}s)",
+            w[0].t
+        );
+    }
+
+    // 2. Voiced initial after rest (`ま` / `明`) must NOT plunge av at beat_time
+    let rest_voiced = VocalScore {
+        bpm: Some(100.0),
+        lang: Some("ja".to_string()),
+        voice: Some(PhoneticsVoice::Female),
+        vibrato: Some(VibratoOverride::Enabled(false)),
+        notes: vec![
+            SingingNote::rest(0.5),
+            SingingNote::new("G4", 1.0, "ま"),
+            SingingNote::new("A4", 1.0, "な"),
+        ],
+        ..VocalScore::default()
+    };
+    let rv_comp = compile_singing(&SingingScoreInput::Score(rest_voiced), None).expect("rest voiced");
+    let ma_beat = rv_comp.ground_truth.syllables[1].beat_time;
+    let ma_beat_k = rv_comp
+        .plan
+        .knots
+        .iter()
+        .min_by(|a, b| (a.t - ma_beat).abs().partial_cmp(&(b.t - ma_beat).abs()).unwrap())
+        .unwrap();
+    assert!(
+        ma_beat_k.av.unwrap_or(0.0) >= 0.35,
+        "Voiced nasal onset after rest must not plunge av at beat_time, got {:?}",
+        ma_beat_k.av
+    );
+
+    // 3. Short 0.5-beat breath rest at 154 BPM (~195ms) before `/s/` must preserve audible breath
+    let fast_breath = VocalScore {
+        bpm: Some(154.0),
+        lang: Some("ja".to_string()),
+        voice: Some(PhoneticsVoice::FemaleBright),
+        notes: vec![
+            SingingNote::new("E5", 1.0, "れ"),
+            SingingNote::breath(0.5),
+            SingingNote::new("F5", 1.0, "せん"),
+        ],
+        ..VocalScore::default()
+    };
+    let br_res = sing(&SingingScoreInput::Score(fast_breath), None).expect("fast breath");
+    assert_pcm_clean(&br_res.pcm, "fast_breath_154bpm");
+    let breath_phone = br_res
+        .ground_truth
+        .phones
+        .iter()
+        .find(|p| p.role == "breath_inhale")
+        .expect("0.5-beat breath rest at 154 BPM before /s/ must emit breath_inhale phone");
+    assert!(
+        breath_phone.xmax - breath_phone.xmin >= 0.085,
+        "Breath inhalation must not be starved below 85ms by next-note pre-utterance, got {:.4}s",
+        breath_phone.xmax - breath_phone.xmin
+    );
+    let max_breath_ah = br_res
+        .plan
+        .knots
+        .iter()
+        .filter(|k| k.t >= breath_phone.xmin - 0.005 && k.t <= breath_phone.xmax + 0.005)
+        .filter_map(|k| k.ah)
+        .fold(0.0_f64, f64::max);
+    assert!(
+        max_breath_ah >= 0.025,
+        "Audible breath must emit ah >= 0.025, got {max_breath_ah:.4}"
+    );
+}
+
+#[test]
+fn test_p1_japanese_phrase_kanji_particles_code_switching_and_voiceprint_bool() {
+    use klatt_types::VoicePrintSetting;
+
+    // 1. Phrase-level Japanese Kanji multi-mora expansion (`桜 + +`), particle `は -> wa` / `へ -> e`,
+    //    and J-Pop + English code-switching (`きみ は love you`)
+    let jpop_mix = VocalScore {
+        bpm: Some(112.0),
+        lang: Some("ja".to_string()),
+        voice: Some(PhoneticsVoice::FemaleBright),
+        style: Some(SingingStyle::Anime),
+        notes: vec![
+            SingingNote::new("E5", 0.5, "桜"),
+            SingingNote::new("F#5", 0.5, "+"),
+            SingingNote::new("G#5", 1.0, "+"),
+            SingingNote::new("A5", 0.5, "は"),
+            SingingNote::new("G#5", 0.5, "そ"),
+            SingingNote::new("F#5", 0.5, "ら"),
+            SingingNote::new("E5", 0.5, "へ"),
+            SingingNote::new("E5", 1.0, "love"),
+            SingingNote::new("G#5", 1.0, "you"),
+        ],
+        ..VocalScore::default()
+    };
+    let jp_res = sing(&SingingScoreInput::Score(jpop_mix), None).expect("jpop + kanji + english");
+    assert_pcm_clean(&jp_res.pcm, "jpop_kanji_particles_codeswitch");
+    assert_eq!(jp_res.ground_truth.syllables[0].phonetic, "sa");
+    assert_eq!(jp_res.ground_truth.syllables[1].phonetic, "ku");
+    assert_eq!(jp_res.ground_truth.syllables[2].phonetic, "ra");
+    assert_eq!(jp_res.ground_truth.syllables[3].phonetic, "wa");
+    assert_eq!(jp_res.ground_truth.syllables[6].phonetic, "e");
+    assert_eq!(jp_res.meta.tone_mode, None);
+
+    // 2. VoicePrintSetting::Disabled(true) (`voicePrint: true` in JSON) must enable default studio print
+    let vp_true: VoicePrintSetting = serde_json::from_str("true").expect("json true");
+    let vp_false: VoicePrintSetting = serde_json::from_str("false").expect("json false");
+    assert!(!vp_true.is_disabled() && vp_true.is_default_enabled());
+    assert!(vp_false.is_disabled());
+
+    // 3. `clear_noise_floor` option and `voicePrint: true` render cleanly
+    let clean_opts = SingOptions {
+        voice_print: Some(vp_true),
+        clear_noise_floor: Some(true),
+        ..SingOptions::default()
+    };
+    let vp_res = sing(
+        &SingingScoreInput::from("@bpm 92 @lang en @voice female\nC4/1.0 la E4/1.0 mi G4/1.5 so"),
+        Some(&clean_opts),
+    )
+    .expect("sing with voicePrint=true and clear_noise_floor");
+    assert_pcm_clean(&vp_res.pcm, "voiceprint_true_clean_floor");
+}
+
+#[test]
+fn test_p2_continuous_vocal_automation_messa_di_voce_and_all_lanes() {
+    use klatt_singing::{AutomationInterp, AutomationLane, AutomationPoint, VocalAutomation};
+
+    let lane = |pts: &[(f64, f64)]| AutomationLane {
+        points: pts
+            .iter()
+            .map(|&(beat, value)| AutomationPoint {
+                beat: Some(beat),
+                sec: None,
+                value,
+                interp: Some(AutomationInterp::Linear),
+            })
+            .collect(),
+        dt_sec: None,
+        start_sec: None,
+        values: None,
+    };
+
+    let score = VocalScore {
+        bpm: Some(120.0), // 1 beat = 0.5s, 4 beats = 2.0s
+        lang: Some("ja".to_string()),
+        voice: Some(PhoneticsVoice::Female),
+        style: Some(SingingStyle::Classical),
+        vibrato: Some(VibratoOverride::Enabled(false)),
+        notes: vec![SingingNote::new("G4", 4.0, "あ")],
+        automation: Some(VocalAutomation {
+            // Messa di voce: soft -> loud swell -> soft taper
+            dynamics: Some(lane(&[(0.0, 0.28), (2.0, 0.96), (4.0, 0.28)])),
+            breathiness: Some(lane(&[(0.0, 0.0), (4.0, 0.48)])),
+            tension: Some(lane(&[(0.0, -0.8), (4.0, 0.85)])),
+            vt_scale: Some(lane(&[(0.0, 0.90), (4.0, 1.12)])),
+            growl: Some(lane(&[(0.0, 0.0), (4.0, 0.55)])),
+            pitch_bend_cents: Some(lane(&[(0.0, 0.0), (2.0, 100.0), (4.0, 0.0)])),
+            vibrato_depth_cents: None,
+            vibrato_rate_hz: None,
+        }),
+        ..VocalScore::default()
+    };
+
+    let res = sing(&SingingScoreInput::Score(score), None).expect("sing P2 automation");
+    assert_pcm_clean(&res.pcm, "p2_vocal_automation");
+
+    let syl = &res.ground_truth.syllables[0];
+    let knot_at = |frac: f64| {
+        let t = syl.beat_time + frac * (syl.xmax - syl.beat_time);
+        res.plan
+            .knots
+            .iter()
+            .min_by(|a, b| (a.t - t).abs().partial_cmp(&(b.t - t).abs()).unwrap())
+            .unwrap()
+    };
+    let k_early = knot_at(0.12);
+    let k_mid = knot_at(0.50);
+    let k_late = knot_at(0.86);
+
+    assert!(
+        k_mid.av.unwrap_or(0.0) > k_early.av.unwrap_or(0.0) + 0.15
+            && k_mid.av.unwrap_or(0.0) > k_late.av.unwrap_or(0.0) + 0.15,
+        "Messa di voce dynamics lane must swell av at mid ({:?}) vs early ({:?})/late ({:?})",
+        k_mid.av,
+        k_early.av,
+        k_late.av
+    );
+    assert!(
+        k_late.breathy_ah.unwrap_or(0.0) > k_early.breathy_ah.unwrap_or(0.0) + 0.12,
+        "Breathiness lane must ramp breathy_ah from early ({:?}) to late ({:?})",
+        k_early.breathy_ah,
+        k_late.breathy_ah
+    );
+    assert!(
+        k_late.creak.unwrap_or(0.0) > k_early.creak.unwrap_or(0.0) + 0.15,
+        "Growl lane must ramp creak from early ({:?}) to late ({:?})",
+        k_early.creak,
+        k_late.creak
+    );
+    assert!(
+        k_late.rd.unwrap_or(1.0) < k_early.rd.unwrap_or(1.0) - 0.35,
+        "Tension lane (-0.8 -> +0.85) must lower Rd from early ({:?}) to late ({:?})",
+        k_early.rd,
+        k_late.rd
+    );
+    assert!(
+        k_late.f2.unwrap_or(0.0) < k_early.f2.unwrap_or(0.0) - 120.0,
+        "vt_scale lane (0.90 -> 1.12) must lower F2 from early ({:?}) to late ({:?})",
+        k_early.f2,
+        k_late.f2
+    );
+    assert!(
+        k_mid.f0.unwrap_or(0.0) > k_early.f0.unwrap_or(0.0) * 1.03,
+        "pitch_bend_cents lane (+100c at mid) must raise F0 at mid ({:?}) vs early ({:?})",
+        k_mid.f0,
+        k_early.f0
+    );
+}
+
+#[test]
+fn test_p2_pitch_ornaments_and_external_pitch_curve() {
+    use klatt_singing::{ExternalPitchCurve, PitchOrnament, PitchOverrideMode};
+
+    // 1. Expressive PitchOrnaments (`Shakuri`, `Kobushi`, `FallOff`, `GraceNote`, `BlueNoteBend`)
+    let mut n0 = SingingNote::new("G4", 1.5, "あ");
+    n0.ornaments = Some(vec![PitchOrnament::Shakuri {
+        depth_cents: Some(220.0),
+        dur_ms: Some(110.0),
+    }]);
+
+    let mut n1 = SingingNote::new("A4", 1.5, "い");
+    n1.ornaments = Some(vec![PitchOrnament::Kobushi {
+        depth_cents: Some(190.0),
+        dur_ms: Some(110.0),
+        cycles: Some(2),
+    }]);
+
+    let mut n2 = SingingNote::new("G4", 1.5, "う");
+    n2.ornaments = Some(vec![PitchOrnament::GraceNote {
+        midi: 65.0, // F4 grace into G4
+        dur_ms: Some(60.0),
+    }]);
+
+    let mut n3 = SingingNote::new("E4", 1.5, "え");
+    n3.ornaments = Some(vec![PitchOrnament::BlueNoteBend {
+        cents: -35.0,
+        dur_ms: Some(120.0),
+    }]);
+
+    let mut n4 = SingingNote::new("G4", 1.5, "お");
+    n4.ornaments = Some(vec![PitchOrnament::FallOff {
+        depth_cents: Some(280.0),
+        dur_ms: Some(140.0),
+    }]);
+
+    let orn_score = VocalScore {
+        bpm: Some(100.0),
+        lang: Some("ja".to_string()),
+        voice: Some(PhoneticsVoice::Female),
+        vibrato: Some(VibratoOverride::Enabled(false)),
+        notes: vec![n0, n1, n2, n3, n4],
+        ..VocalScore::default()
+    };
+    let orn_res = sing(&SingingScoreInput::Score(orn_score), None).expect("sing ornaments");
+    assert_pcm_clean(&orn_res.pcm, "p2_pitch_ornaments");
+
+    // Verify FallOff couples downward pitch tail AND breathy release (`breathy_ah` + `av` taper)
+    let fall_syl = &orn_res.ground_truth.syllables[4];
+    let t_fall_mid = fall_syl.beat_time + 0.35 * (fall_syl.xmax - fall_syl.beat_time);
+    let t_fall_tail = fall_syl.xmax - 0.025;
+    let k_fmid = orn_res
+        .plan
+        .knots
+        .iter()
+        .min_by(|a, b| (a.t - t_fall_mid).abs().partial_cmp(&(b.t - t_fall_mid).abs()).unwrap())
+        .unwrap();
+    let k_ftail = orn_res
+        .plan
+        .knots
+        .iter()
+        .min_by(|a, b| (a.t - t_fall_tail).abs().partial_cmp(&(b.t - t_fall_tail).abs()).unwrap())
+        .unwrap();
+    assert!(
+        k_ftail.f0.unwrap_or(999.0) < k_fmid.f0.unwrap_or(0.0) - 20.0,
+        "FallOff must drop pitch at tail ({:?} vs mid {:?})",
+        k_ftail.f0,
+        k_fmid.f0
+    );
+    assert!(
+        k_ftail.breathy_ah.unwrap_or(0.0) > k_fmid.breathy_ah.unwrap_or(0.0) + 0.04,
+        "FallOff must couple breathy release at tail ({:?} vs mid {:?})",
+        k_ftail.breathy_ah,
+        k_fmid.breathy_ah
+    );
+
+    // 2. DSL syntax parsing for grace note, blue-note bend & bracket ornaments
+    let dsl_orn = parse_singing_dsl(
+        "@bpm 96 @lang ja\n(F4)G4/1 あ E4-30c/1 い G4/1[ornament=falloff] う",
+        None,
+        None,
+    )
+    .expect("parse ornament DSL");
+    assert!(dsl_orn.notes[0].ornaments.is_some());
+    assert!(dsl_orn.notes[1].ornaments.is_some());
+    assert!(dsl_orn.notes[2].ornaments.is_some());
+    let dsl_sung = sing(&SingingScoreInput::Score(dsl_orn), None).expect("sing ornament DSL");
+    assert_pcm_clean(&dsl_sung.pcm, "p2_ornament_dsl");
+
+    // 3. ExternalPitchCurve (`Replace` & `ResidualCents`)
+    let mut f0_curve_replace = Vec::with_capacity(200);
+    for i in 0..200 {
+        let u = (i as f64) / 199.0;
+        f0_curve_replace.push(330.0 + 110.0 * u); // 330 Hz -> 440 Hz ramp over 2.0s
+    }
+    let ext_replace_score = VocalScore {
+        bpm: Some(120.0),
+        lang: Some("ja".to_string()),
+        voice: Some(PhoneticsVoice::Female),
+        vibrato: Some(VibratoOverride::Enabled(false)),
+        notes: vec![SingingNote::new("C4", 3.0, "あ")],
+        pitch_override: Some(ExternalPitchCurve {
+            dt_sec: 0.01,
+            start_sec: Some(0.0),
+            f0_hz: f0_curve_replace,
+            mix_mode: PitchOverrideMode::Replace,
+        }),
+        ..VocalScore::default()
+    };
+    let rep_res = sing(&SingingScoreInput::Score(ext_replace_score), None).expect("sing Replace F0");
+    assert_pcm_clean(&rep_res.pcm, "p2_ext_f0_replace");
+    let k_1s = rep_res
+        .plan
+        .knots
+        .iter()
+        .min_by(|a, b| (a.t - 1.0).abs().partial_cmp(&(b.t - 1.0).abs()).unwrap())
+        .unwrap();
+    assert!(
+        (k_1s.f0.unwrap_or(0.0) - 385.0).abs() < 15.0,
+        "ExternalPitchCurve::Replace at t=1.0s should track ~385 Hz, got {:?}",
+        k_1s.f0
+    );
+
+    let ext_resid_score = VocalScore {
+        bpm: Some(120.0),
+        lang: Some("ja".to_string()),
+        voice: Some(PhoneticsVoice::Female),
+        vibrato: Some(VibratoOverride::Enabled(false)),
+        notes: vec![SingingNote::new("A4", 2.0, "あ")], // 440 Hz
+        pitch_override: Some(ExternalPitchCurve {
+            dt_sec: 0.01,
+            start_sec: Some(0.0),
+            f0_hz: vec![100.0; 200], // +100 cents (+1 semitone -> ~466.16 Hz)
+            mix_mode: PitchOverrideMode::ResidualCents,
+        }),
+        ..VocalScore::default()
+    };
+    let resid_res = sing(&SingingScoreInput::Score(ext_resid_score), None).expect("sing Residual F0");
+    assert_pcm_clean(&resid_res.pcm, "p2_ext_f0_residual");
+    let syl_r = &resid_res.ground_truth.syllables[0];
+    let t_rmid = 0.5 * (syl_r.beat_time + syl_r.xmax);
+    let k_rmid = resid_res
+        .plan
+        .knots
+        .iter()
+        .min_by(|a, b| (a.t - t_rmid).abs().partial_cmp(&(b.t - t_rmid).abs()).unwrap())
+        .unwrap();
+    assert!(
+        (k_rmid.f0.unwrap_or(0.0) - 466.16).abs() < 12.0,
+        "ExternalPitchCurve::ResidualCents (+100c on A4=440Hz) should track ~466 Hz, got {:?}",
+        k_rmid.f0
+    );
+}
+
+#[test]
+fn test_p2_tempo_map_analytic_ritardando_and_deterministic_humanize() {
+    use klatt_singing::HumanizeConfig;
+
+    // 1. `@rit 120->80 /4` analytic closed-form ramp: Δt = 60 * 4 * ln(80/120) / (80 - 120) = 6 * ln(1.5) ≈ 2.43279s
+    let rit_dsl = "@bpm 120 @lang ja @rit 120->80 /4\nC4/1 あ D4/1 い E4/1 う G4/1 え";
+    let rit_comp = compile_singing(&SingingScoreInput::from(rit_dsl), None).expect("compile rit");
+    assert!(
+        rit_comp.score.tempo_map.is_some(),
+        "@rit DSL must populate score.tempo_map"
+    );
+    let syls = &rit_comp.ground_truth.syllables;
+    assert_eq!(syls.len(), 4);
+    let d0 = syls[0].xmax - syls[0].beat_time;
+    let d3 = syls[3].xmax - syls[3].beat_time;
+    assert!(
+        d3 > d0 + 0.12,
+        "Linear ritardando 120->80 BPM must lengthen later beats (d0={d0:.4}s vs d3={d3:.4}s)"
+    );
+    let total_musical = syls[3].xmax - syls[0].beat_time;
+    let expected_analytic = 60.0 * 4.0 * (120.0_f64 / 80.0_f64).ln() / (120.0 - 80.0);
+    assert!(
+        (total_musical - expected_analytic).abs() < 0.005,
+        "Analytic ritardando span must match {expected_analytic:.4}s, got {total_musical:.4}s"
+    );
+
+    // 2. Deterministic HumanizeConfig: same seed -> bit-identical PCM, different from non-humanized
+    let base_score = VocalScore {
+        bpm: Some(108.0),
+        lang: Some("ja".to_string()),
+        voice: Some(PhoneticsVoice::Female),
+        seed: Some(4242),
+        vibrato: Some(VibratoOverride::Enabled(false)),
+        notes: vec![
+            SingingNote::new("C4", 0.5, "さ"),
+            SingingNote::new("D4", 0.5, "く"),
+            SingingNote::new("E4", 0.5, "ら"),
+            SingingNote::new("G4", 0.5, "よ"),
+        ],
+        ..VocalScore::default()
+    };
+    let mut hum_score = base_score.clone();
+    hum_score.humanize = Some(HumanizeConfig {
+        swing_ratio: Some(0.62),
+        swing_grid_beats: Some(0.5),
+        timing_jitter_ms: Some(12.0),
+        pitch_drift_cents: Some(8.0),
+        dynamics_jitter: Some(0.12),
+        onset_breath_prob: Some(0.65),
+    });
+
+    let plain = sing(&SingingScoreInput::Score(base_score), None).expect("plain sing");
+    let hum1 = sing(&SingingScoreInput::Score(hum_score.clone()), None).expect("humanize 1");
+    let hum2 = sing(&SingingScoreInput::Score(hum_score), None).expect("humanize 2");
+    assert_pcm_clean(&hum1.pcm, "p2_humanize");
+    assert_eq!(
+        hum1.pcm, hum2.pcm,
+        "HumanizeConfig with identical seed must produce bit-identical PCM"
+    );
+    let max_beat_diff = plain
+        .ground_truth
+        .syllables
+        .iter()
+        .zip(hum1.ground_truth.syllables.iter())
+        .map(|(a, b)| (a.beat_time - b.beat_time).abs())
+        .fold(0.0_f64, f64::max);
+    assert!(
+        max_beat_diff > 0.005,
+        "Swing + timing jitter must visibly shift beat timings (max_diff={max_beat_diff:.5}s)"
+    );
+}
+
+#[test]
+fn test_p2_ensemble_adt_and_stereo_wav_export() {
+    use klatt_singing::{
+        encode_wav_stereo, sing_auto_double_track, sing_ensemble, AutoDoubleTrackOptions,
+        ChoirPart, EnsembleOptions,
+    };
+
+    // 1. 3-part stereo choir harmony (`sing_ensemble`)
+    let make_part_score = |p1: &str, p2: &str| VocalScore {
+        bpm: Some(100.0),
+        lang: Some("ja".to_string()),
+        style: Some(SingingStyle::Choir),
+        notes: vec![SingingNote::new(p1, 1.0, "あ"), SingingNote::new(p2, 1.5, "お")],
+        ..VocalScore::default()
+    };
+    let parts = vec![
+        ChoirPart {
+            score: make_part_score("E5", "G5"),
+            voice: Some(PhoneticsVoice::FemaleBright),
+            style: Some(SingingStyle::Choir),
+            gain_db: Some(0.0),
+            pan: Some(-0.65),
+            timing_jitter_ms: Some(-6.0),
+            pitch_detune_cents: Some(-4.0),
+            vt_scale_jitter: Some(-0.015),
+            seed_offset: Some(11),
+            options: None,
+        },
+        ChoirPart {
+            score: make_part_score("C5", "E5"),
+            voice: Some(PhoneticsVoice::FemaleWarm),
+            style: Some(SingingStyle::Choir),
+            gain_db: Some(-1.0),
+            pan: Some(0.0),
+            timing_jitter_ms: Some(0.0),
+            pitch_detune_cents: Some(0.0),
+            vt_scale_jitter: Some(0.0),
+            seed_offset: Some(22),
+            options: None,
+        },
+        ChoirPart {
+            score: make_part_score("G3", "C4"),
+            voice: Some(PhoneticsVoice::MaleDeep),
+            style: Some(SingingStyle::Choir),
+            gain_db: Some(-1.5),
+            pan: Some(0.65),
+            timing_jitter_ms: Some(8.0),
+            pitch_detune_cents: Some(5.0),
+            vt_scale_jitter: Some(0.018),
+            seed_offset: Some(33),
+            options: None,
+        },
+    ];
+    let ens = sing_ensemble(
+        &parts,
+        Some(EnsembleOptions {
+            sample_rate: Some(24000),
+            include_stems: Some(true),
+            normalize_peak: Some(0.94),
+            base_seed: Some(777),
+        }),
+    )
+    .expect("sing_ensemble");
+    assert_pcm_clean(&ens.pcm_left, "ensemble_left");
+    assert_pcm_clean(&ens.pcm_right, "ensemble_right");
+    assert_eq!(ens.pcm_left.len(), ens.pcm_right.len());
+    assert_eq!(ens.interleaved_stereo.len(), ens.pcm_left.len() * 2);
+    assert_eq!(ens.stems.as_ref().map(|s| s.len()), Some(3));
+    let lr_diff_rms = (ens
+        .pcm_left
+        .iter()
+        .zip(ens.pcm_right.iter())
+        .map(|(&l, &r)| ((l - r) as f64).powi(2))
+        .sum::<f64>()
+        / (ens.pcm_left.len() as f64))
+        .sqrt();
+    assert!(
+        lr_diff_rms > 0.01,
+        "Stereo ensemble must produce genuine L/R separation (diff RMS={lr_diff_rms:.5})"
+    );
+
+    // 2. Auto-Double-Track (`sing_auto_double_track`) + 2-channel Stereo WAV (`encode_wav_stereo`)
+    let lead = VocalScore {
+        bpm: Some(104.0),
+        lang: Some("en".to_string()),
+        voice: Some(PhoneticsVoice::Female),
+        style: Some(SingingStyle::Pop),
+        notes: vec![SingingNote::new("G4", 1.0, "la"), SingingNote::new("A4", 1.0, "so")],
+        ..VocalScore::default()
+    };
+    let adt = sing_auto_double_track(
+        &lead,
+        None,
+        Some(AutoDoubleTrackOptions {
+            copies: Some(2),
+            spread_pan: Some(0.75),
+            max_delay_ms: Some(18.0),
+            detune_cents: Some(8.0),
+            formant_spread: Some(0.025),
+            include_center_lead: Some(true),
+            double_gain_db: Some(-4.5),
+        }),
+    )
+    .expect("sing_auto_double_track");
+    assert_pcm_clean(&adt.pcm_left, "adt_left");
+    assert_pcm_clean(&adt.pcm_right, "adt_right");
+    assert_ne!(adt.pcm_left, adt.pcm_right, "ADT must decorrelate L and R");
+
+    let wav_stereo = encode_wav_stereo(&adt.pcm_left, &adt.pcm_right, adt.sample_rate, true);
+    assert_eq!(&wav_stereo[0..4], b"RIFF");
+    assert_eq!(&wav_stereo[8..12], b"WAVE");
+    let channels = u16::from_le_bytes([wav_stereo[22], wav_stereo[23]]);
+    assert_eq!(channels, 2, "encode_wav_stereo must emit 2-channel stereo WAV");
+    assert_eq!(wav_stereo.len(), 44 + adt.pcm_left.len() * 4);
+}
+
+#[test]
+fn test_p2_midi_import_round_trip_to_sing() {
+    use klatt_singing::{import_midi_vocal, MidiImportOptions};
+
+    fn write_vlq(buf: &mut Vec<u8>, mut v: u32) {
+        let mut tmp = [0u8; 5];
+        let mut n = 0;
+        tmp[n] = (v & 0x7F) as u8;
+        n += 1;
+        v >>= 7;
+        while v > 0 {
+            tmp[n] = ((v & 0x7F) as u8) | 0x80;
+            n += 1;
+            v >>= 7;
+        }
+        for i in (0..n).rev() {
+            buf.push(tmp[i]);
+        }
+    }
+    fn make_chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(8 + data.len());
+        out.extend_from_slice(tag);
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(data);
+        out
+    }
+
+    // Track 0: TimeSig 4/4 + Tempo 120 BPM (500_000 us/q) -> Tempo 96 BPM (625_000 us/q) at beat 2
+    let mut trk0 = Vec::new();
+    // dt=0: TimeSig 4/4
+    trk0.extend_from_slice(&[0x00, 0xFF, 0x58, 0x04, 0x04, 0x02, 0x18, 0x08]);
+    // dt=0: Tempo 120 BPM = 0x07A120
+    trk0.extend_from_slice(&[0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20]);
+    // dt=960 (2 beats at TPQ=480): Tempo 96 BPM = 625000 = 0x098968
+    write_vlq(&mut trk0, 960);
+    trk0.extend_from_slice(&[0xFF, 0x51, 0x03, 0x09, 0x89, 0x68]);
+    // End of track
+    trk0.extend_from_slice(&[0x00, 0xFF, 0x2F, 0x00]);
+
+    // Track 1: Vocal melody (C4 "la" 1b, D4 "mi" 1b with PitchBend +4096 & CC11/CC1, 1b rest, G4 "so" 1b)
+    let mut trk1 = Vec::new();
+    // dt=0: CC11 Expression = 96, CC1 ModWheel = 64, Lyric "la", NoteOn C4 (60) vel 100
+    trk1.extend_from_slice(&[0x00, 0xB0, 0x0B, 96]);
+    trk1.extend_from_slice(&[0x00, 0xB0, 0x01, 64]);
+    trk1.extend_from_slice(&[0x00, 0xFF, 0x05, 0x02, b'l', b'a']);
+    trk1.extend_from_slice(&[0x00, 0x90, 60, 100]);
+    // dt=480: NoteOff C4, Lyric "mi", PitchBend +4096 (raw 12288 = 0x3000 -> lsb=0x00, msb=0x60), CC11=120, NoteOn D4 (62) vel 112
+    write_vlq(&mut trk1, 480);
+    trk1.extend_from_slice(&[0x80, 60, 0]);
+    trk1.extend_from_slice(&[0x00, 0xFF, 0x05, 0x02, b'm', b'i']);
+    trk1.extend_from_slice(&[0x00, 0xE0, 0x00, 0x60]);
+    trk1.extend_from_slice(&[0x00, 0xB0, 0x0B, 120]);
+    trk1.extend_from_slice(&[0x00, 0x90, 62, 112]);
+    // dt=480: NoteOff D4, PitchBend center (8192 = 0x2000 -> lsb=0x00, msb=0x40)
+    write_vlq(&mut trk1, 480);
+    trk1.extend_from_slice(&[0x80, 62, 0]);
+    trk1.extend_from_slice(&[0x00, 0xE0, 0x00, 0x40]);
+    // dt=480 (1-beat rest gap): Lyric "so", NoteOn G4 (67) vel 118
+    write_vlq(&mut trk1, 480);
+    trk1.extend_from_slice(&[0xFF, 0x05, 0x02, b's', b'o']);
+    trk1.extend_from_slice(&[0x00, 0x90, 67, 118]);
+    // dt=480: NoteOff G4
+    write_vlq(&mut trk1, 480);
+    trk1.extend_from_slice(&[0x80, 67, 0]);
+    trk1.extend_from_slice(&[0x00, 0xFF, 0x2F, 0x00]);
+
+    let mut smf = Vec::new();
+    // MThd: format=1, ntrks=2, division=480 TPQ
+    smf.extend_from_slice(&make_chunk(b"MThd", &[0x00, 0x01, 0x00, 0x02, 0x01, 0xE0]));
+    smf.extend_from_slice(&make_chunk(b"MTrk", &trk0));
+    smf.extend_from_slice(&make_chunk(b"MTrk", &trk1));
+
+    let imported = import_midi_vocal(
+        &smf,
+        Some(MidiImportOptions {
+            default_lang: Some(SingingLanguage::En),
+            default_voice: Some(PhoneticsVoice::Female),
+            pitch_bend_range_cents: Some(200.0),
+            ..Default::default()
+        }),
+    )
+    .expect("import_midi_vocal");
+
+    assert_eq!(imported.time_sig.as_deref(), Some("4/4"));
+    assert!(
+        imported.tempo_map.as_ref().map_or(0, |tm| tm.len()) >= 2,
+        "Imported SMF must retain tempo map events"
+    );
+    assert_eq!(imported.notes.len(), 4, "Expected 3 notes + 1 rest gap");
+    assert_eq!(imported.notes[0].lyric.as_deref(), Some("la"));
+    assert_eq!(imported.notes[1].lyric.as_deref(), Some("mi"));
+    assert!(imported.notes[2].pitch.is_none(), "Note 2 must be rest gap");
+    assert_eq!(imported.notes[3].lyric.as_deref(), Some("so"));
+    let auto = imported.automation.as_ref().expect("MIDI automation lanes");
+    assert!(auto.pitch_bend_cents.is_some());
+    assert!(auto.dynamics.is_some());
+    assert!(auto.vibrato_depth_cents.is_some());
+
+    let sung = sing(&SingingScoreInput::Score(imported), None).expect("sing imported MIDI");
+    assert_pcm_clean(&sung.pcm, "p2_midi_round_trip");
+}
+
+#[test]
+fn test_p2_lrc_and_ass_karaoke_export() {
+    use klatt_singing::{
+        singing_ground_truth_to_ass, singing_ground_truth_to_lrc, AssExportOptions,
+        LrcExportOptions,
+    };
+
+    let score = VocalScore {
+        bpm: Some(100.0),
+        lang: Some("en".to_string()),
+        voice: Some(PhoneticsVoice::Female),
+        notes: vec![
+            SingingNote::new("C4", 1.0, "twin"),
+            SingingNote::new("C4", 1.0, "kle"),
+            SingingNote::new("G4", 1.0, "star"),
+            SingingNote::rest(3.0), // >1.5s gap forces second karaoke line
+            SingingNote::new("A4", 1.0, "shine"),
+            SingingNote::new("G4", 1.5, "bright"),
+        ],
+        ..VocalScore::default()
+    };
+    let comp = compile_singing(&SingingScoreInput::Score(score), None).expect("compile karaoke");
+
+    // 1. Standard LRC
+    let lrc_std = singing_ground_truth_to_lrc(
+        &comp.ground_truth,
+        Some(&LrcExportOptions {
+            title: Some("Twinkle Demo".to_string()),
+            artist: Some("Klatt".to_string()),
+            enhanced_word_tags: false,
+            line_gap_sec: 1.0,
+        }),
+    );
+    assert!(lrc_std.contains("[ti:Twinkle Demo]"));
+    assert!(lrc_std.contains("[ar:Klatt]"));
+    let timed_lines: Vec<&str> = lrc_std
+        .lines()
+        .filter(|l| l.starts_with("[0"))
+        .collect();
+    assert_eq!(timed_lines.len(), 2, "Expected 2 LRC lines separated by rest: {lrc_std}");
+
+    // 2. Enhanced LRC (`<mm:ss.xx>` syllable karaoke tags)
+    let lrc_enh = singing_ground_truth_to_lrc(
+        &comp.ground_truth,
+        Some(&LrcExportOptions {
+            title: None,
+            artist: None,
+            enhanced_word_tags: true,
+            line_gap_sec: 1.0,
+        }),
+    );
+    assert!(
+        lrc_enh.contains("<00:"),
+        "Enhanced LRC must contain <mm:ss.xx> word tags: {lrc_enh}"
+    );
+
+    // 3. ASS Karaoke (`[Script Info]`, `[V4+ Styles]`, `[Events]`, `{\k<cs>}`)
+    let ass = singing_ground_truth_to_ass(
+        &comp.ground_truth,
+        Some(&AssExportOptions {
+            title: Some("Twinkle ASS".to_string()),
+            font_name: Some("Noto Sans".to_string()),
+            font_size: Some(42),
+            line_gap_sec: 1.0,
+        }),
+    );
+    assert!(ass.contains("[Script Info]"));
+    assert!(ass.contains("[V4+ Styles]"));
+    assert!(ass.contains("[Events]"));
+    assert!(ass.contains("Dialogue:"), "ASS must emit Dialogue events: {ass}");
+    assert!(ass.contains("{\\k"), "ASS must emit {{\\k<cs>}} karaoke tags: {ass}");
+}

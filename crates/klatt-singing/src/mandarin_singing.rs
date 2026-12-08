@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 
 #[inline]
 fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
-    if v < lo {
+    let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+    if !v.is_finite() {
+        lo
+    } else if v < lo {
         lo
     } else if v > hi {
         hi
@@ -45,6 +48,8 @@ pub struct MandarinSingingSyllableDecomp {
     pub offglide_key: Option<String>,
     pub coda: Option<String>,
     pub is_erhua: bool,
+    #[serde(default)]
+    pub is_nasalized_erhua: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,6 +72,8 @@ pub struct ResolvedMandarinSingingNote {
     pub offglide_key: Option<String>,
     pub coda: Option<String>,
     pub is_erhua: bool,
+    #[serde(default)]
+    pub is_nasalized_erhua: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -129,8 +136,39 @@ struct StemVowelKeys {
     coda: Option<String>,
 }
 
-fn resolve_stem_singing_vowel_keys(initial: &str, stem_final: &str) -> StemVowelKeys {
-    let decomp = decompose_final_with_context(initial, stem_final, 1);
+fn is_non_erhua_hanzi_stem(ch: char) -> bool {
+    matches!(
+        ch,
+        '女' | '男' | '孤' | '婴' | '幼' | '胎' | '少' | '健' | '宠' | '小' | '儿' | '育' | '托'
+            | '妻' | '孙' | '孩' | '徒' | '乞' | '爱' | '亲' | '养' | '干' | '义'
+    )
+}
+
+fn pinyin_already_has_erhua(py: &str) -> bool {
+    let trimmed = py.trim();
+    if trimmed.len() >= 2
+        && (trimmed.ends_with('r') || trimmed.ends_with('R'))
+        && !trimmed.eq_ignore_ascii_case("er")
+    {
+        return true;
+    }
+    let no_tone = trimmed.trim_end_matches(|c: char| ('0'..='5').contains(&c));
+    no_tone.len() >= 2
+        && (no_tone.ends_with('r') || no_tone.ends_with('R'))
+        && !no_tone.eq_ignore_ascii_case("er")
+}
+
+fn resolve_stem_singing_vowel_keys(
+    initial: &str,
+    stem_final: &str,
+    surface_tone: i32,
+) -> StemVowelKeys {
+    let tone_arg = if (1..=5).contains(&surface_tone) {
+        surface_tone
+    } else {
+        1
+    };
+    let decomp = decompose_final_with_context(initial, stem_final, tone_arg);
     let segs = &decomp.segments;
     let mut medial_key: Option<String> = None;
     let mut nucleus_key = "a_mid".to_string();
@@ -146,8 +184,9 @@ fn resolve_stem_singing_vowel_keys(initial: &str, stem_final: &str) -> StemVowel
             nucleus_key = "e_mid".to_string();
             offglide_key = None;
         } else if stem_final == "er" {
-            nucleus_key = "er_r".to_string();
-            offglide_key = None;
+            // Standalone `er` (儿/二/耳): hold open non-retroflex belly (`e_mid`) and curl into `er_r` at tail
+            nucleus_key = "e_mid".to_string();
+            offglide_key = Some("er_r".to_string());
         } else {
             nucleus_key = segs[0].v.to_string();
             offglide_key = Some(segs[1].v.to_string());
@@ -219,7 +258,10 @@ pub fn decompose_mandarin_singing_syllable(lyric_or_pinyin: &str) -> MandarinSin
         py_input = exp_py.to_string();
     } else if trimmed.chars().any(is_hanzi_char) {
         let hanzi_only: Vec<char> = trimmed.chars().filter(|&c| is_hanzi_char(c)).collect();
-        if hanzi_only.len() >= 2 && hanzi_only[hanzi_only.len() - 1] == '儿' {
+        if hanzi_only.len() >= 2
+            && hanzi_only[hanzi_only.len() - 1] == '儿'
+            && !is_non_erhua_hanzi_stem(hanzi_only[hanzi_only.len() - 2])
+        {
             let stem_char = hanzi_only[hanzi_only.len() - 2];
             let stem_py = lookup_single_hanzi_pinyin(stem_char);
             let tone_digit = stem_py
@@ -250,7 +292,7 @@ pub fn decompose_mandarin_singing_syllable(lyric_or_pinyin: &str) -> MandarinSin
     } else {
         final_str.clone()
     };
-    let stem_keys = resolve_stem_singing_vowel_keys(&initial, &stem_final);
+    let stem_keys = resolve_stem_singing_vowel_keys(&initial, &stem_final, lexical_tone);
 
     let ortho_stem = if initial == "y" {
         if stem_final == "v" {
@@ -292,11 +334,14 @@ pub fn decompose_mandarin_singing_syllable(lyric_or_pinyin: &str) -> MandarinSin
     let ipa = get_vowel_phone_ipa_for_syllable(&initial, &final_str).to_string();
 
     if is_erhua {
+        // Remap apical `zhi_ir`/`zi_i` (事儿/字儿/词儿) to open `e_mid` [ə] before tail retroflex curl,
+        // and flag `-ng` erhua (影儿/瓶儿) so singing synthesis preserves vowel nasalization.
         let erhua_nucleus = match stem_keys.nucleus_key.as_str() {
             "er_a" => "a_mid".to_string(),
-            "er_e" | "er_onset" => "e_mid".to_string(),
+            "er_e" | "er_onset" | "zhi_ir" | "zi_i" => "e_mid".to_string(),
             _ => stem_keys.nucleus_key,
         };
+        let is_nasalized_erhua = stem_keys.coda.as_deref() == Some("ng");
         return MandarinSingingSyllableDecomp {
             initial,
             final_str,
@@ -310,6 +355,7 @@ pub fn decompose_mandarin_singing_syllable(lyric_or_pinyin: &str) -> MandarinSin
             offglide_key: Some("er_r".to_string()),
             coda: None,
             is_erhua: true,
+            is_nasalized_erhua,
         };
     }
 
@@ -326,9 +372,217 @@ pub fn decompose_mandarin_singing_syllable(lyric_or_pinyin: &str) -> MandarinSin
         offglide_key: stem_keys.offglide_key,
         coda: stem_keys.coda,
         is_erhua: false,
+        is_nasalized_erhua: false,
     }
 }
 
+fn extract_pinyin_tone(py: &str) -> i32 {
+    for c in py.chars().rev() {
+        if let Some(d) = c.to_digit(10) {
+            if (1..=5).contains(&d) {
+                return d as i32;
+            }
+        }
+    }
+    1
+}
+
+/// Extended singing-lyric polyphone disambiguation covering frequent poetic/vocal polyphones
+/// (`了/着/觉/藏/露/传/弹/散/似/应/当/没/曾/只/看/落`) beyond base speech rules.
+fn apply_singing_lyric_polyphone_extensions(
+    chars: &[char],
+    pinyins: &mut [String],
+    locked: &[bool],
+) {
+    let n = chars.len();
+    for i in 0..n {
+        if locked[i] {
+            continue;
+        }
+        let prev = if i > 0 { Some(chars[i - 1]) } else { None };
+        let next = if i + 1 < n { Some(chars[i + 1]) } else { None };
+        match chars[i] {
+            '了' => {
+                let is_liao = next.map_or(false, |nx| "解却结断然无望尘".contains(nx))
+                    || prev.map_or(false, |pv| "明未不终一知".contains(pv))
+                    || (i + 2 < n && chars[i + 1] == '不' && chars[i + 2] == '起');
+                pinyins[i] = if is_liao {
+                    "liao3".to_string()
+                } else {
+                    "le5".to_string()
+                };
+            }
+            '着' => {
+                let is_zhao = next.map_or(false, |nx| "急火迷凉忙魔道".contains(nx))
+                    || prev.map_or(false, |pv| "睡点找摸碰燃".contains(pv));
+                let is_zhuo = prev.map_or(false, |pv| "执沉附穿衣身显".contains(pv))
+                    || next.map_or(false, |nx| "装陆落重手眼红袍色实".contains(nx));
+                if is_zhao {
+                    pinyins[i] = "zhao2".to_string();
+                } else if is_zhuo {
+                    pinyins[i] = "zhuo2".to_string();
+                } else {
+                    pinyins[i] = "zhe5".to_string();
+                }
+            }
+            '觉' => {
+                if prev.map_or(false, |pv| "睡午大一懒补".contains(pv)) {
+                    pinyins[i] = "jiao4".to_string();
+                } else {
+                    pinyins[i] = "jue2".to_string();
+                }
+            }
+            '藏' => {
+                let is_zang = prev.map_or(false, |pv| "西宝地矿油佛".contains(pv))
+                    || next.map_or(false, |nx| "族语经歌民胞".contains(nx));
+                pinyins[i] = if is_zang {
+                    "zang4".to_string()
+                } else {
+                    "cang2".to_string()
+                };
+            }
+            '露' => {
+                if next.map_or(false, |nx| "面脸馅头脚怯齿".contains(nx)) {
+                    pinyins[i] = "lou4".to_string();
+                } else {
+                    pinyins[i] = "lu4".to_string();
+                }
+            }
+            '传' => {
+                if prev.map_or(false, |pv| "自列外小正别水".contains(pv))
+                    || next.map_or(false, |nx| "记略".contains(nx))
+                {
+                    pinyins[i] = "zhuan4".to_string();
+                } else {
+                    pinyins[i] = "chuan2".to_string();
+                }
+            }
+            '弹' => {
+                if prev.map_or(false, |pv| "子炸炮导枪核手".contains(pv))
+                    || next.map_or(false, |nx| "药头丸珠壳".contains(nx))
+                {
+                    pinyins[i] = "dan4".to_string();
+                } else {
+                    pinyins[i] = "tan2".to_string();
+                }
+            }
+            '散' => {
+                if prev.map_or(false, |pv| "松懒闲零披".contains(pv))
+                    || next.map_or(false, |nx| "文漫居装".contains(nx))
+                {
+                    pinyins[i] = "san3".to_string();
+                } else {
+                    pinyins[i] = "san4".to_string();
+                }
+            }
+            '似' => {
+                if next == Some('的') {
+                    pinyins[i] = "shi4".to_string();
+                } else {
+                    pinyins[i] = "si4".to_string();
+                }
+            }
+            '应' => {
+                if prev.map_or(false, |pv| "答回呼适反报相照感".contains(pv))
+                    || next.map_or(false, |nx| "对和付用变急酬声".contains(nx))
+                {
+                    pinyins[i] = "ying4".to_string();
+                } else {
+                    pinyins[i] = "ying1".to_string();
+                }
+            }
+            '当' => {
+                if prev.map_or(false, |pv| "恰妥上正典每".contains(pv))
+                    || next.map_or(false, |nx| "作铺真成".contains(nx))
+                {
+                    pinyins[i] = "dang4".to_string();
+                } else {
+                    pinyins[i] = "dang1".to_string();
+                }
+            }
+            '没' => {
+                if prev.map_or(false, |pv| "淹沉出埋吞隐湮泯".contains(pv))
+                    || next.map_or(false, |nx| "落收".contains(nx))
+                {
+                    pinyins[i] = "mo4".to_string();
+                } else {
+                    pinyins[i] = "mei2".to_string();
+                }
+            }
+            '曾' => {
+                if next.map_or(false, |nx| "祖孙".contains(nx)) {
+                    pinyins[i] = "zeng1".to_string();
+                } else {
+                    pinyins[i] = "ceng2".to_string();
+                }
+            }
+            '只' => {
+                let prev_num = prev.map_or(false, |pv| "一两三四五六七八九十几半单孤双每".contains(pv));
+                let next_obj = next.map_or(false, |nx| "鸟手眼船蝶燕鹤鸥猫狗鹿".contains(nx));
+                if prev_num || next_obj {
+                    pinyins[i] = "zhi1".to_string();
+                } else {
+                    pinyins[i] = "zhi3".to_string();
+                }
+            }
+            '看' => {
+                if next.map_or(false, |nx| "守护管家门押".contains(nx)) {
+                    pinyins[i] = "kan1".to_string();
+                } else {
+                    pinyins[i] = "kan4".to_string();
+                }
+            }
+            '落' => {
+                if (prev == Some('三') && next == Some('四'))
+                    || (prev.map_or(false, |pv| "丢遗".contains(pv)) && next == Some('下'))
+                {
+                    pinyins[i] = "la4".to_string();
+                } else {
+                    pinyins[i] = "luo4".to_string();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Compute surface singing tones for Mandarin `Ornamental` tone-contour hints (`一/不` + T3+T3 sandhi).
+fn compute_singing_surface_tones(chars: &[char], pinyins: &[String]) -> Vec<i32> {
+    let n = chars.len();
+    let mut tones: Vec<i32> = pinyins.iter().map(|py| extract_pinyin_tone(py)).collect();
+    if n < 2 {
+        return tones;
+    }
+
+    // 1. `一` / `不` tone sandhi
+    for i in 0..(n - 1) {
+        let next_tone = tones[i + 1];
+        if chars[i] == '不' && tones[i] == 4 && next_tone == 4 {
+            tones[i] = 2;
+        } else if chars[i] == '一' && tones[i] == 1 {
+            let prev_is_ordinal = i > 0
+                && "第初十百千万零一二三四五六七八九".contains(chars[i - 1]);
+            if !prev_is_ordinal {
+                if next_tone == 4 {
+                    tones[i] = 2;
+                } else if matches!(next_tone, 1 | 2 | 3) {
+                    tones[i] = 4;
+                }
+            }
+        }
+    }
+
+    // 2. Tone 3 + Tone 3 sandhi (right-to-left pairing within clause)
+    let mut i = 0usize;
+    while i + 1 < n {
+        if tones[i] == 3 && tones[i + 1] == 3 {
+            tones[i] = 2;
+        }
+        i += 1;
+    }
+
+    tones
+}
 struct ClauseCharSlot {
     ch: char,
     note_index: Option<usize>,
@@ -404,11 +658,13 @@ where
         }
 
         apply_contextual_polyphone_rules(&chars, &mut pinyins, &locked);
+        apply_singing_lyric_polyphone_extensions(&chars, &mut pinyins, &locked);
+        let surface_tones = compute_singing_surface_tones(&chars, &pinyins);
 
         for (k, slot) in clause_slots.iter().enumerate() {
             let Some(ni) = slot.note_index else { continue };
             let mut py = pinyins[k].clone();
-            if note_erhua_flags[ni] && !py.ends_with('r') {
+            if note_erhua_flags[ni] && !pinyin_already_has_erhua(&py) {
                 let last_ch = py.chars().last();
                 if let Some(td) = last_ch.filter(|c| ('0'..='5').contains(c)) {
                     let stem = &py[..py.len() - 1];
@@ -417,7 +673,21 @@ where
                     py.push('r');
                 }
             }
-            let decomp = decompose_mandarin_singing_syllable(&py);
+            let mut decomp = decompose_mandarin_singing_syllable(&py);
+            // Apply sandhi surface tone for ornamental pitch-contour hints unless user explicitly locked pinyin
+            if !locked[k] && surface_tones[k] != decomp.lexical_tone {
+                decomp.lexical_tone = surface_tones[k];
+                let refreshed = resolve_stem_singing_vowel_keys(
+                    &decomp.initial,
+                    &decomp.stem_final,
+                    decomp.lexical_tone,
+                );
+                if !decomp.is_erhua {
+                    decomp.medial_key = refreshed.medial_key;
+                    decomp.nucleus_key = refreshed.nucleus_key;
+                    decomp.offglide_key = refreshed.offglide_key;
+                }
+            }
             let disp = if note_display_texts[ni].is_empty() {
                 slot.ch.to_string()
             } else {
@@ -440,6 +710,7 @@ where
                 offglide_key: decomp.offglide_key,
                 coda: decomp.coda,
                 is_erhua: decomp.is_erhua,
+                is_nasalized_erhua: decomp.is_nasalized_erhua,
             });
         }
 
@@ -475,6 +746,7 @@ where
                 offglide_key: None,
                 coda: None,
                 is_erhua: false,
+                is_nasalized_erhua: false,
             });
             continue;
         }
@@ -497,6 +769,7 @@ where
                 offglide_key: None,
                 coda: None,
                 is_erhua: false,
+                is_nasalized_erhua: false,
             });
             continue;
         }
@@ -505,7 +778,9 @@ where
 
         if let Some((hz_part, exp_py)) = parse_annotated_hanzi_pinyin(raw) {
             let hz_chars: Vec<char> = hz_part.chars().filter(|&c| is_hanzi_char(c)).collect();
-            let is_er = hz_chars.len() >= 2 && hz_chars[hz_chars.len() - 1] == '儿';
+            let is_er = hz_chars.len() >= 2
+                && hz_chars[hz_chars.len() - 1] == '儿'
+                && !is_non_erhua_hanzi_stem(hz_chars[hz_chars.len() - 2]);
             let main_char = if is_er {
                 hz_chars[hz_chars.len() - 2]
             } else {
@@ -516,11 +791,7 @@ where
             } else {
                 hz_chars.iter().collect()
             };
-            let py_trimmed_digits = exp_py.trim_end_matches(|c: char| ('0'..='5').contains(&c));
-            note_erhua_flags[i] = is_er
-                || (py_trimmed_digits.len() >= 2
-                    && (py_trimmed_digits.ends_with('r') || py_trimmed_digits.ends_with('R'))
-                    && !py_trimmed_digits.eq_ignore_ascii_case("er"));
+            note_erhua_flags[i] = is_er || pinyin_already_has_erhua(exp_py);
             clause_slots.push(ClauseCharSlot {
                 ch: main_char,
                 note_index: Some(i),
@@ -531,7 +802,10 @@ where
 
         if raw.chars().any(is_hanzi_char) {
             let hz_chars: Vec<char> = raw.chars().filter(|&c| is_hanzi_char(c)).collect();
-            if hz_chars.len() >= 2 && hz_chars[hz_chars.len() - 1] == '儿' {
+            if hz_chars.len() >= 2
+                && hz_chars[hz_chars.len() - 1] == '儿'
+                && !is_non_erhua_hanzi_stem(hz_chars[hz_chars.len() - 2])
+            {
                 for &prefix_ch in &hz_chars[..hz_chars.len() - 2] {
                     clause_slots.push(ClauseCharSlot {
                         ch: prefix_ch,
@@ -591,6 +865,7 @@ where
             offglide_key: decomp.offglide_key,
             coda: decomp.coda,
             is_erhua: decomp.is_erhua,
+            is_nasalized_erhua: decomp.is_nasalized_erhua,
         });
     }
 
@@ -618,6 +893,7 @@ where
                 offglide_key: fallback.offglide_key.clone(),
                 coda: fallback.coda.clone(),
                 is_erhua: false,
+                is_nasalized_erhua: false,
             })
         })
         .collect()

@@ -55,13 +55,18 @@ pub use klatt_mandarin::{
 // Full physical singing voice synthesis (`klatt-singing`) direct forwarding & re-exports
 pub use klatt_singing::{
     cents_to_hz, compile_singing, compile_singing_score, detect_singing_language,
-    get_singing_preset_by_id, get_singing_presets, hz_to_midi, midi_to_cents, midi_to_hz,
-    parse_pitch_str_to_midi, parse_pitch_to_midi, parse_singing_dsl, sing, sing_to_wav,
-    singing_presets, CompileSingingMeta, CompileSingingResult, MandarinSingingToneMode,
-    NoteGroundTruth, NotePitchInput, SingOptions, SingResult, SingToWavOptions, SingToWavResult,
+    eval_automation_lane, get_singing_preset_by_id, get_singing_presets, hz_to_midi,
+    import_midi_vocal, midi_to_cents, midi_to_hz, parse_pitch_str_to_midi, parse_pitch_to_midi,
+    parse_singing_dsl, preview_japanese_singing_moras, sing, sing_auto_double_track,
+    sing_ensemble, sing_to_wav, singing_presets, AutoDoubleTrackOptions, AutomationInterp,
+    AutomationLane, AutomationPoint, ChoirPart, CompileSingingMeta, CompileSingingResult,
+    EnsembleOptions, ExternalPitchCurve, HumanizeConfig, JapaneseLyricMoraPreview,
+    MandarinSingingToneMode, MidiImportOptions, MidiOverlapPolicy, NoteGroundTruth, NotePitchInput,
+    PitchOrnament, PitchOverrideMode, SingOptions, SingResult, SingToWavOptions, SingToWavResult,
     SingingLanguage, SingingNote, SingingPresetCategory, SingingPresetGroup, SingingPresetItem,
-    SingingScoreInput, SingingStyle, VibratoConfig, VibratoConfigPatch, VibratoOverride,
-    VocalScore, ENGLISH_SINGING_PRESETS, JAPANESE_SINGING_PRESETS, MANDARIN_SINGING_PRESETS,
+    SingingScoreInput, SingingStyle, StereoSingResult, TempoCurve, TempoEvent, TempoMapResolver,
+    VibratoConfig, VibratoConfigPatch, VibratoOverride, VocalAutomation, VocalScore,
+    ENGLISH_SINGING_PRESETS, JAPANESE_SINGING_PRESETS, MANDARIN_SINGING_PRESETS,
     MAX_SING_DURATION_SEC, SINGING_PRESETS, SINGING_PRESET_GROUPS,
 };
 

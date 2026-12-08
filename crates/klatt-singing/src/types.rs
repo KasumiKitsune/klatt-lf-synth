@@ -71,12 +71,19 @@ impl From<SingingLanguage> for String {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum SingingStyle {
     #[default]
     Pop,
     Ballad,
     Classical,
+    Anime,
+    Opera,
+    #[serde(alias = "breathyBallad", alias = "breathy-ballad", alias = "breathy")]
+    BreathyBallad,
+    #[serde(alias = "rockBelt", alias = "rock-belt", alias = "rock", alias = "belt")]
+    RockBelt,
+    Choir,
 }
 
 impl SingingStyle {
@@ -85,6 +92,11 @@ impl SingingStyle {
             Self::Pop => "pop",
             Self::Ballad => "ballad",
             Self::Classical => "classical",
+            Self::Anime => "anime",
+            Self::Opera => "opera",
+            Self::BreathyBallad => "breathy_ballad",
+            Self::RockBelt => "rock_belt",
+            Self::Choir => "choir",
         }
     }
 }
@@ -103,6 +115,13 @@ impl FromStr for SingingStyle {
             "pop" => Ok(Self::Pop),
             "ballad" => Ok(Self::Ballad),
             "classical" => Ok(Self::Classical),
+            "anime" => Ok(Self::Anime),
+            "opera" => Ok(Self::Opera),
+            "breathy_ballad" | "breathy-ballad" | "breathyballad" | "breathy" => {
+                Ok(Self::BreathyBallad)
+            }
+            "rock_belt" | "rock-belt" | "rockbelt" | "rock" | "belt" => Ok(Self::RockBelt),
+            "choir" => Ok(Self::Choir),
             _ => Err(format!("Unsupported SingingStyle: \"{s}\"")),
         }
     }
@@ -338,6 +357,27 @@ pub struct SingingNote {
     pub vibrato: Option<VibratoOverride>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub consonant_velocity: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<SingingLanguage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub register: Option<String>,
+    /// Per-note breathiness `[0.0, 1.0]` (`0.0` modal/clean, `1.0` whispery/aspirated).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breathiness: Option<f64>,
+    /// Per-note vocal tension `[-1.0, 1.0]`: **`> 0` = pressed / belted** (lowers glottal `Rd`,
+    /// brighter spectral tilt), **`< 0` = relaxed / soft / breathier** (raises `Rd`).
+    ///
+    /// Note: sign is intentionally **opposite** to `rd_bias` (`rd_bias < 0` is pressed,
+    /// `rd_bias > 0` is relaxed/breathy).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tension: Option<f64>,
+    /// Per-note musical vocal fry / rock growl grit `[0.0, 1.0]` (`0.15..0.35` musical edge).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub growl: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ornaments: Option<Vec<PitchOrnament>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch_bend_cents: Option<f64>,
 }
 
 impl SingingNote {
@@ -394,6 +434,9 @@ pub struct VocalScore {
     pub vibrato: Option<VibratoOverride>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vt_scale: Option<f64>,
+    /// Global Fant LF glottal shape bias (`Rd` offset): **`< 0` = pressed / belted** (sharper
+    /// glottal closure), **`> 0` = breathy / relaxed / soft**. Recommended safe range:
+    /// `[-0.03, +0.05]`. Opposite sign from `tension` (`tension > 0` is pressed/belted).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rd_bias: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -404,6 +447,16 @@ pub struct VocalScore {
     pub lead_silence_sec: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tail_silence_sec: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_sig: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo_map: Option<Vec<TempoEvent>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub humanize: Option<HumanizeConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation: Option<VocalAutomation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch_override: Option<ExternalPitchCurve>,
     pub notes: Vec<SingingNote>,
 }
 
@@ -495,10 +548,15 @@ pub struct SingOptions {
     pub vibrato: Option<VibratoOverride>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vt_scale: Option<f64>,
+    /// Global Fant LF glottal shape bias (`Rd` offset): **`< 0` = pressed / belted** (sharper
+    /// glottal closure), **`> 0` = breathy / relaxed / soft**. Recommended safe range:
+    /// `[-0.03, +0.05]`. Opposite sign from `tension` (`tension > 0` is pressed/belted).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rd_bias: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noise_floor_db: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_noise_floor: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seed: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -508,6 +566,16 @@ pub struct SingOptions {
 }
 
 impl SingOptions {
+    /// Apply `noise_floor_db` / `clear_noise_floor` override onto a `VocalScore`'s `noise_floor_db`.
+    #[inline]
+    pub fn apply_noise_floor_override(&self, target: &mut Option<f64>) {
+        if self.clear_noise_floor == Some(true) {
+            *target = None;
+        } else if self.noise_floor_db.is_some() {
+            *target = self.noise_floor_db;
+        }
+    }
+
     pub fn to_synthesize_plan_options(&self, default_max_dur_sec: f64) -> SynthesizePlanOptions {
         SynthesizePlanOptions {
             sample_rate: Some(self.sample_rate.unwrap_or(24000)),
@@ -642,3 +710,268 @@ pub struct SingingPresetGroup {
 
 /// Alias ensuring `SingingNoteGroundTruth` is directly accessible via `klatt_singing::types`.
 pub type NoteGroundTruth = SingingNoteGroundTruth;
+
+// ============================================================================
+// P2 Singing Types: Continuous Automation, Ornaments, External F0,
+// Tempo Map, Humanize, Stereo Ensemble / ADT & MIDI Import
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum AutomationInterp {
+    #[default]
+    Linear,
+    Cubic,
+    Step,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AutomationPoint {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beat: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sec: Option<f64>,
+    pub value: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interp: Option<AutomationInterp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AutomationLane {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<AutomationPoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dt_sec: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_sec: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub values: Option<Vec<f64>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct VocalAutomation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dynamics: Option<AutomationLane>,
+    /// Continuous breathiness lane `[0.0, 1.0]` (`0.0` modal, `1.0` airy/whispery).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub breathiness: Option<AutomationLane>,
+    /// Continuous vocal tension lane `[-1.0, 1.0]`: **`> 0` = pressed / belted** (e.g. `+0.18..+0.30`
+    /// for `RockBelt`), **`< 0` = relaxed / soft** (e.g. `-0.18` for `BreathyBallad`).
+    /// Opposite sign from `rd_bias` (`rd_bias < 0` is pressed, `rd_bias > 0` is relaxed/breathy).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tension: Option<AutomationLane>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vibrato_depth_cents: Option<AutomationLane>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vibrato_rate_hz: Option<AutomationLane>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pitch_bend_cents: Option<AutomationLane>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vt_scale: Option<AutomationLane>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub growl: Option<AutomationLane>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PitchOrnament {
+    #[serde(rename_all = "camelCase")]
+    Shakuri {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        depth_cents: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dur_ms: Option<f64>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Scoop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        depth_cents: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dur_ms: Option<f64>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Kobushi {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        depth_cents: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dur_ms: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cycles: Option<u8>,
+    },
+    #[serde(rename_all = "camelCase")]
+    FallOff {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        depth_cents: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dur_ms: Option<f64>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Doit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        depth_cents: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dur_ms: Option<f64>,
+    },
+    #[serde(rename_all = "camelCase")]
+    GraceNote {
+        midi: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dur_ms: Option<f64>,
+    },
+    #[serde(rename_all = "camelCase")]
+    BlueNoteBend {
+        cents: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dur_ms: Option<f64>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum PitchOverrideMode {
+    #[default]
+    Replace,
+    ResidualCents,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ExternalPitchCurve {
+    pub dt_sec: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_sec: Option<f64>,
+    pub f0_hz: Vec<f64>,
+    pub mix_mode: PitchOverrideMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum TempoCurve {
+    #[default]
+    Step,
+    Linear,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TempoEvent {
+    pub beat: f64,
+    pub bpm: f64,
+    pub curve: TempoCurve,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HumanizeConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub swing_ratio: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub swing_grid_beats: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timing_jitter_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pitch_drift_cents: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dynamics_jitter: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub onset_breath_prob: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ChoirPart {
+    pub score: VocalScore,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<PhoneticsVoice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<SingingStyle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gain_db: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pan: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timing_jitter_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pitch_detune_cents: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vt_scale_jitter: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed_offset: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<SingOptions>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AutoDoubleTrackOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copies: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spread_pan: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_delay_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detune_cents: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub formant_spread: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub include_center_lead: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub double_gain_db: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EnsembleOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample_rate: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub include_stems: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub normalize_peak: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_seed: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StereoSingResult {
+    pub pcm_left: Vec<f32>,
+    pub pcm_right: Vec<f32>,
+    pub interleaved_stereo: Vec<f32>,
+    pub sample_rate: u32,
+    pub duration: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stems: Option<Vec<SingResult>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum MidiOverlapPolicy {
+    Error,
+    #[default]
+    TruncatePrev,
+    SplitVoice,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MidiImportOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_lang: Option<SingingLanguage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pitch_bend_range_cents: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlap_policy: Option<MidiOverlapPolicy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_voice: Option<PhoneticsVoice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_style: Option<SingingStyle>,
+}

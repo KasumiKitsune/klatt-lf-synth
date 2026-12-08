@@ -7,12 +7,19 @@ use std::f64::consts::PI;
 use klatt_types::{create_prng, VoiceGender};
 use serde::{Deserialize, Serialize};
 
+use crate::automation::{eval_automation_lane, TempoMapResolver};
 use crate::pitch_parser::{cents_to_hz, midi_to_cents};
-use crate::types::{MandarinSingingToneMode, SingingStyle, VibratoConfig, VibratoOverride};
+use crate::types::{
+    ExternalPitchCurve, MandarinSingingToneMode, PitchOrnament, PitchOverrideMode, SingingStyle,
+    VibratoConfig, VibratoOverride, VocalAutomation,
+};
 
 #[inline]
 fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
-    if v < lo {
+    let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+    if !v.is_finite() {
+        lo
+    } else if v < lo {
         lo
     } else if v > hi {
         hi
@@ -36,7 +43,7 @@ pub enum OnsetPitchCategory {
     Voiced,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PitchModelNoteSpec {
     pub beat_time: f64,
@@ -51,6 +58,19 @@ pub struct PitchModelNoteSpec {
     pub ornament: Option<bool>,
     pub sigh: Option<bool>,
     pub vibrato: Option<VibratoOverride>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ornaments: Option<Vec<PitchOrnament>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch_bend_cents: Option<f64>,
+}
+
+/// Optional continuous P2 pitch-contour controls (automation lanes, dense external F0 curve, tempo map).
+#[derive(Debug, Clone, Default)]
+pub struct PitchContourExtras<'a> {
+    pub automation: Option<&'a VocalAutomation>,
+    pub pitch_override: Option<&'a ExternalPitchCurve>,
+    pub tempo_map: Option<&'a TempoMapResolver>,
+    pub lead_silence_sec: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -112,8 +132,16 @@ pub fn resolve_vibrato_config(
     note_cfg: Option<&VibratoOverride>,
 ) -> VibratoConfig {
     let is_male = gender == Some(VoiceGender::Male);
-    let mut merged = match style {
-        SingingStyle::Classical => VibratoConfig {
+    let mut merged = match style.as_str() {
+        "opera" => VibratoConfig {
+            enabled: true,
+            rate_hz: if is_male { 5.75 } else { 6.0 },
+            depth_cents: if is_male { 48.0 } else { 50.0 },
+            delay_sec: if is_male { 0.17 } else { 0.15 },
+            fade_in_sec: 0.14,
+            fade_out_sec: 0.08,
+        },
+        "classical" => VibratoConfig {
             enabled: true,
             rate_hz: if is_male { 5.65 } else { 5.9 },
             depth_cents: if is_male { 42.0 } else { 44.0 },
@@ -121,7 +149,15 @@ pub fn resolve_vibrato_config(
             fade_in_sec: 0.16,
             fade_out_sec: 0.09,
         },
-        SingingStyle::Ballad => VibratoConfig {
+        "breathyballad" | "breathy_ballad" => VibratoConfig {
+            enabled: true,
+            rate_hz: if is_male { 5.18 } else { 5.35 },
+            depth_cents: if is_male { 26.0 } else { 28.0 },
+            delay_sec: if is_male { 0.27 } else { 0.25 },
+            fade_in_sec: 0.20,
+            fade_out_sec: 0.11,
+        },
+        "ballad" => VibratoConfig {
             enabled: true,
             rate_hz: if is_male { 5.28 } else { 5.45 },
             depth_cents: if is_male { 32.0 } else { 34.0 },
@@ -129,7 +165,31 @@ pub fn resolve_vibrato_config(
             fade_in_sec: 0.19,
             fade_out_sec: 0.10,
         },
-        SingingStyle::Pop => VibratoConfig {
+        "anime" => VibratoConfig {
+            enabled: true,
+            rate_hz: if is_male { 5.7 } else { 5.9 },
+            depth_cents: if is_male { 22.0 } else { 24.0 },
+            delay_sec: if is_male { 0.28 } else { 0.26 },
+            fade_in_sec: 0.15,
+            fade_out_sec: 0.08,
+        },
+        "rockbelt" | "rock_belt" => VibratoConfig {
+            enabled: true,
+            rate_hz: if is_male { 5.65 } else { 5.85 },
+            depth_cents: if is_male { 36.0 } else { 38.0 },
+            delay_sec: if is_male { 0.24 } else { 0.22 },
+            fade_in_sec: 0.15,
+            fade_out_sec: 0.08,
+        },
+        "choir" => VibratoConfig {
+            enabled: true,
+            rate_hz: if is_male { 5.3 } else { 5.45 },
+            depth_cents: if is_male { 16.0 } else { 18.0 },
+            delay_sec: if is_male { 0.30 } else { 0.28 },
+            fade_in_sec: 0.22,
+            fade_out_sec: 0.12,
+        },
+        _ => VibratoConfig {
             enabled: true,
             rate_hz: if is_male { 5.42 } else { 5.6 },
             depth_cents: if is_male { 28.0 } else { 30.0 },
@@ -145,19 +205,19 @@ pub fn resolve_vibrato_config(
         }
         VibratoOverride::Config(patch) => {
             cfg.enabled = patch.enabled.unwrap_or(true);
-            if let Some(v) = patch.rate_hz {
+            if let Some(v) = patch.rate_hz.filter(|v| v.is_finite()) {
                 cfg.rate_hz = v;
             }
-            if let Some(v) = patch.depth_cents {
+            if let Some(v) = patch.depth_cents.filter(|v| v.is_finite()) {
                 cfg.depth_cents = v;
             }
-            if let Some(v) = patch.delay_sec {
+            if let Some(v) = patch.delay_sec.filter(|v| v.is_finite()) {
                 cfg.delay_sec = v;
             }
-            if let Some(v) = patch.fade_in_sec {
+            if let Some(v) = patch.fade_in_sec.filter(|v| v.is_finite()) {
                 cfg.fade_in_sec = v;
             }
-            if let Some(v) = patch.fade_out_sec {
+            if let Some(v) = patch.fade_out_sec.filter(|v| v.is_finite()) {
                 cfg.fade_out_sec = v;
             }
         }
@@ -211,12 +271,16 @@ struct SyllableSpanMeta {
 
 #[derive(Clone, Copy)]
 struct PitchTransitionCmd {
+    note_idx: usize,
     switch_time: f64,
     beat_time: f64,
     end_time: f64,
     note_dur: f64,
     target_cents: f64,
     prev_cents: f64,
+    grace_cents: Option<f64>,
+    grace_start: f64,
+    grace_end: f64,
     omega: f64,
     zeta: f64,
     prep_start: f64,
@@ -247,6 +311,7 @@ struct VibratoSpan {
     start_time: f64,
     end_time: f64,
     cfg: VibratoConfig,
+    is_melisma_cont: bool,
 }
 
 struct BreathPhraseSpan {
@@ -427,6 +492,44 @@ pub fn build_smooth_dynamics_contour(
     out
 }
 
+fn sample_external_pitch_curve(ext: &ExternalPitchCurve, t: f64) -> Option<f64> {
+    if ext.f0_hz.is_empty() || !ext.dt_sec.is_finite() || ext.dt_sec <= 1e-6 || !t.is_finite() {
+        return None;
+    }
+    let start = ext.start_sec.filter(|v| v.is_finite()).unwrap_or(0.0);
+    let last_idx = ext.f0_hz.len() - 1;
+    let end = start + (last_idx as f64) * ext.dt_sec;
+    if t < start - 1e-9 || t > end + 1e-9 {
+        return None;
+    }
+    let pos = ((t - start) / ext.dt_sec).clamp(0.0, last_idx as f64);
+    let i0 = (pos.floor() as usize).min(last_idx);
+    let i1 = (i0 + 1).min(last_idx);
+    let frac = clamp(pos - (i0 as f64), 0.0, 1.0);
+    let v0 = ext.f0_hz[i0];
+    let v1 = ext.f0_hz[i1];
+
+    match ext.mix_mode {
+        PitchOverrideMode::Replace => {
+            match (v0.is_finite() && v0 > 0.0, v1.is_finite() && v1 > 0.0) {
+                (true, true) => {
+                    let log_hz = v0.ln() + frac * (v1.ln() - v0.ln());
+                    Some(clamp(log_hz.exp(), 36.0, 1480.0))
+                }
+                (true, false) => Some(clamp(v0, 36.0, 1480.0)),
+                (false, true) => Some(clamp(v1, 36.0, 1480.0)),
+                (false, false) => None,
+            }
+        }
+        PitchOverrideMode::ResidualCents => match (v0.is_finite(), v1.is_finite()) {
+            (true, true) => Some(clamp(v0 + frac * (v1 - v0), -2400.0, 2400.0)),
+            (true, false) => Some(clamp(v0, -2400.0, 2400.0)),
+            (false, true) => Some(clamp(v1, -2400.0, 2400.0)),
+            (false, false) => None,
+        },
+    }
+}
+
 pub fn build_singing_pitch_contour(
     notes: &[PitchModelNoteSpec],
     total_duration: f64,
@@ -436,12 +539,57 @@ pub fn build_singing_pitch_contour(
     seed: u32,
     gender: Option<VoiceGender>,
 ) -> CompiledPitchContour {
+    build_singing_pitch_contour_ext(
+        notes,
+        total_duration,
+        style,
+        global_vibrato,
+        tone_mode,
+        seed,
+        gender,
+        None,
+    )
+}
+
+/// Extended P2 singing pitch contour builder supporting `PitchOrnament`s, continuous
+/// `VocalAutomation` pitch/vibrato/dynamics lanes, and `ExternalPitchCurve` overrides.
+pub fn build_singing_pitch_contour_ext(
+    notes: &[PitchModelNoteSpec],
+    total_duration: f64,
+    style: SingingStyle,
+    global_vibrato: Option<&VibratoOverride>,
+    tone_mode: MandarinSingingToneMode,
+    seed: u32,
+    gender: Option<VoiceGender>,
+    extras: Option<&PitchContourExtras<'_>>,
+) -> CompiledPitchContour {
     let dt = 0.002_f64;
     let n = ((total_duration / dt).ceil() as usize + 2).max(8);
     let mut f0_hz_arr = vec![0.0; n];
     let mut vib_arr = vec![0.0; n];
     let mut rd_delta_arr = vec![0.0; n];
-    let dynamics_arr = build_smooth_dynamics_contour(notes, total_duration, dt);
+    let mut dynamics_arr = build_smooth_dynamics_contour(notes, total_duration, dt);
+
+    let automation = extras.and_then(|e| e.automation);
+    let pitch_override = extras.and_then(|e| e.pitch_override);
+    let tempo_map = extras.and_then(|e| e.tempo_map);
+    let lead_sil = extras
+        .map(|e| e.lead_silence_sec)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(0.0);
+
+    // If a continuous `dynamics` automation lane is supplied, modulate `dynamics_arr` smoothly
+    if let Some(dyn_lane) = automation.and_then(|a| a.dynamics.as_ref()) {
+        for (k, slot) in dynamics_arr.iter_mut().enumerate() {
+            let t = (k as f64) * dt;
+            let beat = tempo_map
+                .map(|tm| tm.sec_to_beat((t - lead_sil).max(0.0)))
+                .unwrap_or(0.0);
+            if let Some(auto_dyn) = eval_automation_lane(dyn_lane, beat, t) {
+                *slot = clamp(auto_dyn, 0.08, 1.0);
+            }
+        }
+    }
 
     let default_cents = notes
         .iter()
@@ -462,16 +610,19 @@ pub fn build_singing_pitch_contour(
         let raw_rest_span = nt.end_time - nt.beat_time;
         let note_dur = raw_rest_span.max(0.04);
         let Some(nt_midi) = nt.midi else {
-            if raw_rest_span >= 0.035 {
-                prev_was_rest = true;
-            }
+            prev_was_rest = true;
             prev_note_dur = note_dur;
             prev_was_ornamental = false;
             continue;
         };
 
         let span = span_meta_list[i].unwrap();
-        let target_cents = midi_to_cents(nt_midi);
+        let note_bend_cents = nt
+            .pitch_bend_cents
+            .filter(|v| v.is_finite())
+            .map(|v| clamp(v, -2400.0, 2400.0))
+            .unwrap_or(0.0);
+        let target_cents = midi_to_cents(nt_midi) + note_bend_cents;
         let prev_cents = match prev_midi {
             Some(pm) if !prev_was_rest => midi_to_cents(pm),
             _ => target_cents,
@@ -511,7 +662,7 @@ pub fn build_singing_pitch_contour(
             let eff_abs_lead_cap = 0.014 + (raw_lead - 0.014) * u_prev;
             short_prev_lead_cap = eff_abs_lead_cap.min(prev_note_dur * eff_max_prev_ratio);
         }
-        let mut lead_sec = if prev_was_rest {
+        let mut lead_sec = if prev_was_rest || !nt.legato {
             0.0
         } else {
             raw_lead
@@ -521,22 +672,26 @@ pub fn build_singing_pitch_contour(
 
         let mut omega: f64 = if nt.portamento {
             20.5
-        } else if style == SingingStyle::Ballad {
+        } else if style == SingingStyle::Ballad
+            || matches!(style.as_str(), "breathyballad" | "breathy_ballad" | "choir")
+        {
             27.5
         } else {
             34.5
         };
         let mut zeta = if nt.portamento || !nt.legato {
-            0.88
-        } else if style == SingingStyle::Ballad {
-            0.78
+            0.90
+        } else if style == SingingStyle::Ballad
+            || matches!(style.as_str(), "breathyballad" | "breathy_ballad" | "choir")
+        {
+            0.84
         } else {
-            clamp(0.63 + 0.00028 * (abs_jump - 220.0).max(0.0), 0.63, 0.85)
+            clamp(0.80 + 0.00018 * (abs_jump - 220.0).max(0.0), 0.80, 0.88)
         };
 
         let u_high_midi = cos_window(clamp((nt_midi - 70.0) / 6.0, 0.0, 1.0));
         if !prev_was_rest && !nt.portamento && delta_cents > 0.0 && u_high_midi > 0.0 {
-            zeta = clamp(zeta + 0.11 * u_high_midi, 0.63, 0.92);
+            zeta = clamp(zeta + 0.06 * u_high_midi, 0.80, 0.94);
         }
 
         let mut prep_amp_cents = 0.0;
@@ -554,6 +709,7 @@ pub fn build_singing_pitch_contour(
             1.0
         };
         if !prev_was_rest
+            && nt.legato
             && !nt.portamento
             && abs_jump >= 140.0
             && prev_note_dur >= min_prev_for_prep
@@ -566,8 +722,8 @@ pub fn build_singing_pitch_contour(
             } else {
                 0.0
             };
-            let cap_c: f64 = if protect_core_pillar { 14.0 } else { 20.0 };
-            prep_amp_cents = -sign_d * cap_c.min(0.075 * abs_jump) * target_prep_scale;
+            let cap_c: f64 = if protect_core_pillar { 7.0 } else { 10.0 };
+            prep_amp_cents = -sign_d * cap_c.min(0.038 * abs_jump) * target_prep_scale;
         } else {
             prep_dur_allowed = 0.0;
         }
@@ -621,14 +777,14 @@ pub fn build_singing_pitch_contour(
                 silence_init_offset_cents = 0.0;
                 onset_micro_scale = 0.15;
 
-                if !prev_was_rest && !nt.portamento && delta_cents < -20.0 {
+                if !prev_was_rest && nt.legato && !nt.portamento && delta_cents < -20.0 {
                     lead_sec = 0.056_f64.min(prev_note_dur * 0.19);
                     omega = clamp(50.0 + 0.018 * abs_jump, 50.0, 68.0);
                     zeta = 0.95;
                     prep_amp_cents = 0.0;
                     prep_dur_allowed = 0.0;
                     pre_aim_cents = 0.45 * orn_cents;
-                } else if !prev_was_rest && !nt.portamento && abs_jump >= 180.0 {
+                } else if !prev_was_rest && nt.legato && !nt.portamento && abs_jump >= 180.0 {
                     omega = omega.max(38.0);
                     zeta = zeta.max(0.84);
                 }
@@ -649,7 +805,7 @@ pub fn build_singing_pitch_contour(
                 onset_rd_delta = 0.06;
                 onset_rd_dur = orn_dur;
 
-                if !prev_was_rest && !nt.portamento && abs_jump >= 60.0 {
+                if !prev_was_rest && nt.legato && !nt.portamento && abs_jump >= 60.0 {
                     lead_sec = 0.055_f64.min(prev_note_dur * 0.19);
                     omega = clamp(51.0 + 0.018 * abs_jump, 51.0, 68.0);
                     zeta = 0.95;
@@ -683,14 +839,14 @@ pub fn build_singing_pitch_contour(
                 onset_rd_delta = -0.06;
                 onset_rd_dur = 0.045_f64.min(orn_dur);
 
-                if !prev_was_rest && !nt.portamento && delta_cents > 20.0 {
+                if !prev_was_rest && nt.legato && !nt.portamento && delta_cents > 20.0 {
                     lead_sec = 0.056_f64.min(prev_note_dur * 0.19);
                     omega = clamp(52.0 + 0.018 * abs_jump, 52.0, 70.0);
                     zeta = 0.95;
                     prep_amp_cents = 0.0;
                     prep_dur_allowed = 0.0;
                     pre_aim_cents = 0.58 * orn_cents;
-                } else if !prev_was_rest && !nt.portamento && delta_cents < -40.0 {
+                } else if !prev_was_rest && nt.legato && !nt.portamento && delta_cents < -40.0 {
                     omega = clamp(44.0 + 0.014 * abs_jump, 44.0, 60.0);
                     zeta = zeta.max(0.88);
                 }
@@ -799,23 +955,43 @@ pub fn build_singing_pitch_contour(
             }
         }
 
-        let switch_time = if prev_was_rest {
+        let mut grace_cents: Option<f64> = None;
+        let mut grace_start = nt.beat_time;
+        let mut grace_end = nt.beat_time;
+        if let Some(ref orns) = nt.ornaments {
+            for orn in orns {
+                if let PitchOrnament::GraceNote { midi, dur_ms } = *orn {
+                    if midi.is_finite() {
+                        let g_dur = clamp(
+                            dur_ms.filter(|v| v.is_finite()).unwrap_or(55.0) * 0.001,
+                            0.018,
+                            (note_dur * 0.45).max(0.020),
+                        );
+                        grace_cents = Some(midi_to_cents(midi));
+                        grace_start = (nt.beat_time - g_dur * 0.35).max(0.0);
+                        grace_end = nt.beat_time + g_dur * 0.65;
+                    }
+                }
+            }
+        }
+
+        let mut switch_time = if prev_was_rest {
             if let Some(prev_end) = prev_pitched_end_time {
                 let rest_gap = (nt.beat_time - prev_end).max(0.0);
                 let pre_reset_lead = 0.16_f64.min((rest_gap - 0.015).max(0.0));
-                silence_init_offset_cents = 0.0;
+                // Preserve silence-entry scoop after genuine phrase rests (>= 80ms)
+                let scoop_scale = cos_window((rest_gap - 0.04) / 0.12);
+                silence_init_offset_cents *= scoop_scale;
                 (prev_end + 0.015_f64.min(rest_gap * 0.25)).max(nt.beat_time - pre_reset_lead)
             } else {
-                let sw = 0.0;
-                let pre_lead = nt.beat_time - sw;
-                if pre_lead < 0.14 {
-                    silence_init_offset_cents *= clamp((pre_lead - 0.09) / 0.05, 0.0, 1.0);
-                }
-                sw
+                0.0
             }
         } else {
             (nt.beat_time - lead_sec).max(0.0)
         };
+        if grace_cents.is_some() && !prev_was_rest {
+            switch_time = switch_time.min(grace_start);
+        }
 
         let prep_end = switch_time;
         let prep_start = if prep_dur_allowed > 0.0 {
@@ -825,12 +1001,16 @@ pub fn build_singing_pitch_contour(
         };
 
         cmds.push(PitchTransitionCmd {
+            note_idx: i,
             switch_time,
             beat_time: nt.beat_time,
             end_time: nt.end_time,
             note_dur,
             target_cents,
             prev_cents,
+            grace_cents,
+            grace_start,
+            grace_end,
             omega,
             zeta,
             prep_start,
@@ -873,12 +1053,18 @@ pub fn build_singing_pitch_contour(
             continue;
         };
         let cfg = resolve_vibrato_config(style, gender, global_vibrato, nt.vibrato.as_ref());
+        let is_melisma_cont = nt.is_melisma && nt.legato && !vib_spans.is_empty();
         let mut end_beat = nt.end_time;
         let mut vj = vi + 1;
         while vj < notes.len() {
             let nxt = &notes[vj];
             if let Some(nxt_midi) = nxt.midi {
-                if nxt.is_melisma && (nxt_midi - nt_midi).abs() < 0.08 {
+                // Only merge same-pitch melismas when the continuation has no explicit vibrato override
+                if nxt.is_melisma
+                    && nxt.legato
+                    && nxt.vibrato.is_none()
+                    && (nxt_midi - nt_midi).abs() < 0.08
+                {
                     end_beat = nxt.end_time;
                     vj += 1;
                     continue;
@@ -890,6 +1076,7 @@ pub fn build_singing_pitch_contour(
             start_time: nt.beat_time,
             end_time: end_beat,
             cfg,
+            is_melisma_cont,
         });
         vi = vj;
     }
@@ -907,6 +1094,7 @@ pub fn build_singing_pitch_contour(
     let mut v = 0.0_f64;
     let mut cmd_idx = 0usize;
     let mut vib_phase = 0.0_f64;
+    let mut vib_active_prev = false;
     let mut span_idx = 0usize;
 
     let sub_steps = 4usize;
@@ -928,7 +1116,27 @@ pub fn build_singing_pitch_contour(
         let cur_cmd = cmds.get(cmd_idx).copied();
         let mut target_p = match cur_cmd {
             Some(cm) => {
-                if t >= cm.switch_time {
+                if let Some(gc) = cm.grace_cents {
+                    if t < cm.grace_end {
+                        if cm.reset_from_silence || t >= cm.grace_start {
+                            gc
+                        } else {
+                            cm.prev_cents
+                        }
+                    } else {
+                        cm.target_cents
+                    }
+                } else if cm.reset_from_silence {
+                    // Hold poised at the phrase-entry scoop offset until ~14ms before beat_time,
+                    // so the 2nd-order ODE glides organically into target_cents on phonation onset
+                    // rather than decaying silently during lead/rest silence.
+                    let scoop_release_t = (cm.beat_time - 0.014).max(cm.switch_time);
+                    if t < scoop_release_t {
+                        cm.target_cents + cm.silence_init_offset_cents
+                    } else {
+                        cm.target_cents
+                    }
+                } else if t >= cm.switch_time {
                     cm.target_cents
                 } else {
                     cm.prev_cents
@@ -1079,6 +1287,158 @@ pub fn build_singing_pitch_contour(
                         }
                     }
                 }
+
+                // P2 Expressive Vocal Ornaments (`Shakuri`, `Scoop`, `Kobushi`, `FallOff`, `Doit`, `BlueNoteBend`)
+                if let Some(ref orn_list) = notes[cm.note_idx].ornaments {
+                    for orn in orn_list {
+                        match *orn {
+                            PitchOrnament::Shakuri { depth_cents, dur_ms } => {
+                                let depth = clamp(
+                                    depth_cents.filter(|v| v.is_finite()).map(f64::abs).unwrap_or(210.0),
+                                    20.0,
+                                    600.0,
+                                );
+                                let dur = clamp(
+                                    dur_ms.filter(|v| v.is_finite()).unwrap_or(95.0) * 0.001,
+                                    0.025,
+                                    (cm.note_dur * 0.55).max(0.030),
+                                );
+                                let pre = 0.010;
+                                if dt_beat >= -pre && dt_beat <= dur {
+                                    if dt_beat < 0.0 {
+                                        micro_cents -= depth * cos_window((dt_beat + pre) / pre);
+                                    } else {
+                                        let u = clamp(dt_beat / dur, 0.0, 1.0);
+                                        micro_cents -= depth * (1.0 - cos_window(u)).powf(1.35);
+                                        rd_delta += 0.04 * (1.0 - u);
+                                    }
+                                }
+                            }
+                            PitchOrnament::Scoop { depth_cents, dur_ms } => {
+                                let depth = clamp(
+                                    depth_cents.filter(|v| v.is_finite()).map(f64::abs).unwrap_or(180.0),
+                                    20.0,
+                                    600.0,
+                                );
+                                let dur = clamp(
+                                    dur_ms.filter(|v| v.is_finite()).unwrap_or(110.0) * 0.001,
+                                    0.025,
+                                    (cm.note_dur * 0.60).max(0.030),
+                                );
+                                let pre = 0.012;
+                                if dt_beat >= -pre && dt_beat <= dur {
+                                    if dt_beat < 0.0 {
+                                        micro_cents -= depth * cos_window((dt_beat + pre) / pre);
+                                    } else {
+                                        let u = clamp(dt_beat / dur, 0.0, 1.0);
+                                        micro_cents -= depth * (1.0 - cos_window(u));
+                                    }
+                                }
+                            }
+                            PitchOrnament::Kobushi {
+                                depth_cents,
+                                dur_ms,
+                                cycles,
+                            } => {
+                                let depth = clamp(
+                                    depth_cents.filter(|v| v.is_finite()).map(f64::abs).unwrap_or(190.0),
+                                    40.0,
+                                    500.0,
+                                );
+                                let dur = clamp(
+                                    dur_ms.filter(|v| v.is_finite()).unwrap_or(105.0) * 0.001,
+                                    0.045,
+                                    (cm.note_dur * 0.65).max(0.050),
+                                );
+                                let cyc = f64::from(cycles.unwrap_or(1).clamp(1, 3));
+                                let t_k0 = cm.beat_time + (cm.note_dur * 0.14).min(0.065);
+                                let t_k1 = t_k0 + dur;
+                                if t >= t_k0 && t <= t_k1 {
+                                    let u = clamp((t - t_k0) / dur, 0.0, 1.0);
+                                    let env = (PI * u).sin().powf(0.75);
+                                    micro_cents += depth * env * (2.0 * PI * cyc * u).sin();
+                                    rd_delta -= 0.06 * (PI * u).sin();
+                                }
+                            }
+                            PitchOrnament::FallOff { depth_cents, dur_ms } => {
+                                let depth = clamp(
+                                    depth_cents.filter(|v| v.is_finite()).map(f64::abs).unwrap_or(280.0),
+                                    30.0,
+                                    1200.0,
+                                );
+                                let dur = clamp(
+                                    dur_ms.filter(|v| v.is_finite()).unwrap_or(115.0) * 0.001,
+                                    0.030,
+                                    (cm.note_dur * 0.65).max(0.035),
+                                );
+                                let t_f0 = cm.end_time - dur;
+                                if t >= t_f0 && t <= cm.end_time + 0.006 {
+                                    let u = clamp((t - t_f0) / dur, 0.0, 1.0);
+                                    let w = cos_window(u);
+                                    micro_cents -= depth * w.powf(1.25);
+                                    rd_delta += 0.20 * w;
+                                }
+                            }
+                            PitchOrnament::Doit { depth_cents, dur_ms } => {
+                                let depth = clamp(
+                                    depth_cents.filter(|v| v.is_finite()).map(f64::abs).unwrap_or(200.0),
+                                    30.0,
+                                    1200.0,
+                                );
+                                let dur = clamp(
+                                    dur_ms.filter(|v| v.is_finite()).unwrap_or(105.0) * 0.001,
+                                    0.030,
+                                    (cm.note_dur * 0.65).max(0.035),
+                                );
+                                let t_d0 = cm.end_time - dur;
+                                if t >= t_d0 && t <= cm.end_time + 0.006 {
+                                    let u = clamp((t - t_d0) / dur, 0.0, 1.0);
+                                    let w = cos_window(u);
+                                    micro_cents += depth * w.powf(1.35);
+                                    rd_delta += 0.16 * w;
+                                }
+                            }
+                            PitchOrnament::BlueNoteBend { cents, dur_ms } => {
+                                if cents.is_finite() && cents.abs() > 0.1 {
+                                    let c = clamp(cents, -600.0, 600.0);
+                                    let pre = 0.010;
+                                    if t >= cm.beat_time - pre && t <= cm.end_time + 0.006 {
+                                        let has_bend_dur =
+                                            dur_ms.map_or(false, |ms| ms.is_finite() && ms > 1.0);
+                                        if !has_bend_dur {
+                                            let w_in = if dt_beat < 0.0 {
+                                                cos_window((dt_beat + pre) / pre)
+                                            } else {
+                                                1.0
+                                            };
+                                            micro_cents += c * w_in;
+                                        } else {
+                                            let dur = clamp(
+                                                dur_ms.unwrap() * 0.001,
+                                                0.030,
+                                                cm.note_dur.max(0.035),
+                                            );
+                                            if dt_beat < 0.0 {
+                                                if c < 0.0 {
+                                                    micro_cents +=
+                                                        c * cos_window((dt_beat + pre) / pre);
+                                                }
+                                            } else {
+                                                let u = clamp(dt_beat / dur, 0.0, 1.0);
+                                                if c < 0.0 {
+                                                    micro_cents += c * (1.0 - cos_window(u));
+                                                } else {
+                                                    micro_cents += c * cos_window(u);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            PitchOrnament::GraceNote { .. } => {}
+                        }
+                    }
+                }
             }
         }
 
@@ -1104,34 +1464,99 @@ pub fn build_singing_pitch_contour(
         smooth_drift_scale += (target_drift_scale - smooth_drift_scale) * 0.16;
         micro_cents += clamp(fine_drift, -4.0, 4.0) * smooth_drift_scale;
 
+        // Continuous `VocalAutomation` pitch bend & vibrato depth/rate lanes
+        let beat_at_t = tempo_map
+            .map(|tm| tm.sec_to_beat((t - lead_sil).max(0.0)))
+            .unwrap_or(0.0);
+        if let Some(pb_lane) = automation.and_then(|a| a.pitch_bend_cents.as_ref()) {
+            if let Some(pb_val) = eval_automation_lane(pb_lane, beat_at_t, t) {
+                micro_cents += clamp(pb_val, -2400.0, 2400.0);
+            }
+        }
+        let auto_vib_depth = automation
+            .and_then(|a| a.vibrato_depth_cents.as_ref())
+            .and_then(|lane| eval_automation_lane(lane, beat_at_t, t))
+            .map(|v| clamp(v, 0.0, 120.0));
+        let auto_vib_rate = automation
+            .and_then(|a| a.vibrato_rate_hz.as_ref())
+            .and_then(|lane| eval_automation_lane(lane, beat_at_t, t))
+            .map(|v| clamp(v, 2.5, 9.5));
+
+        let prev_span_idx = span_idx;
         while span_idx + 1 < vib_spans.len() && t >= vib_spans[span_idx].end_time {
             span_idx += 1;
         }
+        let span_changed = span_idx != prev_span_idx;
         let mut vib_norm = 0.0_f64;
         let mut vib_cents = 0.0_f64;
+        let mut vib_active_now = false;
 
         if let Some(sp) = vib_spans.get(span_idx) {
             if t >= sp.start_time && t <= sp.end_time {
                 let span_dur = sp.end_time - sp.start_time;
                 let cfg = &sp.cfg;
-                if cfg.enabled && cfg.depth_cents > 0.5 && span_dur >= 0.33 {
-                    let eff_delay = cfg.delay_sec.min(span_dur * 0.42);
+                let eff_depth = auto_vib_depth.unwrap_or(cfg.depth_cents);
+                let eff_rate = auto_vib_rate.unwrap_or(cfg.rate_hz);
+                let vib_enabled = if auto_vib_depth.is_some() {
+                    eff_depth > 0.5
+                } else {
+                    cfg.enabled && eff_depth > 0.5
+                };
+                // Smooth 0.26..0.40s emergence ramp (eliminates the old 0.33s step cliff)
+                let dur_gate = if auto_vib_depth.is_some() {
+                    1.0
+                } else if sp.is_melisma_cont && vib_active_prev {
+                    cos_window((span_dur - 0.16) / 0.12)
+                } else {
+                    cos_window((span_dur - 0.26) / 0.14)
+                };
+                if vib_enabled && dur_gate > 1e-3 {
+                    let eff_delay = if auto_vib_depth.is_some() {
+                        0.0
+                    } else if sp.is_melisma_cont && vib_active_prev {
+                        (cfg.delay_sec * 0.35).min(span_dur * 0.20)
+                    } else {
+                        cfg.delay_sec.min(span_dur * 0.42)
+                    };
                     let t_vib_start = sp.start_time + eff_delay;
-                    if t > t_vib_start {
-                        let env_in = cos_window((t - t_vib_start) / cfg.fade_in_sec.max(0.04));
-                        let env_out = cos_window((sp.end_time - t) / cfg.fade_out_sec.max(0.03));
+                    if t >= t_vib_start {
+                        if !vib_active_prev && !(span_changed && sp.is_melisma_cont) {
+                            // Subtle natural phase jitter on fresh onset (C1-smooth since env_in starts at 0)
+                            vib_phase = (rand.next_f64() - 0.5) * 0.45;
+                        }
+                        let env_in = if auto_vib_depth.is_some() {
+                            1.0
+                        } else {
+                            cos_window((t - t_vib_start) / cfg.fade_in_sec.max(0.04))
+                        };
+                        let next_continues_melisma = vib_spans
+                            .get(span_idx + 1)
+                            .map_or(false, |nxt| {
+                                nxt.is_melisma_cont
+                                    && nxt.cfg.enabled
+                                    && nxt.cfg.depth_cents > 0.5
+                                    && (nxt.start_time - sp.end_time).abs() < 0.015
+                            });
+                        let env_out = if auto_vib_depth.is_some() {
+                            1.0
+                        } else if next_continues_melisma {
+                            0.65 + 0.35 * cos_window((sp.end_time - t) / cfg.fade_out_sec.max(0.03))
+                        } else {
+                            cos_window((sp.end_time - t) / cfg.fade_out_sec.max(0.03))
+                        };
                         let effort_scale = clamp(0.78 + 0.30 * inst_dyn, 0.78, 1.10);
-                        let env = env_in * env_out * effort_scale;
+                        let env = env_in * env_out * effort_scale * dur_gate;
 
                         rate_walk = 0.97 * rate_walk + 0.03 * (rand.next_f64() - 0.5) * 0.22;
-                        let inst_rate = cfg.rate_hz * (1.0 + clamp(rate_walk, -0.035, 0.035));
+                        let inst_rate = eff_rate * (1.0 + clamp(rate_walk, -0.035, 0.035));
                         vib_phase += 2.0 * PI * inst_rate * dt;
                         if vib_phase > 2.0 * PI {
                             vib_phase -= 2.0 * PI;
                         }
                         vib_norm = env * vib_phase.sin();
-                        vib_cents = cfg.depth_cents * vib_norm;
-                    } else {
+                        vib_cents = eff_depth * vib_norm;
+                        vib_active_now = true;
+                    } else if !(sp.is_melisma_cont && vib_active_prev) {
                         vib_phase = 0.0;
                     }
                 } else {
@@ -1143,8 +1568,25 @@ pub fn build_singing_pitch_contour(
         } else {
             vib_phase = 0.0;
         }
+        vib_active_prev = vib_active_now;
 
-        f0_hz_arr[k] = clamp(cents_to_hz(p + micro_cents + vib_cents), 52.0, 1150.0);
+        let mut total_cents = p + micro_cents + vib_cents;
+        let mut final_hz = clamp(cents_to_hz(total_cents), 36.0, 1480.0);
+        if let Some(ext) = pitch_override {
+            if let Some(ext_val) = sample_external_pitch_curve(ext, t) {
+                match ext.mix_mode {
+                    PitchOverrideMode::Replace => {
+                        final_hz = ext_val;
+                    }
+                    PitchOverrideMode::ResidualCents => {
+                        total_cents += ext_val;
+                        final_hz = clamp(cents_to_hz(total_cents), 36.0, 1480.0);
+                    }
+                }
+            }
+        }
+
+        f0_hz_arr[k] = final_hz;
         vib_arr[k] = vib_norm;
         rd_delta_arr[k] = clamp(rd_delta, -0.22, 0.35);
     }
@@ -1155,5 +1597,214 @@ pub fn build_singing_pitch_contour(
         vib_arr,
         dynamics_arr,
         rd_delta_arr,
+    }
+}
+
+/// Alias for `build_singing_pitch_contour_ext` supporting P2 ornaments, automation & external F0.
+pub use build_singing_pitch_contour_ext as evaluate_singing_pitch_curve;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{AutomationLane, AutomationPoint};
+
+    fn base_note(beat_time: f64, end_time: f64, midi: f64) -> PitchModelNoteSpec {
+        PitchModelNoteSpec {
+            beat_time,
+            end_time,
+            midi: Some(midi),
+            legato: true,
+            dynamics: Some(0.75),
+            ..PitchModelNoteSpec::default()
+        }
+    }
+
+    #[test]
+    fn test_pitch_ornaments_shakuri_kobushi_falloff_grace_and_blue_note() {
+        // 1. Shakuri starts well below target pitch at onset and settles onto target
+        let mut n_shak = base_note(0.2, 1.0, 69.0);
+        n_shak.ornaments = Some(vec![PitchOrnament::Shakuri {
+            depth_cents: Some(220.0),
+            dur_ms: Some(100.0),
+        }]);
+        let c_shak = build_singing_pitch_contour(
+            &[n_shak],
+            1.2,
+            SingingStyle::Pop,
+            Some(&VibratoOverride::Enabled(false)),
+            MandarinSingingToneMode::Neutral,
+            1,
+            Some(VoiceGender::Female),
+        );
+        let f0_onset = c_shak.sample_at(0.205).f0_hz;
+        let f0_mid = c_shak.sample_at(0.60).f0_hz;
+        assert!(f0_onset < 410.0, "Shakuri should start flat below A4 (440 Hz), got {f0_onset}");
+        assert!((f0_mid - 440.0).abs() < 4.0, "Shakuri must lock to A4 at mid, got {f0_mid}");
+
+        // 2. Kobushi creates measurable pitch excursion mid-onset
+        let mut n_kob = base_note(0.2, 1.0, 69.0);
+        n_kob.ornaments = Some(vec![PitchOrnament::Kobushi {
+            depth_cents: Some(200.0),
+            dur_ms: Some(110.0),
+            cycles: Some(1),
+        }]);
+        let c_kob = build_singing_pitch_contour(
+            &[n_kob],
+            1.2,
+            SingingStyle::Pop,
+            Some(&VibratoOverride::Enabled(false)),
+            MandarinSingingToneMode::Neutral,
+            2,
+            Some(VoiceGender::Female),
+        );
+        let max_hz = (260..420)
+            .map(|ms| c_kob.sample_at((ms as f64) * 0.001).f0_hz)
+            .fold(0.0_f64, f64::max);
+        let min_hz = (260..420)
+            .map(|ms| c_kob.sample_at((ms as f64) * 0.001).f0_hz)
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            max_hz > 465.0 && min_hz < 415.0,
+            "Kobushi should swing above and below A4: min={min_hz}, max={max_hz}"
+        );
+
+        // 3. FallOff drops pitch and increases rd_delta near note end
+        let mut n_fall = base_note(0.2, 1.0, 69.0);
+        n_fall.ornaments = Some(vec![PitchOrnament::FallOff {
+            depth_cents: Some(300.0),
+            dur_ms: Some(120.0),
+        }]);
+        let c_fall = build_singing_pitch_contour(
+            &[n_fall],
+            1.2,
+            SingingStyle::Pop,
+            Some(&VibratoOverride::Enabled(false)),
+            MandarinSingingToneMode::Neutral,
+            3,
+            Some(VoiceGender::Female),
+        );
+        let s_end = c_fall.sample_at(0.995);
+        assert!(s_end.f0_hz < 385.0, "FallOff should drop pitch at release, got {}", s_end.f0_hz);
+        assert!(s_end.rd_delta > 0.14, "FallOff should raise rd_delta, got {}", s_end.rd_delta);
+
+        // 4. GraceNote pulls onset toward grace pitch before settling on target
+        let mut n_grace = base_note(0.2, 1.0, 69.0);
+        n_grace.ornaments = Some(vec![PitchOrnament::GraceNote {
+            midi: 72.0, // C5 grace into A4
+            dur_ms: Some(60.0),
+        }]);
+        let c_grace = build_singing_pitch_contour(
+            &[n_grace],
+            1.2,
+            SingingStyle::Pop,
+            Some(&VibratoOverride::Enabled(false)),
+            MandarinSingingToneMode::Neutral,
+            4,
+            Some(VoiceGender::Female),
+        );
+        assert!(c_grace.sample_at(0.21).f0_hz > 480.0);
+        assert!((c_grace.sample_at(0.65).f0_hz - 440.0).abs() < 4.0);
+
+        // 5. BlueNoteBend static microtonal offset (-35c)
+        let mut n_blue = base_note(0.2, 1.0, 69.0);
+        n_blue.ornaments = Some(vec![PitchOrnament::BlueNoteBend {
+            cents: -35.0,
+            dur_ms: None,
+        }]);
+        let c_blue = build_singing_pitch_contour(
+            &[n_blue],
+            1.2,
+            SingingStyle::Pop,
+            Some(&VibratoOverride::Enabled(false)),
+            MandarinSingingToneMode::Neutral,
+            5,
+            Some(VoiceGender::Female),
+        );
+        let expected_hz = cents_to_hz(-35.0);
+        assert!((c_blue.sample_at(0.60).f0_hz - expected_hz).abs() < 3.0);
+    }
+
+    #[test]
+    fn test_external_pitch_curve_replace_and_residual_and_automation() {
+        let nt = base_note(0.1, 0.9, 69.0);
+        // Replace mode: flat 330 Hz
+        let ext_replace = ExternalPitchCurve {
+            dt_sec: 0.1,
+            start_sec: Some(0.0),
+            f0_hz: vec![330.0; 12],
+            mix_mode: PitchOverrideMode::Replace,
+        };
+        let c_rep = build_singing_pitch_contour_ext(
+            &[nt.clone()],
+            1.1,
+            SingingStyle::Pop,
+            Some(&VibratoOverride::Enabled(false)),
+            MandarinSingingToneMode::Neutral,
+            10,
+            Some(VoiceGender::Female),
+            Some(&PitchContourExtras {
+                pitch_override: Some(&ext_replace),
+                ..Default::default()
+            }),
+        );
+        assert!((c_rep.sample_at(0.5).f0_hz - 330.0).abs() < 0.5);
+
+        // ResidualCents mode: +100 cents on top of A4 (440 Hz -> ~466.16 Hz)
+        let ext_res = ExternalPitchCurve {
+            dt_sec: 0.1,
+            start_sec: Some(0.0),
+            f0_hz: vec![100.0; 12],
+            mix_mode: PitchOverrideMode::ResidualCents,
+        };
+        let c_res = build_singing_pitch_contour_ext(
+            &[nt.clone()],
+            1.1,
+            SingingStyle::Pop,
+            Some(&VibratoOverride::Enabled(false)),
+            MandarinSingingToneMode::Neutral,
+            10,
+            Some(VoiceGender::Female),
+            Some(&PitchContourExtras {
+                pitch_override: Some(&ext_res),
+                ..Default::default()
+            }),
+        );
+        assert!((c_res.sample_at(0.5).f0_hz - cents_to_hz(100.0)).abs() < 4.0);
+
+        // Automation pitch_bend_cents lane (+200 cents at t=0.5s)
+        let auto = VocalAutomation {
+            pitch_bend_cents: Some(AutomationLane {
+                points: vec![
+                    AutomationPoint {
+                        beat: None,
+                        sec: Some(0.0),
+                        value: 0.0,
+                        interp: None,
+                    },
+                    AutomationPoint {
+                        beat: None,
+                        sec: Some(0.5),
+                        value: 200.0,
+                        interp: None,
+                    },
+                ],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let c_auto = build_singing_pitch_contour_ext(
+            &[nt],
+            1.1,
+            SingingStyle::Pop,
+            Some(&VibratoOverride::Enabled(false)),
+            MandarinSingingToneMode::Neutral,
+            10,
+            Some(VoiceGender::Female),
+            Some(&PitchContourExtras {
+                automation: Some(&auto),
+                ..Default::default()
+            }),
+        );
+        assert!((c_auto.sample_at(0.5).f0_hz - cents_to_hz(200.0)).abs() < 4.0);
     }
 }

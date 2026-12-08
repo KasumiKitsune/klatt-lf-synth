@@ -12,6 +12,9 @@
 
 import {
   sing,
+  singAutoDoubleTrack,
+  singEnsemble,
+  singToWav,
   synthesize,
   synthesizeIpa,
 } from './index.js';
@@ -370,4 +373,27 @@ export function synthesizeIpaAsync(input, optionsOrOverrides, planOptions) {
 export function singAsync(score, overrides, options) {
   const merged = mergeOptions(overrides, options);
   return yieldAndRun(() => sing(score, merged));
+}
+
+/**
+ * Compile, synthesize, and export RIFF WAVE + Praat `.TextGrid` + `.tsv` for a singing score asynchronously.
+ * Accepts either `(score, options)` or `(score, overrides, planOptions)`.
+ */
+export function singToWavAsync(score, overrides, options) {
+  const merged = mergeOptions(overrides, options);
+  return yieldAndRun(() => singToWav(score, merged));
+}
+
+/**
+ * Synthesize a multi-part stereo choir / harmony ensemble asynchronously.
+ */
+export function singEnsembleAsync(parts, options) {
+  return yieldAndRun(() => singEnsemble(parts, options));
+}
+
+/**
+ * Synthesize a lead singing score with stereo Auto-Double-Tracking (ADT) asynchronously.
+ */
+export function singAutoDoubleTrackAsync(score, baseOptions, adtOptions) {
+  return yieldAndRun(() => singAutoDoubleTrack(score, baseOptions, adtOptions));
 }

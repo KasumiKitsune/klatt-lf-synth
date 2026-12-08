@@ -1401,10 +1401,12 @@ pub fn resolve_voice_print(
     slice: Option<&VoiceSliceInput>,
 ) -> Option<VoicePrint> {
     if let Some(s) = setting {
-        return match s {
-            VoicePrintSetting::Disabled(_) => None,
-            VoicePrintSetting::Custom(vp) => Some(vp.clone()),
-        };
+        if s.is_disabled() {
+            return None;
+        }
+        if let Some(vp) = s.custom_voice_print() {
+            return Some(vp.clone());
+        }
     }
     if let Some(sl) = slice {
         return Some(extract_voice_print(&sl.pcm, sl.sample_rate, None));
@@ -1450,7 +1452,9 @@ pub fn adapt_voice_print_compile_overrides(
             resolved_voice_print: None,
         };
     }
-    if matches!(setting, Some(VoicePrintSetting::Disabled(_))) {
+    if setting.is_some_and(|s| s.is_disabled())
+        || (setting.is_some_and(|s| s.is_default_enabled()) && slice.is_none())
+    {
         return AdaptedCompileOverrides {
             voice,
             f0_scale,

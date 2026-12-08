@@ -300,8 +300,34 @@ pub struct ConsonantDescriptor {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum VoicePrintSetting {
+    /// Boolean voiceprint toggle from JSON/JS/Python:
+    /// - `Disabled(false)` explicitly disables voiceprint coloration.
+    /// - `Disabled(true)` requests the default built-in studio voiceprint (NOT disabled).
     Disabled(bool),
     Custom(VoicePrint),
+}
+
+impl VoicePrintSetting {
+    /// Returns `true` only when voiceprint coloration is explicitly disabled (`false`).
+    #[inline]
+    pub const fn is_disabled(&self) -> bool {
+        matches!(self, Self::Disabled(false))
+    }
+
+    /// Returns `true` when JSON `voicePrint: true` explicitly requested the default voiceprint.
+    #[inline]
+    pub const fn is_default_enabled(&self) -> bool {
+        matches!(self, Self::Disabled(true))
+    }
+
+    /// Returns the custom `VoicePrint` when `Self::Custom`, or `None` for boolean toggles.
+    #[inline]
+    pub const fn custom_voice_print(&self) -> Option<&VoicePrint> {
+        match self {
+            Self::Custom(vp) => Some(vp),
+            Self::Disabled(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -388,4 +414,36 @@ pub struct VowelFormantShift {
     pub f1_scale: Option<f64>,
     pub f2_scale: Option<f64>,
     pub f3_scale: Option<f64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_voice_print_setting_bool_semantics() {
+        let vp_true = VoicePrintSetting::Disabled(true);
+        assert!(!vp_true.is_disabled());
+        assert!(vp_true.is_default_enabled());
+        assert!(vp_true.custom_voice_print().is_none());
+
+        let vp_false = VoicePrintSetting::Disabled(false);
+        assert!(vp_false.is_disabled());
+        assert!(!vp_false.is_default_enabled());
+        assert!(vp_false.custom_voice_print().is_none());
+
+        let vp_custom = VoicePrintSetting::Custom(VoicePrint {
+            id: "test".to_string(),
+            sample_rate: 24000,
+            f0_median_hz: 220.0,
+            glottal_residual256: vec![0.0; 256],
+            cavity_fir64: vec![0.0; 64],
+            residual_mix: 0.15,
+            cavity_mix: 1.0,
+            flutter_cents: 3.8,
+        });
+        assert!(!vp_custom.is_disabled());
+        assert!(!vp_custom.is_default_enabled());
+        assert_eq!(vp_custom.custom_voice_print().map(|v| v.id.as_str()), Some("test"));
+    }
 }

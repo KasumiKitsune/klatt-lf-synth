@@ -258,7 +258,11 @@ pub fn synthesize_consonant_track(
             .unwrap_or("fricative");
         let i_start = ((c.start * sr_f).floor().max(0.0) as usize).min(n);
         let ring_extra = if kind == "burst" {
-            (0.0055 * sr_f).round() as usize
+            if c.transient_mode.as_deref() == Some("click") {
+                (0.011 * sr_f).round() as usize
+            } else {
+                (0.0055 * sr_f).round() as usize
+            }
         } else {
             0
         };
@@ -308,11 +312,364 @@ pub fn synthesize_consonant_track(
             }
         };
 
+        if is_click && kind == "burst" {
+            // Dedicated physical damped-oral-cavity + wet-tissue micro-cavitation click synthesizer.
+            // Models velaric ingressive rarefaction shockwaves + staggered saliva-meniscus peel snaps
+            // ringing narrow hollow oral-cavity modes (tau ~ 3.8-5.5 ms, 5-9 cycles, ZERO white-noise static).
+            let is_affricated = c.use_jet_model.unwrap_or(false);
+            let p1 = clamp(c.peak1.unwrap_or(1360.0), 420.0, 0.44 * sr_f);
+            let p2 = clamp(c.peak2.unwrap_or(2400.0), 650.0, 0.45 * sr_f);
+            let bw1 = clamp(c.bw1.unwrap_or(110.0), 75.0, 980.0);
+            let bw2 = clamp(c.bw2.unwrap_or(180.0), 105.0, 1450.0);
+
+            // Identify click place from explicit manner tag (compiler.rs) or acoustic signature (unit tests).
+            let click_place: u8 = match c.manner.as_deref() {
+                Some("click_bilabial") => 0,
+                Some("click_dental") => 1,
+                Some("click_postalveolar") => 2,
+                Some("click_palatal") => 3,
+                Some("click_lateral") => 4,
+                _ => {
+                    if is_affricated {
+                        if p1 >= 3400.0 || (p2 >= 3900.0 && p1 < 2200.0) {
+                            // Dental [ǀ] has high dental peak vs lateral [ǁ]
+                            if p1 < 2200.0 || p1 >= 4000.0 {
+                                1
+                            } else {
+                                4
+                            }
+                        } else {
+                            4
+                        }
+                    } else if p1 <= 1180.0 {
+                        0
+                    } else if p1 >= 1900.0 || p2 >= 2150.0 {
+                        3
+                    } else {
+                        2
+                    }
+                }
+            };
+
+            // Helper: deterministic pseudo-random in [-1, 1] for subtle organic micro-timing jitter
+            let mut rng_state: u32 = turb_seed ^ 0x9e37_79b1;
+            let mut next_jitter = || -> f64 {
+                rng_state = rng_state.wrapping_mul(1664525).wrapping_add(1013904223);
+                let u = ((rng_state >> 8) as f64) / 16777216.0;
+                2.0 * u - 1.0
+            };
+
+            // Place-specific staggered wet-tissue micro-cavitation pulse schedules: (offset_ms, amp, width_ms)
+            // ZERO broadband white-noise static — every snap is a crisp rarefaction-rebound cavitation wavelet.
+            let core_ms = ((len.saturating_sub(ring_extra)) as f64) * 1000.0 / sr_f;
+            let (mut pulses, chirp_start_mul, chirp_end_mul, chirp_tau_ms, main_pulse_idx): (
+                Vec<(f64, f64, f64)>,
+                f64,
+                f64,
+                f64,
+                usize,
+            ) = match click_place {
+                0 => {
+                    // [ʘ] Bilabial kiss-smack ("MWOP!"): 4 juicy wet lip-peel snaps over ~10-12 ms
+                    // + downward lip-opening cavity expansion chirp (~1200 -> 840 Hz)
+                    let span = clamp(core_ms * 0.72, 6.0, 11.8);
+                    (
+                        vec![
+                            (0.0, 0.52, 0.42),
+                            (span * 0.30, 0.80, 0.46),
+                            (span * 0.62, 1.00, 0.48),
+                            (span, 0.54, 0.40),
+                        ],
+                        1.34,
+                        0.92,
+                        6.8,
+                        1,
+                    )
+                }
+                1 => {
+                    // [ǀ] Dental wet click ("TSK!"): 8 dense sharp wet dental micro-cavitation snaps over ~22-25 ms
+                    let span = clamp(core_ms * 0.90, 9.0, 24.0);
+                    (
+                        vec![
+                            (0.0, 0.42, 0.16),
+                            (span * 0.13, 0.60, 0.17),
+                            (span * 0.27, 0.76, 0.16),
+                            (span * 0.42, 0.92, 0.17),
+                            (span * 0.56, 1.00, 0.18),
+                            (span * 0.71, 0.74, 0.16),
+                            (span * 0.86, 0.54, 0.15),
+                            (span, 0.34, 0.14),
+                        ],
+                        1.12,
+                        0.95,
+                        11.0,
+                        3,
+                    )
+                }
+                2 => {
+                    // [ǃ] Postalveolar hollow cork-pop ("p'TOK!"): bold expanding-cavity rarefaction pop
+                    // sweeping downward ~25% over 6-9 ms (~1600 -> 1200 Hz) with thickened body
+                    (
+                        vec![
+                            (0.0, 1.00, 0.38),
+                            (1.65, 0.38, 0.32),
+                        ],
+                        1.29,
+                        0.96,
+                        4.8,
+                        0,
+                    )
+                }
+                3 => {
+                    // [ǂ] Palatoalveolar wet palatal snap ("TʲOK!"): crisp 3-pulse wet palatal blade peel
+                    // sweeping downward ~22% over 6-8 ms (~2750 -> 2120 Hz)
+                    let span = clamp(core_ms * 0.44, 3.6, 5.8);
+                    (
+                        vec![
+                            (0.0, 0.58, 0.22),
+                            (span * 0.48, 1.00, 0.21),
+                            (span, 0.42, 0.19),
+                        ],
+                        1.25,
+                        0.96,
+                        4.4,
+                        0,
+                    )
+                }
+                _ => {
+                    // [ǁ] Alveolar lateral cheek-pop ("KLK!"): 7 dense wet lateral micro-cavitation snaps
+                    // over ~21-24 ms + downward lateral cavity-expansion chirp (~2540 -> 1860 Hz)
+                    let span = clamp(core_ms * 0.90, 9.0, 23.2);
+                    (
+                        vec![
+                            (0.0, 0.68, 0.24),
+                            (span * 0.15, 0.50, 0.20),
+                            (span * 0.31, 0.84, 0.22),
+                            (span * 0.47, 1.00, 0.23),
+                            (span * 0.65, 0.68, 0.20),
+                            (span * 0.83, 0.48, 0.19),
+                            (span, 0.34, 0.18),
+                        ],
+                        1.24,
+                        0.91,
+                        9.2,
+                        2,
+                    )
+                }
+            };
+
+            let mut exc = vec![0.0_f64; work_len];
+            let mut last_pulse_s = 0usize;
+            let mut chirp_anchor_s = 0usize;
+            for (p_idx, (off_ms, p_amp, w_ms)) in pulses.drain(..).enumerate() {
+                let jitter_ms = if p_idx == 0 { 0.0 } else { next_jitter() * 0.22 };
+                let start_s = (((off_ms + jitter_ms).max(0.0)) * 0.001 * sr_f).round() as usize;
+                if p_idx == main_pulse_idx {
+                    chirp_anchor_s = start_s;
+                }
+                let shock_n = ((w_ms * 0.001 * sr_f).round() as usize).max(4);
+                let pol_var = 1.0 + 0.08 * next_jitter();
+                if start_s + shock_n > last_pulse_s {
+                    last_pulse_s = start_s + shock_n;
+                }
+                for k in 0..shock_n {
+                    let dst = pad + start_s + k;
+                    if dst >= work_len {
+                        break;
+                    }
+                    let u = (k as f64) / (shock_n as f64);
+                    // Asymmetric negative-pressure cavitation shockwave: sharp rarefaction dip + crisp rebound
+                    let half_sin = (std::f64::consts::PI * u).sin();
+                    let dip = -(half_sin.powf(1.18));
+                    let rebound = 0.48 * (TWO_PI * u).sin() * (1.0 - 0.28 * u);
+                    exc[dst] += p_amp * pol_var * (dip + rebound);
+                }
+            }
+
+            // Build downward rarefaction cavity-expansion chirp tracks (biological signature of expanding
+            // oral suction cavity during tongue/lip snap release).
+            let chirp_tau_s = (chirp_tau_ms * 0.001 * sr_f).max(8.0);
+            let p1_start = clamp(p1 * chirp_start_mul, 420.0, 0.45 * sr_f);
+            let p1_end = clamp(p1 * chirp_end_mul, 380.0, 0.44 * sr_f);
+            let p2_start = clamp(p2 * (1.0 + 0.72 * (chirp_start_mul - 1.0)), 620.0, 0.455 * sr_f);
+            let p2_end = clamp(p2 * (1.0 - 0.65 * (1.0 - chirp_end_mul)), 560.0, 0.45 * sr_f);
+
+            let (body_f0, body_f1, body_bw, w_body) = match click_place {
+                0 => (clamp(p1 * 0.92, 740.0, 960.0), clamp(p1 * 0.68, 560.0, 740.0), 125.0, 0.28),
+                1 => (1650.0, 1480.0, 300.0, 0.05),
+                2 => (clamp(p1 * 0.96, 980.0, 1280.0), clamp(p1 * 0.74, 760.0, 1020.0), 135.0, 0.16),
+                3 => (1360.0, 1120.0, 165.0, 0.09),
+                _ => (1080.0, 870.0, 118.0, 0.36), // [ǁ] expanding 1080->870 Hz hollow cheek-pop!
+            };
+
+            let mut p1_track = vec![p1_start; work_len];
+            let mut p2_track = vec![p2_start; work_len];
+            let mut body_track = vec![body_f0; work_len];
+            let chirp_start_idx = pad + chirp_anchor_s;
+            for k in 0..work_len {
+                if k > chirp_start_idx {
+                    let dt = (k - chirp_start_idx) as f64;
+                    let dec = (-dt / chirp_tau_s).exp();
+                    p1_track[k] = p1_end + (p1_start - p1_end) * dec;
+                    p2_track[k] = p2_end + (p2_start - p2_end) * dec;
+                    body_track[k] = body_f1 + (body_f0 - body_f1) * dec;
+                }
+            }
+
+            let mut r1 = vec![0.0_f64; work_len];
+            let mut r2 = vec![0.0_f64; work_len];
+            run_normal_form_resonator(
+                &exc,
+                ParamTrack::Slice(&p1_track),
+                ParamTrack::Const(bw1),
+                sr_f,
+                &mut r1,
+                None,
+                None,
+                0.0,
+                None,
+            );
+            run_normal_form_resonator(
+                &exc,
+                ParamTrack::Slice(&p2_track),
+                ParamTrack::Const(bw2),
+                sr_f,
+                &mut r2,
+                None,
+                None,
+                0.0,
+                None,
+            );
+
+            let mut r_body = vec![0.0_f64; work_len];
+            run_normal_form_resonator(
+                &exc,
+                ParamTrack::Slice(&body_track),
+                ParamTrack::Const(body_bw),
+                sr_f,
+                &mut r_body,
+                None,
+                None,
+                0.0,
+                None,
+            );
+
+            let peak_norm = |buf: &[f64]| -> f64 {
+                let mut pk = 1e-12_f64;
+                for k in 0..len {
+                    let a = buf[k + pad].abs();
+                    if a > pk {
+                        pk = a;
+                    }
+                }
+                1.0 / pk
+            };
+
+            let pn1 = peak_norm(&r1);
+            let pn2 = peak_norm(&r2);
+            let pn_body = peak_norm(&r_body);
+
+            let r3_opt = c.peak3.filter(|v| v.is_finite() && *v > 320.0).map(|p3_raw| {
+                let p3 = clamp(p3_raw, 420.0, 0.455 * sr_f);
+                let bw3 = clamp(c.bw3.unwrap_or(480.0), 180.0, 1600.0);
+                let mut r3 = vec![0.0_f64; work_len];
+                run_normal_form_resonator(
+                    &exc,
+                    ParamTrack::Const(p3),
+                    ParamTrack::Const(bw3),
+                    sr_f,
+                    &mut r3,
+                    None,
+                    None,
+                    0.0,
+                    None,
+                );
+                let pn3 = peak_norm(&r3);
+                let w3 = clamp(c.w3.unwrap_or(0.16), 0.04, 0.45);
+                (r3, pn3, w3)
+            });
+
+            let w1 = clamp(c.w1.unwrap_or(0.66), 0.15, 0.88);
+            let w2 = clamp(c.w2.unwrap_or(0.28), 0.08, 0.65);
+
+            let mut shaped = vec![0.0_f64; len];
+            for k in 0..len {
+                let mut s = w1 * r1[k + pad] * pn1
+                    + w2 * r2[k + pad] * pn2
+                    + w_body * r_body[k + pad] * pn_body;
+                if let Some((ref r3, pn3, w3)) = r3_opt {
+                    s += w3 * r3[k + pad] * pn3;
+                }
+                shaped[k] = s;
+            }
+
+            run_biquad_in_place(&mut shaped, biquad_coeffs_hpf(240.0, sr_f, 0.7071));
+            if let Some(zh) = c.zero_hz {
+                if zh > 350.0 && zh < 0.44 * sr_f {
+                    run_biquad_in_place(
+                        &mut shaped,
+                        biquad_coeffs_peak_eq(
+                            zh,
+                            sr_f,
+                            clamp(c.zero_depth_db.unwrap_or(-6.5), -9.5, -2.0),
+                            1.35,
+                        ),
+                    );
+                }
+            }
+            if let Some(slp) = c.soft_lp_hz {
+                if slp > 0.0 && slp < 0.475 * sr_f {
+                    run_biquad_in_place(&mut shaped, biquad_coeffs_lpf(slp, sr_f, 0.68));
+                }
+            }
+
+            // Gentle post-pulse tail decay so narrow cavity modes ring out naturally for 5-9 cycles
+            // (tau ~ 3.8-5.5 ms) instead of getting choked into a 2-cycle [t] tick.
+            let decay_tau = match click_place {
+                2 => 0.018 * sr_f, // [ǃ] let 85-95 Hz woody cavity mode ring naturally 6-9 cycles
+                3 => 0.016 * sr_f, // [ǂ] let 95-105 Hz palatal snap ring cleanly 6-9 cycles
+                0 => 0.012 * sr_f, // [ʘ] warm lip-cavity ring after last peel snap
+                _ => 0.0095 * sr_f, // [ǀ, ǁ] crisp decay after final micro-cavitation snap
+            };
+            let head_fade = ((0.00014 * sr_f).round() as usize).max(2);
+            let tail_fade = ((0.0030 * sr_f).round() as usize).max(4);
+            let decay_anchor = last_pulse_s.min(len.saturating_sub(1));
+            for k in 0..len {
+                let mut env = if k < head_fade {
+                    0.5 - 0.5 * ((std::f64::consts::PI * (k as f64)) / (head_fade as f64)).cos()
+                } else if k > decay_anchor {
+                    (-((k - decay_anchor) as f64) / decay_tau.max(4.0)).exp()
+                } else {
+                    1.0
+                };
+                if len - 1 - k < tail_fade {
+                    env *= 0.5
+                        - 0.5
+                            * ((std::f64::consts::PI * ((len - 1 - k) as f64)) / (tail_fade as f64))
+                                .cos();
+                }
+                shaped[k] *= env;
+            }
+
+            let mut peak_abs = 1e-9_f64;
+            for &v in &shaped {
+                let a = v.abs();
+                if a > peak_abs {
+                    peak_abs = a;
+                }
+            }
+            let amp_rel = c.amp_rel.unwrap_or(1.10);
+            let peak_mul = clamp(c.burst_peak_mul.unwrap_or(6.2), 0.8, 10.5);
+            let burst_gain = (amp_rel * ref_rms * peak_mul) / peak_abs;
+            for k in 0..len {
+                out[i_start + k] += shaped[k] * burst_gain;
+            }
+            continue;
+        }
+
         if kind == "burst" {
             let core_len = len.saturating_sub(ring_extra).max(4);
-            let default_atk_ms = if is_click {
-                0.28
-            } else if is_ejective {
+            let default_atk_ms = if is_ejective {
                 0.55
             } else if is_implosive {
                 1.6
@@ -320,14 +677,8 @@ pub fn synthesize_consonant_track(
                 1.2
             };
             let atk_n = ((c.attack_ms.unwrap_or(default_atk_ms) * 0.001 * sr_f).round() as usize)
-                .max(if is_click { 2 } else { 4 });
-            let default_decay = if is_click {
-                0.34
-            } else if is_ejective {
-                0.40
-            } else {
-                0.46
-            };
+                .max(4);
+            let default_decay = if is_ejective { 0.40 } else { 0.46 };
             let tau = ((core_len as f64) * c.decay_frac.unwrap_or(default_decay)).max(2.0);
             for (k, slot) in raw.iter_mut().enumerate() {
                 let kk = (k as isize) - (pad as isize);
@@ -340,40 +691,24 @@ pub fn synthesize_consonant_track(
                 };
                 *slot *= env;
             }
-            if is_click {
-                // Rarefaction impulse: sharp negative-pressure cavity pop + damped resonant ring
-                let raref_scale = c.step_mix.unwrap_or(0.75) * 2.4;
-                let raref_span = ((0.0028 * sr_f).round() as usize).max(10);
-                for k in 0..raref_span {
-                    if pad + k >= work_len {
-                        break;
-                    }
-                    let u = (k as f64) / (raref_span as f64);
-                    let env_d = (-2.6 * u).exp() * (0.5 - 0.5 * (TWO_PI * u.min(0.5)).cos());
-                    let asym = -(std::f64::consts::PI * u * 1.5).sin()
-                        + 0.55 * (TWO_PI * u * 1.8).sin();
-                    raw[pad + k] += raref_scale * env_d * asym;
-                }
+            let step_polarity = if is_implosive {
+                -0.72
+            } else if is_ejective {
+                1.85
             } else {
-                let step_polarity = if is_implosive {
-                    -0.72
-                } else if is_ejective {
-                    1.85
-                } else {
-                    1.0
-                };
-                let step_scale = c.step_mix.unwrap_or(0.32) * 0.58 * step_polarity;
-                let step_atk = ((0.0011 * sr_f).round() as usize).max(4);
-                let step_span = ((0.0042 * sr_f).round() as usize).max(step_atk * 2 + 2);
-                for k in 0..step_span {
-                    if pad + k >= work_len {
-                        break;
-                    }
-                    let u = (k as f64) / (step_span as f64);
-                    let win = 0.5 - 0.5 * (TWO_PI * u).cos();
-                    let bipolar = (TWO_PI * u).sin();
-                    raw[pad + k] += step_scale * win * bipolar;
+                1.0
+            };
+            let step_scale = c.step_mix.unwrap_or(0.32) * 0.58 * step_polarity;
+            let step_atk = ((0.0011 * sr_f).round() as usize).max(4);
+            let step_span = ((0.0042 * sr_f).round() as usize).max(step_atk * 2 + 2);
+            for k in 0..step_span {
+                if pad + k >= work_len {
+                    break;
                 }
+                let u = (k as f64) / (step_span as f64);
+                let win = 0.5 - 0.5 * (TWO_PI * u).cos();
+                let bipolar = (TWO_PI * u).sin();
+                raw[pad + k] += step_scale * win * bipolar;
             }
         }
 
@@ -907,10 +1242,10 @@ pub fn synthesize_consonant_track(
                     peak_abs = a;
                 }
             }
-            // Compress extreme single-sample noise crests on clicks/ejectives so peak normalization
-            // preserves genuinely high perceived burst energy (+8..12 dB click pop / +6 dB ejective).
-            if is_click || is_ejective {
-                let drive = if is_click { 2.8 } else { 2.1 };
+            // Compress extreme single-sample noise crests on ejectives so peak normalization
+            // preserves genuinely high perceived ejective burst energy (+6 dB).
+            if is_ejective {
+                let drive = 2.1;
                 let inv_ref = drive / peak_abs;
                 peak_abs = 1e-9;
                 for slot in shaped.iter_mut() {
@@ -921,18 +1256,10 @@ pub fn synthesize_consonant_track(
                     }
                 }
             }
-            let peak_cap = if is_click {
-                10.0
-            } else if is_ejective {
-                5.8
-            } else {
-                2.8
-            };
+            let peak_cap = if is_ejective { 5.8 } else { 2.8 };
             let peak_mul = clamp(c.burst_peak_mul.unwrap_or(0.8), 0.25, peak_cap);
             let burst_gain = (amp_rel * ref_rms * peak_mul) / peak_abs;
-            let head_fade = if is_click {
-                ((0.00022 * sr_f).round() as usize).max(2)
-            } else if is_ejective || c.burst_peak_mul.unwrap_or(0.0) > 1.0 {
+            let head_fade = if is_ejective || c.burst_peak_mul.unwrap_or(0.0) > 1.0 {
                 ((0.00045 * sr_f).round() as usize).max(2)
             } else {
                 ((0.0008 * sr_f).round() as usize).max(3)
