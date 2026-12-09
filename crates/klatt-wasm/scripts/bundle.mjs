@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 /**
- * Build & bundle `klatt-wasm` into a zero-dependency single-file synchronous ESM package:
+ * Build & bundle `klatt-wasm` into a dual-delivery zero-dependency ESM package:
  *   1) `cargo build --profile wasm-release --target wasm32-unknown-unknown -p klatt-wasm`
  *   2) `wasm-bindgen --target web --out-dir <temp_dir> <wasm_path>`
  *   3) `wasm-opt -Oz --enable-bulk-memory --enable-reference-types --strip-debug <bg_wasm> -o dist/klatt_lf_synth.wasm`
- *   4) Inline Base64 `.wasm` + lazy synchronous `ensureInit()` (`initSync`) -> `dist/index.js`
- *   5) Copy TypeScript declarations `src/index.d.ts` -> `dist/index.d.ts`
+ *   4) Emit BOTH:
+ *        - `dist/index.js`: Base64-inlined single-file synchronous ESM (lazy `ensureInit()`)
+ *        - `dist/wasm.js`: External `.wasm` ESM (zero Base64, loads `./klatt_lf_synth.wasm` via `await init()` or `initSync()`)
+ *   5) Copy TypeScript declarations (`index.d.ts`, `wasm.d.ts`) and `/browser` + `/browser-wasm` WebAudio runtimes
  *   6) Sync `README.md` / `LICENSE` and run `npm pack --pack-destination <repo_root>/dist_npm`
  */
 
@@ -31,9 +33,49 @@ const __dirname = path.dirname(__filename);
 const CRATE_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(CRATE_DIR, '../..');
 const DIST_DIR = path.join(CRATE_DIR, 'dist');
+const PKG_JSON_PATH = path.join(CRATE_DIR, 'package.json');
 const SRC_DTS_PATH = path.join(CRATE_DIR, 'src', 'index.d.ts');
+const SRC_WASM_DTS_PATH = path.join(CRATE_DIR, 'src', 'wasm.d.ts');
 const SRC_BROWSER_JS_PATH = path.join(CRATE_DIR, 'src', 'browser.js');
 const SRC_BROWSER_DTS_PATH = path.join(CRATE_DIR, 'src', 'browser.d.ts');
+const SRC_BROWSER_WASM_JS_PATH = path.join(CRATE_DIR, 'src', 'browser-wasm.js');
+const SRC_BROWSER_WASM_DTS_PATH = path.join(CRATE_DIR, 'src', 'browser-wasm.d.ts');
+
+const DEFAULT_URL_LOOKUP_RE =
+  /if\s*\(\s*typeof\s+module_or_path\s*===\s*'undefined'\s*\)\s*\{\s*module_or_path\s*=\s*new\s+URL\([^)]+\);\s*\}/g;
+
+const SHARED_CONSTANTS_BLOCK = `
+export const SUPPORTED_VOICES = Object.freeze([
+    'female',
+    'female_warm',
+    'female_bright',
+    'male',
+    'male_bright',
+    'male_deep',
+]);
+
+export const SUPPORTED_LANGUAGES = Object.freeze(['zh', 'ja', 'en']);
+export const ALL_PHONETICS_LANGUAGES = Object.freeze(['zh', 'ja', 'en', 'ipa']);
+export const MAX_SPEECH_DURATION_SEC = 600.0;
+export const MAX_SING_DURATION_SEC = 600.0;
+export const MAX_SYNTH_DURATION_SEC = 25.0;
+export const VOICE_PRINT_BASE_SR = 24000;
+export const VOICE_PRINT_RESIDUAL_LEN = 256;
+export const VOICE_PRINT_FIR_TAPS = 64;
+export const VOICE_PRINT_GCI_PHASE = 0.6;
+`;
+
+function readPackageVersion() {
+  try {
+    const pkg = JSON.parse(readFileSync(PKG_JSON_PATH, 'utf8'));
+    if (typeof pkg.version === 'string' && pkg.version.trim()) {
+      return pkg.version.trim();
+    }
+  } catch {
+    // Fallback below
+  }
+  return '0.7.1';
+}
 
 function parseCliArgs(argv) {
   const out = {
@@ -64,10 +106,17 @@ function parseCliArgs(argv) {
 
 function buildEnv() {
   const env = { ...process.env };
-  const cargoBin = '/usr/local/cargo/bin';
-  if (existsSync(cargoBin) && !(env.PATH || '').split(path.delimiter).includes(cargoBin)) {
-    env.PATH = `${cargoBin}${path.delimiter}${env.PATH || ''}`;
+  const pathDirs = (env.PATH || '').split(path.delimiter).filter(Boolean);
+  const extraToolDirs = [
+    path.join(REPO_ROOT, 'target', 'tools'),
+    '/usr/local/cargo/bin',
+  ];
+  for (const dir of extraToolDirs) {
+    if (existsSync(dir) && !pathDirs.includes(dir)) {
+      pathDirs.unshift(dir);
+    }
   }
+  env.PATH = pathDirs.join(path.delimiter);
   if (!env.CARGO_TARGET_DIR) {
     env.CARGO_TARGET_DIR = path.join(os.homedir(), 'cargo_target_wasm');
   }
@@ -82,13 +131,17 @@ function gzip9Size(buf) {
   return gzipSync(buf, { level: 9 }).byteLength;
 }
 
-function transformGlueToSyncSingleFileEsm(rawGlueJs, wasmBase64) {
+function transformGlueToSyncSingleFileEsm(rawGlueJs, wasmBase64, pkgVersion) {
   let code = rawGlueJs;
 
   // 1) Replace any external URL/fetch reference to `klatt_wasm_bg.wasm` inside `__wbg_init`
   //    so bundlers (Vite, Next.js, Webpack, Rollup, esbuild) never try to resolve external assets.
+  if (!DEFAULT_URL_LOOKUP_RE.test(code)) {
+    throw new Error('Could not locate wasm-bindgen default URL lookup in __wbg_init');
+  }
+  DEFAULT_URL_LOOKUP_RE.lastIndex = 0;
   code = code.replace(
-    /if\s*\(\s*typeof\s+module_or_path\s*===\s*'undefined'\s*\)\s*\{\s*module_or_path\s*=\s*new\s+URL\([^)]+\);\s*\}/g,
+    DEFAULT_URL_LOOKUP_RE,
     "if (typeof module_or_path === 'undefined') {\n        module_or_path = decodeBase64(WASM_B64);\n    }"
   );
 
@@ -106,7 +159,7 @@ function transformGlueToSyncSingleFileEsm(rawGlueJs, wasmBase64) {
 
   const headerBanner = [
     '/**',
-    ' * klatt-lf-synth v0.7.0 — Single-File Zero-Dependency Synchronous WebAssembly Bundle',
+    ` * klatt-lf-synth v${pkgVersion} — Single-File Zero-Dependency Synchronous WebAssembly Bundle`,
     ' *',
     ' * Powered by unified pure-Rust klatt-core (4x-oversampled Fant LF glottal source,',
     ' * normal-form Klatt vocal tract, Mandarin/Japanese/English/Universal Tonal IPA frontends,',
@@ -145,28 +198,82 @@ export function ensureInit() {
 }
 
 export { __wbg_init as init };
-
-export const SUPPORTED_VOICES = Object.freeze([
-    'female',
-    'female_warm',
-    'female_bright',
-    'male',
-    'male_bright',
-    'male_deep',
-]);
-
-export const SUPPORTED_LANGUAGES = Object.freeze(['zh', 'ja', 'en']);
-export const ALL_PHONETICS_LANGUAGES = Object.freeze(['zh', 'ja', 'en', 'ipa']);
-export const MAX_SPEECH_DURATION_SEC = 600.0;
-export const MAX_SING_DURATION_SEC = 600.0;
-export const MAX_SYNTH_DURATION_SEC = 25.0;
-export const VOICE_PRINT_BASE_SR = 24000;
-export const VOICE_PRINT_RESIDUAL_LEN = 256;
-export const VOICE_PRINT_FIR_TAPS = 64;
-export const VOICE_PRINT_GCI_PHASE = 0.6;
-`;
+${SHARED_CONSTANTS_BLOCK}`;
 
   return `${headerBanner}\n\n${code}\n${syncRuntimeBlock}`;
+}
+
+function transformGlueToExternalWasmEsm(rawGlueJs, pkgVersion) {
+  let code = rawGlueJs;
+
+  // 1) Rewrite wasm-bindgen's default URL lookup in `__wbg_init` from `klatt_wasm_bg.wasm`
+  //    to `new URL('./klatt_lf_synth.wasm', import.meta.url)` so bundlers resolve it cleanly.
+  if (!DEFAULT_URL_LOOKUP_RE.test(code)) {
+    throw new Error('Could not locate wasm-bindgen default URL lookup in __wbg_init');
+  }
+  DEFAULT_URL_LOOKUP_RE.lastIndex = 0;
+  code = code.replace(
+    DEFAULT_URL_LOOKUP_RE,
+    "if (typeof module_or_path === 'undefined' || module_or_path === null) {\n        module_or_path = new URL('./klatt_lf_synth.wasm', import.meta.url);\n    }"
+  );
+
+  // 2) Cleanly accept direct URL | string | Response | ArrayBuffer | Uint8Array | WebAssembly.Module
+  //    as well as `{ module_or_path }` / `{ module }` without noisy wasm-bindgen deprecation warnings.
+  code = code.replace(
+    /if\s*\(\s*typeof\s+module_or_path\s*!==\s*'undefined'\s*\)\s*\{\s*if\s*\(\s*Object\.getPrototypeOf\(module_or_path\)\s*===\s*Object\.prototype\s*\)\s*\{\s*\(\{module_or_path\}\s*=\s*module_or_path\)\s*\}\s*else\s*\{\s*console\.warn\([^\r\n]+\s*\}\s*\}/g,
+    "if (typeof module_or_path !== 'undefined' && module_or_path !== null && Object.getPrototypeOf(module_or_path) === Object.prototype) {\n        module_or_path = module_or_path.module_or_path ?? module_or_path.module;\n    }"
+  );
+  code = code.replace(
+    /if\s*\(\s*typeof\s+module\s*!==\s*'undefined'\s*\)\s*\{\s*if\s*\(\s*Object\.getPrototypeOf\(module\)\s*===\s*Object\.prototype\s*\)\s*\{\s*\(\{module\}\s*=\s*module\)\s*\}\s*else\s*\{\s*console\.warn\([^\r\n]+\s*\}\s*\}/g,
+    "if (typeof module !== 'undefined' && module !== null && Object.getPrototypeOf(module) === Object.prototype) {\n        ({ module } = module);\n    }"
+  );
+
+  // 3) Guard every exported WASM binding function with `assertInitialized();`
+  //    so uninitialized calls fail fast with a clear actionable error message.
+  code = code.replace(
+    /export function ([A-Za-z0-9_]+)\(([^)]*)\)\s*\{/g,
+    (match, fnName, params) => {
+      if (
+        fnName === 'initSync' ||
+        fnName === 'init' ||
+        fnName === 'isInitialized' ||
+        fnName === 'ensureInit'
+      ) {
+        return match;
+      }
+      return `export function ${fnName}(${params}) {\n    assertInitialized();`;
+    }
+  );
+
+  const headerBanner = [
+    '/**',
+    ` * klatt-lf-synth v${pkgVersion} — External-WASM Zero-Base64 WebAssembly Entry Point (\`klatt-lf-synth/wasm\`)`,
+    ' *',
+    ' * Loads the standalone \`klatt_lf_synth.wasm\` binary via \`await init(...)\` (streaming fetch / URL / bytes)',
+    ' * or \`initSync({ module })\` with zero embedded Base64 payload in JS.',
+    ' */',
+  ].join('\n');
+
+  const externalRuntimeBlock = `
+function assertInitialized() {
+    if (wasm === undefined) {
+        throw new Error(
+            'klatt-lf-synth/wasm is not initialized. Call await init(...) or initSync(...) first.'
+        );
+    }
+}
+
+/**
+ * Return \`true\` if the external WebAssembly module has been initialized via \`init()\` or \`initSync()\`.
+ */
+export function isInitialized() {
+    return wasm !== undefined;
+}
+
+export { __wbg_init as init };
+${SHARED_CONSTANTS_BLOCK}`;
+
+  return `${headerBanner}\n\n${code}\n${externalRuntimeBlock}`;
 }
 
 function main() {
@@ -174,6 +281,7 @@ function main() {
   const env = buildEnv();
   const targetDir = env.CARGO_TARGET_DIR;
   const distDir = args.distDir;
+  const pkgVersion = readPackageVersion();
 
   console.log('[1/6] Building klatt-wasm (wasm32-unknown-unknown, profile=wasm-release)...');
   const cargoArgs = [
@@ -234,21 +342,32 @@ function main() {
       { stdio: 'inherit', env }
     );
 
-    console.log('[4/6] Emitting single-file synchronous ESM dist/index.js...');
+    console.log('[4/6] Emitting dist/index.js (Base64 sync ESM) & dist/wasm.js (external .wasm ESM)...');
     const optWasmBuf = readFileSync(optWasmPath);
     const wasmB64 = optWasmBuf.toString('base64');
     const rawGlueJs = readFileSync(bgJsPath, 'utf8');
-    const singleFileJs = transformGlueToSyncSingleFileEsm(rawGlueJs, wasmB64);
+
+    const singleFileJs = transformGlueToSyncSingleFileEsm(rawGlueJs, wasmB64, pkgVersion);
     const indexJsPath = path.join(distDir, 'index.js');
     writeFileSync(indexJsPath, singleFileJs, 'utf8');
 
-    console.log('[5/6] Emitting TypeScript declarations & /browser WebAudio runtime...');
+    const externalWasmJs = transformGlueToExternalWasmEsm(rawGlueJs, pkgVersion);
+    const wasmJsPath = path.join(distDir, 'wasm.js');
+    writeFileSync(wasmJsPath, externalWasmJs, 'utf8');
+
+    console.log('[5/6] Emitting TypeScript declarations & /browser + /browser-wasm WebAudio runtimes...');
     const dtsPath = path.join(distDir, 'index.d.ts');
+    const wasmDtsPath = path.join(distDir, 'wasm.d.ts');
     const browserJsPath = path.join(distDir, 'browser.js');
     const browserDtsPath = path.join(distDir, 'browser.d.ts');
+    const browserWasmJsPath = path.join(distDir, 'browser-wasm.js');
+    const browserWasmDtsPath = path.join(distDir, 'browser-wasm.d.ts');
     copyFileSync(SRC_DTS_PATH, dtsPath);
+    copyFileSync(SRC_WASM_DTS_PATH, wasmDtsPath);
     copyFileSync(SRC_BROWSER_JS_PATH, browserJsPath);
     copyFileSync(SRC_BROWSER_DTS_PATH, browserDtsPath);
+    copyFileSync(SRC_BROWSER_WASM_JS_PATH, browserWasmJsPath);
+    copyFileSync(SRC_BROWSER_WASM_DTS_PATH, browserWasmDtsPath);
 
     const rootReadme = path.join(REPO_ROOT, 'README.md');
     const rootLicense = path.join(REPO_ROOT, 'LICENSE');
@@ -266,7 +385,12 @@ function main() {
       const packStdout = execFileSync(
         'npm',
         ['pack', '--pack-destination', args.packDest],
-        { cwd: CRATE_DIR, env, encoding: 'utf8' }
+        {
+          cwd: CRATE_DIR,
+          env,
+          encoding: 'utf8',
+          shell: process.platform === 'win32',
+        }
       );
       const tgzName = packStdout
         .trim()
@@ -286,20 +410,34 @@ function main() {
     const jsBuf = Buffer.from(singleFileJs, 'utf8');
     const jsBytes = jsBuf.byteLength;
     const jsGzip = gzip9Size(jsBuf);
+    const wasmJsBuf = Buffer.from(externalWasmJs, 'utf8');
+    const wasmJsBytes = wasmJsBuf.byteLength;
+    const wasmJsGzip = gzip9Size(wasmJsBuf);
     const dtsBytes = statSync(dtsPath).size;
-    const browserJsBytes = statSync(browserJsPath).size;
+    const wasmDtsBytes = statSync(wasmDtsPath).size;
+    const browserJsBuf = readFileSync(browserJsPath);
+    const browserJsBytes = browserJsBuf.byteLength;
+    const browserJsGzip = gzip9Size(browserJsBuf);
     const browserDtsBytes = statSync(browserDtsPath).size;
+    const browserWasmJsBuf = readFileSync(browserWasmJsPath);
+    const browserWasmJsBytes = browserWasmJsBuf.byteLength;
+    const browserWasmJsGzip = gzip9Size(browserWasmJsBuf);
+    const browserWasmDtsBytes = statSync(browserWasmDtsPath).size;
 
-    console.log('\n=== klatt-lf-synth WASM Build Artifact Summary ===');
-    console.log(`  Raw cargo .wasm          : ${formatBytes(rawWasmBytes)}`);
-    console.log(`  wasm-bindgen _bg.wasm    : ${formatBytes(bgWasmBytes)}`);
-    console.log(`  wasm-opt -Oz .wasm       : ${formatBytes(optWasmBytes)} | gzip -9: ${formatBytes(optWasmGzip)}`);
-    console.log(`  Single-file dist/index.js: ${formatBytes(jsBytes)} | gzip -9: ${formatBytes(jsGzip)}`);
-    console.log(`  TypeScript dist/index.d.ts: ${formatBytes(dtsBytes)}`);
-    console.log(`  Browser dist/browser.js  : ${formatBytes(browserJsBytes)}`);
-    console.log(`  Browser dist/browser.d.ts: ${formatBytes(browserDtsBytes)}`);
+    console.log(`\n=== klatt-lf-synth v${pkgVersion} WASM Build Artifact Summary ===`);
+    console.log(`  Raw cargo .wasm               : ${formatBytes(rawWasmBytes)}`);
+    console.log(`  wasm-bindgen _bg.wasm         : ${formatBytes(bgWasmBytes)}`);
+    console.log(`  wasm-opt -Oz .wasm            : ${formatBytes(optWasmBytes)} | gzip -9: ${formatBytes(optWasmGzip)}`);
+    console.log(`  Single-file dist/index.js     : ${formatBytes(jsBytes)} | gzip -9: ${formatBytes(jsGzip)}`);
+    console.log(`  External-WASM dist/wasm.js    : ${formatBytes(wasmJsBytes)} | gzip -9: ${formatBytes(wasmJsGzip)}`);
+    console.log(`  TypeScript dist/index.d.ts    : ${formatBytes(dtsBytes)}`);
+    console.log(`  TypeScript dist/wasm.d.ts     : ${formatBytes(wasmDtsBytes)}`);
+    console.log(`  Browser dist/browser.js       : ${formatBytes(browserJsBytes)} | gzip -9: ${formatBytes(browserJsGzip)}`);
+    console.log(`  Browser dist/browser.d.ts     : ${formatBytes(browserDtsBytes)}`);
+    console.log(`  Browser-WASM dist/browser-wasm.js  : ${formatBytes(browserWasmJsBytes)} | gzip -9: ${formatBytes(browserWasmJsGzip)}`);
+    console.log(`  Browser-WASM dist/browser-wasm.d.ts: ${formatBytes(browserWasmDtsBytes)}`);
     if (tgzPath && existsSync(tgzPath)) {
-      console.log(`  npm tarball (.tgz)       : ${formatBytes(statSync(tgzPath).size)} -> ${tgzPath}`);
+      console.log(`  npm tarball (.tgz)            : ${formatBytes(statSync(tgzPath).size)} -> ${tgzPath}`);
     }
   } finally {
     rmSync(tmpBgDir, { recursive: true, force: true });

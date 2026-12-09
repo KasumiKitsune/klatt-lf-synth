@@ -1,5 +1,5 @@
 /**
- * klatt-lf-synth v0.7.0 — Complete TypeScript Declarations for the Single-File Synchronous WASM Package
+ * klatt-lf-synth v0.7.1 — Complete TypeScript Declarations for the Single-File Synchronous WASM Package
  */
 
 export type VoiceGender = 'female' | 'male';
@@ -923,6 +923,7 @@ export declare function registerJapaneseLexicon(
 export declare function clearJapaneseLexicon(): void;
 export declare function hasJapaneseLexicon(): boolean;
 export declare function initJapaneseDictionary(dictBytes: Uint8Array): void;
+export declare function loadJapaneseDictBytes(dictBytes: Uint8Array): void;
 export declare function clearJapaneseDict(): void;
 export declare function hasJapaneseDict(): boolean;
 export declare function isJpreprocessEnabled(): boolean;

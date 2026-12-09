@@ -380,7 +380,7 @@ struct WasmWavExtraOptions {
 // Package Metadata & Voice / Preset Queries
 // ---------------------------------------------------------------------------
 
-/// Return crate / package version (`"0.7.0"`).
+/// Return crate / package version (`"0.7.1"`).
 #[wasm_bindgen]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -756,8 +756,19 @@ pub fn has_japanese_lexicon() -> bool {
 /// Initialize the pure-Rust `jpreprocess` Japanese dictionary at runtime from a packed `KJPD` or POSIX `.tar` `Uint8Array`.
 #[wasm_bindgen(js_name = initJapaneseDictionary)]
 pub fn init_japanese_dictionary(dict_bytes: &Uint8Array) -> Result<(), JsValue> {
+    if !core_is_jpreprocess_enabled() {
+        return Err(js_err(
+            "klatt-wasm was built with the `ja-jpreprocess` feature disabled; rebuild with `--features ja-jpreprocess` to load a Japanese dictionary at runtime",
+        ));
+    }
     let raw = dict_bytes.to_vec();
     core_load_japanese_dict_bytes(&raw).map_err(js_err)
+}
+
+/// Alias of `initJapaneseDictionary(dictBytes)` matching `klatt_core::load_japanese_dict_bytes`.
+#[wasm_bindgen(js_name = loadJapaneseDictBytes)]
+pub fn load_japanese_dict_bytes(dict_bytes: &Uint8Array) -> Result<(), JsValue> {
+    init_japanese_dictionary(dict_bytes)
 }
 
 /// Clear any runtime-loaded `jpreprocess` Japanese dictionary.

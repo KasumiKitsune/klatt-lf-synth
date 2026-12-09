@@ -15,9 +15,16 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  ALL_PHONETICS_LANGUAGES,
   MAX_SING_DURATION_SEC,
   MAX_SPEECH_DURATION_SEC,
+  MAX_SYNTH_DURATION_SEC,
+  SUPPORTED_LANGUAGES,
   SUPPORTED_VOICES,
+  VOICE_PRINT_BASE_SR,
+  VOICE_PRINT_FIR_TAPS,
+  VOICE_PRINT_GCI_PHASE,
+  VOICE_PRINT_RESIDUAL_LEN,
   compileMultilingualUtterance,
   compileSinging,
   decodeWav,
@@ -32,6 +39,10 @@ import {
   groundTruthToTextGrid,
   groundTruthToTsv,
   hanziToPinyin,
+  hasJapaneseDict,
+  initJapaneseDictionary,
+  isJpreprocessEnabled,
+  loadJapaneseDictBytes,
   parseSingingDsl,
   sing,
   singToWav,
@@ -72,9 +83,28 @@ function assertValidWavHeader(wav, expectedSampleRate, expectedBitDepth = 16) {
 }
 
 test('synchronous zero-await metadata, voices, presets & phonetic utilities', () => {
-  assert.equal(version(), '0.7.0');
+  assert.equal(version(), '0.7.1');
   assert.equal(MAX_SPEECH_DURATION_SEC, 600.0);
   assert.equal(MAX_SING_DURATION_SEC, 600.0);
+  assert.equal(MAX_SYNTH_DURATION_SEC, 25.0);
+  assert.deepEqual([...SUPPORTED_LANGUAGES], ['zh', 'ja', 'en']);
+  assert.deepEqual([...ALL_PHONETICS_LANGUAGES], ['zh', 'ja', 'en', 'ipa']);
+  assert.equal(VOICE_PRINT_BASE_SR, 24000);
+  assert.equal(VOICE_PRINT_RESIDUAL_LEN, 256);
+  assert.equal(VOICE_PRINT_FIR_TAPS, 64);
+  assert.equal(VOICE_PRINT_GCI_PHASE, 0.6);
+
+  // B1: default WASM build has ja-jpreprocess feature OFF while keeping exports intact
+  assert.equal(isJpreprocessEnabled(), false);
+  assert.equal(hasJapaneseDict(), false);
+  assert.throws(
+    () => initJapaneseDictionary(new Uint8Array([1, 2, 3, 4])),
+    /ja-jpreprocess/i
+  );
+  assert.throws(
+    () => loadJapaneseDictBytes(new Uint8Array([1, 2, 3, 4])),
+    /ja-jpreprocess/i
+  );
 
   const voices = getSupportedVoices();
   assert.deepEqual(voices, [...SUPPORTED_VOICES]);
@@ -293,7 +323,7 @@ test('/browser async synthesis, WebAudio playback runtime & v0.5.x subpath expor
   const browserMod = await import('../dist/browser.js');
 
   // Re-exported core helpers
-  assert.equal(browserMod.version(), '0.7.0');
+  assert.equal(browserMod.version(), '0.7.1');
   assert.equal(typeof browserMod.synthesize, 'function');
   assert.equal(typeof browserMod.sing, 'function');
 
@@ -468,7 +498,10 @@ test('/browser async synthesis, WebAudio playback runtime & v0.5.x subpath expor
   assert.equal(pkgJson.publishConfig?.access, 'public');
   for (const subpath of [
     '.',
+    './wasm',
     './browser',
+    './browser-wasm',
+    './klatt_lf_synth.wasm',
     './dsp',
     './ipa',
     './singing',
@@ -480,8 +513,164 @@ test('/browser async synthesis, WebAudio playback runtime & v0.5.x subpath expor
   ]) {
     assert.ok(pkgJson.exports[subpath], `Missing exports entry for ${subpath}`);
   }
+  assert.equal(pkgJson.version, '0.7.1');
+  assert.equal(pkgJson.exports['./wasm'].default, './dist/wasm.js');
+  assert.equal(pkgJson.exports['./wasm'].types, './dist/wasm.d.ts');
   assert.equal(pkgJson.exports['./browser'].default, './dist/browser.js');
   assert.equal(pkgJson.exports['./browser'].types, './dist/browser.d.ts');
-  assert.ok(pkgJson.files.includes('dist/browser.js'));
-  assert.ok(pkgJson.files.includes('dist/browser.d.ts'));
+  assert.equal(pkgJson.exports['./browser-wasm'].default, './dist/browser-wasm.js');
+  assert.equal(pkgJson.exports['./browser-wasm'].types, './dist/browser-wasm.d.ts');
+  assert.equal(pkgJson.exports['./klatt_lf_synth.wasm'], './dist/klatt_lf_synth.wasm');
+  for (const fileEntry of [
+    'dist/index.js',
+    'dist/index.d.ts',
+    'dist/wasm.js',
+    'dist/wasm.d.ts',
+    'dist/klatt_lf_synth.wasm',
+    'dist/browser.js',
+    'dist/browser.d.ts',
+    'dist/browser-wasm.js',
+    'dist/browser-wasm.d.ts',
+  ]) {
+    assert.ok(pkgJson.files.includes(fileEntry), `Missing files entry: ${fileEntry}`);
+  }
+});
+
+test('/wasm external .wasm entry point: zero Base64, explicit init()/initSync() & parity with index.js', async () => {
+  const wasmJsPath = path.resolve(__dirname, '../dist/wasm.js');
+  const wasmBinPath = path.resolve(__dirname, '../dist/klatt_lf_synth.wasm');
+  const wasmJsSrc = readFileSync(wasmJsPath, 'utf8');
+
+  // Verify ZERO Base64 blob & small JS glue footprint (< 100 KiB)
+  assert.ok(
+    Buffer.byteLength(wasmJsSrc, 'utf8') < 100 * 1024,
+    `Expected dist/wasm.js < 100 KiB, got ${Buffer.byteLength(wasmJsSrc, 'utf8')} bytes`
+  );
+  assert.ok(!wasmJsSrc.includes('WASM_B64'), 'dist/wasm.js must not contain WASM_B64');
+  assert.ok(!wasmJsSrc.includes('decodeBase64'), 'dist/wasm.js must not contain decodeBase64');
+  assert.ok(
+    wasmJsSrc.includes("new URL('./klatt_lf_synth.wasm', import.meta.url)"),
+    'dist/wasm.js must resolve ./klatt_lf_synth.wasm via import.meta.url'
+  );
+
+  const wasmMod = await import('../dist/wasm.js');
+  assert.equal(wasmMod.isInitialized(), false);
+  assert.throws(
+    () => wasmMod.version(),
+    /klatt-lf-synth\/wasm is not initialized/
+  );
+  assert.throws(
+    () => wasmMod.speak('你好'),
+    /klatt-lf-synth\/wasm is not initialized/
+  );
+
+  // Shared constants are accessible even before init()
+  assert.deepEqual([...wasmMod.SUPPORTED_VOICES], [...SUPPORTED_VOICES]);
+  assert.deepEqual([...wasmMod.SUPPORTED_LANGUAGES], [...SUPPORTED_LANGUAGES]);
+  assert.deepEqual([...wasmMod.ALL_PHONETICS_LANGUAGES], [...ALL_PHONETICS_LANGUAGES]);
+  assert.equal(wasmMod.MAX_SPEECH_DURATION_SEC, MAX_SPEECH_DURATION_SEC);
+  assert.equal(wasmMod.MAX_SING_DURATION_SEC, MAX_SING_DURATION_SEC);
+  assert.equal(wasmMod.MAX_SYNTH_DURATION_SEC, MAX_SYNTH_DURATION_SEC);
+  assert.equal(wasmMod.VOICE_PRINT_BASE_SR, VOICE_PRINT_BASE_SR);
+  assert.equal(wasmMod.VOICE_PRINT_RESIDUAL_LEN, VOICE_PRINT_RESIDUAL_LEN);
+  assert.equal(wasmMod.VOICE_PRINT_FIR_TAPS, VOICE_PRINT_FIR_TAPS);
+  assert.equal(wasmMod.VOICE_PRINT_GCI_PHASE, VOICE_PRINT_GCI_PHASE);
+
+  // Initialize via raw bytes from disk
+  const wasmBytes = readFileSync(wasmBinPath);
+  await wasmMod.init(wasmBytes);
+  assert.equal(wasmMod.isInitialized(), true);
+  assert.equal(wasmMod.version(), version());
+  assert.equal(wasmMod.version(), '0.7.1');
+  assert.equal(wasmMod.isJpreprocessEnabled(), false);
+  assert.equal(wasmMod.hasJapaneseDict(), false);
+
+  // Exact bit-for-bit parity with dist/index.js on speech & singing
+  const refSpeech = speak('你好世界，Hello world!', { voice: 'female', sampleRate: 24000, seed: 42 });
+  const extSpeech = wasmMod.speak('你好世界，Hello world!', { voice: 'female', sampleRate: 24000, seed: 42 });
+  assert.ok(extSpeech.pcm instanceof Float32Array);
+  assert.equal(extSpeech.pcm.length, refSpeech.pcm.length);
+  assert.deepEqual(extSpeech.pcm, refSpeech.pcm);
+
+  const dsl = '@bpm 96 @lang en @style pop\nC4/1 Hello G4/1 world';
+  const refSing = sing(dsl, { voice: 'female', sampleRate: 24000, seed: 7 });
+  const extSing = wasmMod.sing(dsl, { voice: 'female', sampleRate: 24000, seed: 7 });
+  assert.ok(extSing.pcm instanceof Float32Array);
+  assert.equal(extSing.pcm.length, refSing.pcm.length);
+  assert.deepEqual(extSing.pcm, refSing.pcm);
+
+  // Also verify initSync({ module: bytes }) on a fresh ESM module instance
+  const freshWasmMod = await import('../dist/wasm.js?initSyncCheck=1');
+  assert.equal(freshWasmMod.isInitialized(), false);
+  freshWasmMod.initSync({ module: wasmBytes });
+  assert.equal(freshWasmMod.isInitialized(), true);
+  assert.equal(freshWasmMod.version(), '0.7.1');
+});
+
+test('/browser-wasm external-WASM WebAudio runtime & async schedulers without touching dist/index.js', async () => {
+  const browserWasmSrc = readFileSync(
+    path.resolve(__dirname, '../dist/browser-wasm.js'),
+    'utf8'
+  );
+  assert.ok(
+    browserWasmSrc.includes("from './wasm.js'"),
+    'dist/browser-wasm.js must import from ./wasm.js'
+  );
+  assert.ok(
+    !browserWasmSrc.includes('./index.js'),
+    'dist/browser-wasm.js must NEVER import ./index.js'
+  );
+
+  const browserWasmMod = await import('../dist/browser-wasm.js');
+  const wasmBinPath = path.resolve(__dirname, '../dist/klatt_lf_synth.wasm');
+  if (!browserWasmMod.isInitialized()) {
+    await browserWasmMod.init(readFileSync(wasmBinPath));
+  }
+  assert.equal(browserWasmMod.isInitialized(), true);
+  assert.equal(browserWasmMod.default, browserWasmMod.init);
+  assert.equal(browserWasmMod.version(), '0.7.1');
+
+  // Verify WebAudio exports exist & basic state controls work
+  assert.equal(typeof browserWasmMod.playPcm, 'function');
+  assert.equal(typeof browserWasmMod.stop, 'function');
+  assert.equal(typeof browserWasmMod.isPlaying, 'function');
+  assert.equal(typeof browserWasmMod.getPlayGeneration, 'function');
+  assert.equal(typeof browserWasmMod.activateAudioRuntime, 'function');
+  assert.equal(typeof browserWasmMod.disposeAudioRuntime, 'function');
+  assert.equal(typeof browserWasmMod.disposeAudio, 'function');
+  assert.equal(typeof browserWasmMod.synthesizeMultilingualAsync, 'function');
+  assert.equal(typeof browserWasmMod.synthesizeIpaAsync, 'function');
+  assert.equal(typeof browserWasmMod.singToWavAsync, 'function');
+  assert.equal(typeof browserWasmMod.singEnsembleAsync, 'function');
+  assert.equal(typeof browserWasmMod.singAutoDoubleTrackAsync, 'function');
+
+  browserWasmMod.activateAudioRuntime();
+  assert.equal(browserWasmMod.isPlaying(), false);
+  const genBefore = browserWasmMod.getPlayGeneration();
+  browserWasmMod.stop();
+  assert.equal(browserWasmMod.getPlayGeneration(), genBefore + 1);
+
+  // Verify async schedulers run cleanly through ./wasm.js
+  const speechAsync = await browserWasmMod.synthesizeAsync('你好世界', {
+    voice: 'female',
+    sampleRate: 24000,
+  });
+  assert.ok(speechAsync.pcm instanceof Float32Array);
+  assert.equal(speechAsync.meta.lang, 'zh');
+  assert.ok(computeRms(speechAsync.pcm) > 0.02);
+
+  const singAsyncRes = await browserWasmMod.singAsync(
+    '@bpm 96 @lang en @style pop\nC4/1 Hello G4/1 world',
+    { voice: 'female', sampleRate: 24000 }
+  );
+  assert.ok(singAsyncRes.pcm instanceof Float32Array);
+  assert.ok(computeRms(singAsyncRes.pcm) > 0.015);
+
+  const adtRes = await browserWasmMod.singAutoDoubleTrackAsync(
+    '@bpm 96 @lang en @style pop\nC4/1 Hello G4/1 world',
+    { voice: 'female', sampleRate: 24000 },
+    { copies: 1 }
+  );
+  assert.ok(adtRes.pcmLeft instanceof Float32Array);
+  assert.ok(adtRes.pcmRight instanceof Float32Array);
 });

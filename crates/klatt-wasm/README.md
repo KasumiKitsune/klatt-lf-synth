@@ -1,9 +1,9 @@
-# klatt-lf-synth (v0.7.0)
+# klatt-lf-synth (v0.7.1)
 
 **Zero-Dependency Physical Vocal-Tract Speech & Singing Synthesizer — Unified Pure-Rust Monorepo for Python (PyPI) & JavaScript/TypeScript (npm/WASM)**  
-**零第三方依赖物理声道语音与歌唱合成器 —— 纯 Rust 统一单仓驱动 Python 零拷贝原生扩展与 JS/TS 单文件同步 WebAssembly 包**
+**零第三方依赖物理声道语音与歌唱合成器 —— 纯 Rust 统一单仓驱动 Python 零拷贝原生扩展与 JS/TS 双轨交付 WebAssembly 包**
 
-[![Version](https://img.shields.io/badge/version-0.7.0-blue.svg)](./Cargo.toml)
+[![Version](https://img.shields.io/badge/version-0.7.1-blue.svg)](./Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![Python: 3.11+ abi3](https://img.shields.io/badge/Python-3.11%2B%20abi3-3776AB.svg)](./crates/klatt-py)
 [![JavaScript: Single-File Sync ESM](https://img.shields.io/badge/ESM-Zero--Dep%20Sync%20WASM-F7DF1E.svg)](./crates/klatt-wasm)
@@ -12,10 +12,12 @@
 
 ## English
 
-`klatt-lf-synth` v0.7.0 unifies the entire physical vocal-tract speech and singing synthesis stack into a **single zero-third-party-dependency Rust workspace (`klatt-core`)**, simultaneously targeting:
+`klatt-lf-synth` v0.7.1 unifies the entire physical vocal-tract speech and singing synthesis stack into a **single zero-third-party-dependency Rust workspace (`klatt-core`)**, simultaneously targeting:
 
 1. **Python (`pip install klatt-lf-synth` — `crates/klatt-py`)**: Prebuilt `abi3-py311` native Wheel with **zero `Requires-Dist` runtime dependencies**, **GIL-free multi-threaded synthesis**, and a **PEP 3118 zero-copy `AudioSamples` buffer** (`memoryview(res.pcm)` in the standard library and zero-copy `np.asarray(res.pcm)` in NumPy sharing the exact same memory address).
-2. **JavaScript / TypeScript (`npm install klatt-lf-synth` — `crates/klatt-wasm`)**: **Zero-dependency single-file synchronous ESM (`dist/index.js` + `dist/index.d.ts`)** with Base64-inlined `wasm-opt -Oz` WebAssembly and lazy `initSync()` initialization—no `await init()`, no bundler WASM plugins, and native `Float32Array` PCM + `Uint8Array` WAV outputs across Node.js, Browsers, Vite, Next.js, Deno, and Bun.
+2. **JavaScript / TypeScript (`npm install klatt-lf-synth` — `crates/klatt-wasm`)**: Dual-delivery zero-dependency ESM package offering BOTH:
+   - **Zero-await synchronous single-file ESM (`klatt-lf-synth` & `klatt-lf-synth/browser`)**: Base64-inlined `wasm-opt -Oz` WebAssembly with lazy `initSync()`—no `await init()`, no bundler WASM plugins, works out-of-the-box in Node.js, Browsers, Vite, Next.js, Deno, and Bun.
+   - **Zero-Base64 external-`.wasm` streaming ESM (`klatt-lf-synth/wasm`, `klatt-lf-synth/browser-wasm`, `klatt-lf-synth/klatt_lf_synth.wasm`)**: Loads the standalone `.wasm` binary via `await init()` / `WebAssembly.instantiateStreaming` (or `initSync({ module })`) so web bundles never inline Base64 payloads in JS.
 
 Unlike black-box neural TTS/SVS models whose frame alignments must be estimated post-hoc, `klatt-lf-synth` compiles every spoken utterance or musical vocal score into explicit biomechanical control knots (`SynthesisPlan`) and **gapless millisecond-accurate `GroundTruth` timelines** (`0 .. duration`) before rendering audio through a `4x`-oversampled Fant LF glottal source, GCI-locked mucosal contact harmonics, 64-tap minimum-phase cavity FIR (`VoicePrint`), and normal-form complex-pole Klatt cascade/parallel vocal tract. Every synthesis call exports directly to **`Float32` PCM**, **16/32-bit RIFF `.wav`**, **Praat `.TextGrid`**, and **Audacity/alignment `.tsv`**.
 
@@ -73,7 +75,7 @@ Unlike black-box neural TTS/SVS models whose frame alignments must be estimated 
 | `crates/klatt-singing` | Multilingual (`zh` / `ja` / `en` / `ipa`) physical Singing Voice Synthesis: Slash-DSL, Jianpu (`@key`), MML, JSON `VocalScore`, and SMF MIDI (`import_midi_vocal`) parsers; 8 vocal styles (`pop`, `ballad`, `classical`, `anime`, `opera`, `breathy_ballad`, `rock_belt`, `choir`); continuous `VocalAutomation` lanes & `TempoCurve::Linear` `@rit`/`@accel`; inline pitch ornaments (`[shakuri]`, `[kobushi]`, `[falloff]`, `[doit]`, `(F4)G4/1`, `E4-30c/1`); stereo `sing_ensemble` & `sing_auto_double_track`; enhanced `.lrc` & `.ass` karaoke export; 11 public-domain presets. |
 | `crates/klatt-core` | Unified facade combining automatic language detection, cross-language + inline `/IPA/` code-switching trajectory stitching, speaker `VoicePrint` adaptation, and one-call speech/IPA/singing synthesis. |
 | `crates/klatt-py` | PyO3 `abi3-py311` Python extension exposing `AudioSamples` (PEP 3118 zero-copy buffer), `speak`, `sing`, `extract_voice_print`, and complete `.pyi` type stubs with zero external Python dependencies. |
-| `crates/klatt-wasm` | `wasm-bindgen` + Binaryen `wasm-opt -Oz` single-file synchronous ESM npm package (`dist/index.js` + `dist/index.d.ts`). |
+| `crates/klatt-wasm` | `wasm-bindgen` + Binaryen `wasm-opt -Oz` dual-delivery ESM npm package (`dist/index.js` single-file sync + `dist/wasm.js` / `dist/browser-wasm.js` + standalone `dist/klatt_lf_synth.wasm`). |
 
 ### Quick Start — Python (`klatt-lf-synth`)
 
@@ -186,7 +188,25 @@ const cloned = speak('Cloned speaker vocal tract and mucosal residual.', {
 });
 ```
 
-### Singing Score DSL Quick Reference & AI Cheat Sheet (v0.7.0)
+#### Dual-Delivery External `.wasm` Subpath (Zero Base64 in JS Bundles)
+
+For web apps (Vite, Webpack, Rollup, Cloudflare Workers) that prefer streaming `WebAssembly.instantiateStreaming` over an inlined Base64 bundle, import from `klatt-lf-synth/wasm` or `klatt-lf-synth/browser-wasm`:
+
+```ts
+import { init, speak } from 'klatt-lf-synth/wasm';
+// Or with WebAudio playback & async schedulers (never pulls Base64 dist/index.js):
+// import { init, synthesizeAsync, playPcm } from 'klatt-lf-synth/browser-wasm';
+
+// Browser / Vite (auto-resolves ./klatt_lf_synth.wasm via import.meta.url):
+await init();
+// Or pass an explicit URL / Response / Uint8Array / WebAssembly.Module:
+// import wasmUrl from 'klatt-lf-synth/klatt_lf_synth.wasm?url';
+// await init(wasmUrl);
+
+const res = speak('Streaming external WASM synthesis.', { voice: 'female', sampleRate: 24000 });
+```
+
+### Singing Score DSL Quick Reference & AI Cheat Sheet (v0.7.1)
 
 | Directive / Token | Example | Description |
 | :--- | :--- | :--- |
@@ -210,7 +230,7 @@ const cloned = speak('Cloned speaker vocal tract and mucosal residual.', {
 | **`tension`** (`SingingNote` / `VocalAutomation` / `[tension=...]`) | `[-1.0, +1.0]` | **`> 0`** (e.g. `+0.16..+0.30` for `rock_belt`) | **`< 0`** (e.g. `-0.18` for `breathy_ballad`) | Combine with `growl` (`0.15..0.35`) for musical rock grit without tearing. |
 | **`rd_bias`** (`VocalScore` / `SingOptions`) | global LF `Rd` offset | **`< 0`** (e.g. `-0.02` bright belt) | **`> 0`** (e.g. `+0.04..+0.05` intimate ballad) | Keep within **`[-0.03, +0.05]`**; values `< -0.10` risk metallic squeezing. |
 
-#### v0.7.0 Power Features Copy-Paste Cheat Sheet (Python & Rust)
+#### v0.7.1 Power Features Copy-Paste Cheat Sheet (Python & Rust)
 
 ```python
 import klatt_lf_synth as klatt
@@ -287,10 +307,12 @@ npm test        # runs node --test ./test/*.test.mjs
 
 ## 中文说明
 
-`klatt-lf-synth` v0.7.0 将完整的物理声道语音与歌唱合成技术栈统一重构为**单一零第三方依赖的纯 Rust 工作区（`klatt-core`）**，一套核心代码同时编译交付两大生态：
+`klatt-lf-synth` v0.7.1 将完整的物理声道语音与歌唱合成技术栈统一重构为**单一零第三方依赖的纯 Rust 工作区（`klatt-core`）**，一套核心代码同时编译交付两大生态：
 
 1. **Python 原生包（`pip install klatt-lf-synth` —— `crates/klatt-py`）**：基于 PyO3 `abi3-py311` 构建的**零外部依赖（零 `Requires-Dist`）**预编译 Wheel，内置 **PEP 3118 零拷贝 `AudioSamples` 缓冲协议**（标准库 `memoryview(res.pcm)` 即开即用，安装 NumPy 时 `np.asarray(res.pcm)` 直接零拷贝共享同一块 Rust 内存地址），并在合成期间完全释放 GIL 支持 Python 多线程真并发渲染。
-2. **JavaScript / TypeScript 单文件包（`npm install klatt-lf-synth` —— `crates/klatt-wasm`）**：基于 `wasm-bindgen` + Binaryen `wasm-opt -Oz` 瘦身并将 `.wasm` Base64 内联封装的**零依赖单文件同步 ESM（`dist/index.js` + `dist/index.d.ts`）**。内部通过懒加载 `ensureInit()` 自动执行 `initSync()`，在 Node.js、浏览器、Vite、Next.js、Deno 与 Bun 中**无需任何 `await init()`、无需任何打包器 WASM 插件**，一行 `import { speak, sing } from 'klatt-lf-synth'` 即可同步返回原生 `Float32Array` 波形与 `Uint8Array` WAV 字节流。
+2. **JavaScript / TypeScript 双轨包（`npm install klatt-lf-synth` —— `crates/klatt-wasm`）**：基于 `wasm-bindgen` + Binaryen `wasm-opt -Oz` 瘦身，同时提供两条零依赖 ESM 入口：
+   - **单文件同步入口（`klatt-lf-synth` / `klatt-lf-synth/browser`）**：Base64 内联 + 懒加载 `initSync()`，在 Node.js、浏览器、Vite、Next.js、Deno 与 Bun 中**无需 `await init()`、无需打包器 WASM 插件**，开箱即用。
+   - **独立 `.wasm` 流式入口（`klatt-lf-synth/wasm` / `klatt-lf-synth/browser-wasm` / `klatt-lf-synth/klatt_lf_synth.wasm`）**：JS 体积仅数 KB、零 Base64 内联，通过 `await init()` 走 `WebAssembly.instantiateStreaming` 按需流式加载独立 `.wasm`，适合极简前端首屏与生产构建。
 
 与需要事后对齐的黑盒神经网络 TTS/SVS 不同，`klatt-lf-synth` 先将输入文本或乐谱确定性地编译为显式声学控制结（`SynthesisPlan`）与**零间隙毫秒级真值标注（`GroundTruth`）**，再经由 `4x` 过采样 Fant LF 声门源、GCI 相位锁定黏膜接触谐波、64 阶最小相位腔体微共振 FIR（`VoicePrint`）与正规形复极点 Klatt 级联/并联声道渲染出高保真波形，一键导出 **`Float32` PCM**、**16/32-bit `.wav`**、**Praat `.TextGrid`** 与 **`.tsv`**。
 
@@ -307,7 +329,7 @@ npm test        # runs node --test ./test/*.test.mjs
 | `crates/klatt-singing` | 中/日/英/通用 IPA 物理歌唱合成引擎：支持斜杠谱、简谱（`@key`）、MML、JSON `VocalScore` 与 SMF MIDI（`import_midi_vocal`）；8 种唱法（`pop`/`ballad`/`classical`/`anime`/`opera`/`breathy_ballad`/`rock_belt`/`choir`）；连续自动化通道 `VocalAutomation` 与线性渐慢/渐快 `@rit`/`@accel`；行内装饰音（`[shakuri]`/`[kobushi]`/`[falloff]`/`[doit]`/`(F4)G4/1`/`E4-30c/1`）；立体声 `sing_ensemble` 与 `sing_auto_double_track`；增强 `.lrc`/`.ass` 卡拉 OK 字幕导出；内置 11 首公有领域三语曲谱预设。 |
 | `crates/klatt-core` | 统一多语种门面：五级零回归语种检测、中英日+`/IPA/` 行内混排连续声道拼接、`VoicePrint` 自动声部适配，以及 `speak` / `synthesize_ipa` / `sing` 一站式入口。 |
 | `crates/klatt-py` | PyO3 `abi3-py311` 零依赖 Python 扩展包（含 PEP 3118 零拷贝 `AudioSamples`、GIL 释放并发合成与完整 `.pyi` 类型提示）。 |
-| `crates/klatt-wasm` | `wasm-bindgen` + `wasm-opt -Oz` Base64 内联单文件同步 ESM 包（`dist/index.js` + `dist/index.d.ts`）。 |
+| `crates/klatt-wasm` | `wasm-bindgen` + `wasm-opt -Oz` 双轨 ESM 包（`dist/index.js` Base64 同步单文件 + `dist/wasm.js` / `dist/browser-wasm.js` + 独立 `dist/klatt_lf_synth.wasm`）。 |
 
 ### Python 快速上手（零外部依赖 + NumPy 零拷贝）
 
@@ -388,6 +410,16 @@ const vocal = sing(molihuaPreset.dsl, { sampleRate: 24000 });
 // 5) 实时声学反演 extractVoicePrint 闭环复刻音色
 const vp = extractVoicePrint(speech.pcm, speech.sampleRate);
 const cloned = speak('零拼接断层的同一物理声道音色迁移。', { voicePrint: vp });
+```
+
+若希望浏览器前端按需流式编译独立 `.wasm` 且绝不打包 Base64 JS，可直接改用 `klatt-lf-synth/wasm` 或 `klatt-lf-synth/browser-wasm`：
+
+```ts
+import { init, synthesizeAsync, playPcm } from 'klatt-lf-synth/browser-wasm';
+
+await init(); // 默认解析同级 ./klatt_lf_synth.wasm，也可传入自定义 URL / Response / Uint8Array
+const res = await synthesizeAsync('独立 WASM 流式加载，零 Base64 开销。', { voice: 'female' });
+await playPcm(res.pcm, res.sampleRate);
 ```
 
 ### 源码构建与验证命令

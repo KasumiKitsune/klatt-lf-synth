@@ -1107,7 +1107,7 @@ dependencies = [
 
 [[package]]
 name = "klatt-core"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "klatt-dsp",
  "klatt-english",
@@ -1122,7 +1122,7 @@ dependencies = [
 
 [[package]]
 name = "klatt-dsp"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "klatt-types",
  "serde",
@@ -1131,7 +1131,7 @@ dependencies = [
 
 [[package]]
 name = "klatt-english"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "cmudict-fast",
  "klatt-types",
@@ -1141,7 +1141,7 @@ dependencies = [
 
 [[package]]
 name = "klatt-ipa"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "klatt-types",
  "serde",
@@ -1150,7 +1150,7 @@ dependencies = [
 
 [[package]]
 name = "klatt-japanese"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "jpreprocess",
  "jpreprocess-core",
@@ -1165,7 +1165,7 @@ dependencies = [
 
 [[package]]
 name = "klatt-mandarin"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "jieba-rs",
  "klatt-types",
@@ -1175,7 +1175,7 @@ dependencies = [
 
 [[package]]
 name = "klatt-py"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "klatt-core",
  "klatt-types",
@@ -1186,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "klatt-singing"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "klatt-dsp",
  "klatt-english",
@@ -1200,14 +1200,14 @@ dependencies = [
 
 [[package]]
 name = "klatt-types"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "klatt-wasm"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "js-sys",
  "klatt-core",

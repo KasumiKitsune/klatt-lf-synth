@@ -1,6 +1,6 @@
 {
   "name": "klatt-lf-synth",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Zero-dependency physical vocal-tract speech & singing synthesizer powered by a unified Rust + WebAssembly core (4x-oversampled Fant LF glottal source, normal-form Klatt vocal tract, Universal Tonal IPA, and SVS).",
   "author": "KasumiKitsune & T·Grid Contributors",
   "license": "MIT",
@@ -26,10 +26,19 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./wasm": {
+      "types": "./dist/wasm.d.ts",
+      "default": "./dist/wasm.js"
+    },
     "./browser": {
       "types": "./dist/browser.d.ts",
       "default": "./dist/browser.js"
     },
+    "./browser-wasm": {
+      "types": "./dist/browser-wasm.d.ts",
+      "default": "./dist/browser-wasm.js"
+    },
+    "./klatt_lf_synth.wasm": "./dist/klatt_lf_synth.wasm",
     "./dsp": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
@@ -63,8 +72,13 @@
   "files": [
     "dist/index.js",
     "dist/index.d.ts",
+    "dist/wasm.js",
+    "dist/wasm.d.ts",
+    "dist/klatt_lf_synth.wasm",
     "dist/browser.js",
     "dist/browser.d.ts",
+    "dist/browser-wasm.js",
+    "dist/browser-wasm.d.ts",
     "README.md",
     "LICENSE"
   ],
