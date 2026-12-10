@@ -1,14 +1,32 @@
-# klatt-lf-synth (v0.7.1)
+<div align="center">
 
-**Zero-Dependency Physical Vocal-Tract Speech & Singing Synthesizer — Unified Pure-Rust Monorepo for Python (PyPI) & JavaScript/TypeScript (npm/WASM)**  
-**零第三方依赖物理声道语音与歌唱合成器 —— 纯 Rust 统一单仓驱动 Python 零拷贝原生扩展与 JS/TS 双轨交付 WebAssembly 包**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/logo-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="./assets/logo.png" />
+  <img alt="klatt-lf-synth logo" src="./assets/logo.png" width="210" />
+</picture>
 
-[![Version](https://img.shields.io/badge/version-0.7.1-blue.svg)](./Cargo.toml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![Python: 3.11+ abi3](https://img.shields.io/badge/Python-3.11%2B%20abi3-3776AB.svg)](./crates/klatt-py)
-[![JavaScript: Single-File Sync ESM](https://img.shields.io/badge/ESM-Zero--Dep%20Sync%20WASM-F7DF1E.svg)](./crates/klatt-wasm)
+# klatt-lf-synth
 
-[English](#english) | [中文说明](#中文说明)
+**Zero-Dependency Physical Vocal-Tract Speech & Singing Synthesizer**  
+Unified Pure-Rust Monorepo for Python (PyPI) & JavaScript/TypeScript (npm / WASM)
+
+<sub>零第三方依赖物理声道语音与歌唱合成器 —— 纯 Rust 统一单仓驱动 Python 零拷贝原生扩展与 JS/TS 双轨交付 WebAssembly 包</sub>
+
+<br />
+
+[![Version](https://img.shields.io/badge/version-0.7.1-00d4ee?style=flat-square&labelColor=121a24)](./Cargo.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-ff6b1a?style=flat-square&labelColor=121a24)](./LICENSE)
+[![Python: 3.11+ abi3](https://img.shields.io/badge/Python-3.11%2B%20abi3-3776AB?style=flat-square&labelColor=121a24&logo=python&logoColor=white)](./crates/klatt-py)
+[![JavaScript: Single-File Sync ESM](https://img.shields.io/badge/WASM-Zero--Dep%20Sync%20ESM-F7DF1E?style=flat-square&labelColor=121a24&logo=webassembly&logoColor=white)](./crates/klatt-wasm)
+
+<p>
+  <a href="#english"><strong>English</strong></a>
+  &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="#中文说明"><strong>中文说明</strong></a>
+</p>
+
+</div>
 
 ## English
 
