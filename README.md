@@ -1,9 +1,9 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./assets/logo-dark.png" />
-  <source media="(prefers-color-scheme: light)" srcset="./assets/logo.png" />
-  <img alt="klatt-lf-synth logo" src="./assets/logo.png" width="210" />
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/logo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="./assets/logo.svg" />
+  <img alt="klatt-lf-synth logo" src="./assets/logo.svg" width="210" />
 </picture>
 
 # klatt-lf-synth

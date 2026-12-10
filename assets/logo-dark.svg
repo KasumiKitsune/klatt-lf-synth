@@ -1,0 +1,239 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 768" width="768" height="768">
+  <defs>
+    <linearGradient id="hairGrey" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#2B394A"/>
+      <stop offset="100%" stop-color="#222E3D"/>
+    </linearGradient>
+    <linearGradient id="accentCyan" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1ECBE7"/>
+      <stop offset="100%" stop-color="#14BFE0"/>
+    </linearGradient>
+    <linearGradient id="accentOrange" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF720A"/>
+      <stop offset="100%" stop-color="#F26305"/>
+    </linearGradient>
+  </defs>
+
+  <!-- ==================== LAYER 1: OFFSET COLOR FILLS (CLEAN EDGES, NO FRINGE) ==================== -->
+
+  <!-- Left fox ear orange fill (slightly offset right/down, rounded peak) -->
+  <path d="M 262 114
+           C 264 106, 270 106, 276 111
+           C 296 128, 320 150, 342 174
+           C 318 184, 292 198, 268 214
+           C 256 180, 255 144, 262 114 Z"
+        fill="url(#accentOrange)"/>
+
+  <!-- Dark slate hair, right ear, and lower flowing ribbon fill (true transparent inner loop via evenodd) -->
+  <path fill-rule="evenodd"
+        d="M 422 85
+           C 448 118, 474 166, 486 212
+           C 518 240, 536 286, 538 352
+           C 539 392, 544 426, 560 472
+           C 578 524, 586 566, 574 606
+           C 558 652, 514 676, 456 673
+           C 482 652, 500 626, 502 590
+           C 504 566, 496 544, 484 528
+           C 499 544, 499 570, 476 590
+           C 444 614, 386 632, 342 662
+           C 308 686, 292 710, 284 736
+           C 268 700, 268 650, 292 606
+           C 314 566, 356 534, 392 508
+           C 416 482, 428 450, 434 414
+           C 412 414, 386 410, 368 408
+           C 374 432, 368 468, 348 498
+           C 354 470, 354 446, 350 434
+           C 344 446, 336 454, 332 458
+           C 344 434, 352 406, 354 374
+           C 338 358, 312 340, 292 316
+           C 282 300, 276 286, 274 274
+           C 266 306, 266 344, 276 376
+           C 256 364, 238 342, 224 310
+           C 220 264, 244 222, 286 198
+           C 314 182, 346 178, 376 196
+           C 386 154, 402 112, 422 85 Z
+           M 326 592
+           C 352 558, 402 522, 446 516
+           C 472 513, 482 528, 474 548
+           C 462 572, 412 592, 366 614
+           C 340 626, 324 636, 314 646
+           C 316 624, 320 606, 326 592 Z"
+        fill="url(#hairGrey)"/>
+
+  <!-- Cyan under-hair accent fill on the right side (clean edges, no fringe) -->
+  <path d="M 520 398
+           C 536 430, 560 472, 566 508
+           C 572 544, 548 584, 510 594
+           C 492 599, 476 600, 472 596
+           C 488 576, 498 556, 494 536
+           C 488 512, 464 504, 444 476
+           L 476 476
+           C 494 476, 502 440, 520 398 Z"
+        fill="url(#accentCyan)"/>
+
+  <!-- Headphone headband & slider orange fill (offset right/down) -->
+  <path d="M 306 178
+           C 344 162, 396 178, 424 220
+           C 436 238, 444 256, 448 274
+           L 436 278
+           L 444 322
+           L 416 324
+           L 408 282
+           L 398 284
+           C 386 244, 366 208, 332 192
+           C 320 186, 312 182, 306 178 Z"
+        fill="url(#accentOrange)"/>
+
+  <!-- Headphone earcup outer orange offset circle -->
+  <circle cx="434" cy="367" r="56" fill="url(#accentOrange)"/>
+
+  <!-- Headphone inner speaker dome orange fill -->
+  <path d="M 404 316 L 433 315 A 33 33 0 1 1 404 316 Z" fill="url(#accentOrange)"/>
+
+  <!-- ==================== LAYER 2: CYAN OFFSET SOUND WAVES ==================== -->
+
+  <!-- Left sound wave (cyan shadow offset by +13, +11) -->
+  <path d="M 43 476
+           L 77 476
+           C 88 476, 94 443, 106 443
+           C 118 443, 122 522, 134 522
+           C 146 522, 152 376, 165 376
+           C 178 376, 183 578, 196 578
+           C 209 578, 212 476, 224 476
+           L 251 476"
+        fill="none" stroke="url(#accentCyan)" stroke-width="12.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Right sound wave (cyan shadow offset by +13, +13) -->
+  <path d="M 450 478
+           L 482 478
+           C 493 478, 498 437, 510 437
+           C 522 437, 526 530, 538 530
+           C 550 530, 558 359, 571 359
+           C 584 359, 593 553, 606 553
+           C 619 553, 623 432, 635 432
+           C 647 432, 651 501, 663 501
+           C 674 501, 678 478, 690 478
+           L 734 478"
+        fill="none" stroke="url(#accentCyan)" stroke-width="12.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- ==================== LAYER 3: COOL-WHITE LINE ART (DARK MODE) ==================== -->
+  <g fill="none" stroke="#F1F5F9" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+
+    <!-- Left sound wave -->
+    <path d="M 30 465
+             L 64 465
+             C 75 465, 81 432, 93 432
+             C 105 432, 109 511, 121 511
+             C 133 511, 139 365, 152 365
+             C 165 365, 170 567, 183 567
+             C 196 567, 199 465, 211 465
+             L 244 465"/>
+
+    <!-- Right sound wave -->
+    <path d="M 436 465
+             L 468 465
+             C 479 465, 484 424, 496 424
+             C 508 424, 512 517, 524 517
+             C 536 517, 544 346, 557 346
+             C 570 346, 579 540, 592 540
+             C 605 540, 609 419, 621 419
+             C 633 419, 637 488, 649 488
+             C 660 488, 664 465, 676 465
+             L 721 465"/>
+
+    <!-- Left fox ear -->
+    <path d="M 248 200
+             C 235 162, 234 124, 243 100
+             C 268 120, 294 142, 314 162"/>
+
+    <!-- Right fox ear outer silhouette -->
+    <path d="M 362 162
+             C 371 124, 385 92, 400 73
+             C 424 104, 450 150, 464 198
+             C 470 220, 471 238, 467 254"/>
+
+    <!-- Right fox ear inner fold -->
+    <path d="M 402 114
+             C 416 146, 424 184, 421 218"/>
+
+    <!-- Outer forehead / crown curve -->
+    <path d="M 212 352
+             C 192 310, 198 252, 232 214
+             C 258 186, 290 174, 318 178"/>
+
+    <!-- Left bang outer cheek curve -->
+    <path d="M 221 295
+             C 223 324, 238 348, 259 362
+             C 250 326, 252 288, 264 256
+             C 276 294, 304 334, 341 352"/>
+
+    <!-- Side hair lock & ear-front strand -->
+    <path d="M 315 252
+             C 334 294, 344 336, 342 380
+             C 340 404, 333 426, 323 440
+             C 338 434, 352 424, 362 410
+             C 365 446, 358 488, 342 524"/>
+
+    <!-- Face profile: brow, nose, lips, chin, jaw, front neck -->
+    <path d="M 237 352
+             C 240 368, 234 382, 217 398
+             C 213 401, 214 405, 218 409
+             C 224 414, 231 419, 232 426
+             C 232 431, 235 436, 240 441
+             C 244 446, 246 452, 250 458
+             C 256 468, 260 478, 266 484
+             C 276 492, 296 486, 318 478
+             C 334 484, 344 504, 338 532
+             C 331 558, 320 582, 309 601"/>
+
+    <!-- Back of neck curve from bottom of headphone -->
+    <path d="M 415 411
+             C 406 458, 378 500, 340 526"/>
+
+    <!-- Lower flowing ribbon / collar S-loop -->
+    <path d="M 340 526
+             C 288 558, 254 606, 253 662
+             C 252 686, 258 706, 265 720
+             C 278 676, 314 642, 366 614
+             C 414 590, 464 570, 476 546
+             C 484 528, 472 511, 444 514
+             C 398 519, 348 556, 309 601"/>
+
+    <!-- Long flowing back hair on the right -->
+    <path d="M 465 198
+             C 502 226, 519 272, 520 338
+             C 521 384, 524 416, 540 462
+             C 556 508, 566 544, 558 578
+             C 546 624, 506 650, 452 652"/>
+
+    <!-- Headphone headband -->
+    <path d="M 289 178
+             C 326 148, 374 156, 404 196
+             C 418 214, 426 236, 429 258
+             L 389 267
+             C 380 232, 360 200, 332 184
+             C 316 176, 302 175, 289 178 Z"/>
+
+    <!-- Headphone slider arm & inner dome -->
+    <path d="M 398 265
+             L 404 316
+             A 33 33 0 1 0 433 315
+             L 424 259"/>
+
+    <!-- Headphone outer earcup ring (broken at top where slider attaches) -->
+    <path d="M 397 301
+             A 56 56 0 1 0 436 300"/>
+  </g>
+
+  <!-- ==================== LAYER 4: FOREGROUND COLOR ACCENTS ==================== -->
+
+  <!-- Cyan hairpin on bangs -->
+  <line x1="282" y1="306" x2="337" y2="279"
+        stroke="url(#accentCyan)" stroke-width="11.5" stroke-linecap="round"/>
+
+  <!-- Two orange ear piercings on the right ear -->
+  <line x1="431" y1="141" x2="452" y2="132"
+        stroke="url(#accentOrange)" stroke-width="11.5" stroke-linecap="round"/>
+  <line x1="439" y1="163" x2="462" y2="154"
+        stroke="url(#accentOrange)" stroke-width="11.5" stroke-linecap="round"/>
+</svg>

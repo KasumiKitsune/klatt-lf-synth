@@ -373,8 +373,8 @@ function main() {
     const rootLicense = path.join(REPO_ROOT, 'LICENSE');
     if (existsSync(rootReadme)) {
       const npmReadmeRewrites = [
-        ['./assets/logo-dark.png', 'https://raw.githubusercontent.com/KasumiKitsune/klatt-lf-synth/main/assets/logo-dark.png'],
-        ['./assets/logo.png', 'https://raw.githubusercontent.com/KasumiKitsune/klatt-lf-synth/main/assets/logo.png'],
+        ['./assets/logo-dark.svg', 'https://raw.githubusercontent.com/KasumiKitsune/klatt-lf-synth/main/assets/logo-dark.svg'],
+        ['./assets/logo.svg', 'https://raw.githubusercontent.com/KasumiKitsune/klatt-lf-synth/main/assets/logo.svg'],
         ['./Cargo.toml', 'https://github.com/KasumiKitsune/klatt-lf-synth/blob/main/Cargo.toml'],
         ['./LICENSE', 'https://github.com/KasumiKitsune/klatt-lf-synth/blob/main/LICENSE'],
         ['./crates/klatt-py', 'https://github.com/KasumiKitsune/klatt-lf-synth/tree/main/crates/klatt-py'],
