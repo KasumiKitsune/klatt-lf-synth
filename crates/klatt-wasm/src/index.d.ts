@@ -1,5 +1,5 @@
 /**
- * klatt-lf-synth v0.7.1 — Complete TypeScript Declarations for the Single-File Synchronous WASM Package
+ * klatt-lf-synth v0.7.2 — Complete TypeScript Declarations for the Single-File Synchronous WASM Package
  */
 
 export type VoiceGender = 'female' | 'male';

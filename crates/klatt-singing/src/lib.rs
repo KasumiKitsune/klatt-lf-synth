@@ -78,8 +78,9 @@ pub use pitch_parser::{
     parse_pitch_to_midi, parse_singing_dsl,
 };
 pub use presets::{
-    get_singing_preset_by_id, get_singing_presets, singing_presets, ENGLISH_SINGING_PRESETS,
-    JAPANESE_SINGING_PRESETS, MANDARIN_SINGING_PRESETS, SINGING_PRESETS, SINGING_PRESET_GROUPS,
+    get_singing_preset_by_id, get_singing_presets, singing_presets, CANTONESE_SINGING_PRESETS,
+    ENGLISH_SINGING_PRESETS, JAPANESE_SINGING_PRESETS, MANDARIN_SINGING_PRESETS, SINGING_PRESETS,
+    SINGING_PRESET_GROUPS,
 };
 pub use types::{
     AutoDoubleTrackOptions, AutomationInterp, AutomationLane, AutomationPoint, ChoirPart,

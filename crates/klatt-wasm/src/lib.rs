@@ -380,7 +380,7 @@ struct WasmWavExtraOptions {
 // Package Metadata & Voice / Preset Queries
 // ---------------------------------------------------------------------------
 
-/// Return crate / package version (`"0.7.1"`).
+/// Return crate / package version (`"0.7.2"`).
 #[wasm_bindgen]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -453,7 +453,7 @@ pub fn extract_preset_display_sub(item: JsValue, lang: Option<String>) -> Result
     Ok(core_extract_preset_display_sub(&obj, lang.as_deref()))
 }
 
-/// Retrieve curated public-domain singing score presets (`'zh' | 'ja' | 'en' | 'all'`).
+/// Retrieve curated public-domain singing score presets (`'zh' | 'ja' | 'en' | 'yue' | 'ipa' | 'all'`).
 #[wasm_bindgen(js_name = getSingingPresets)]
 pub fn get_singing_presets(lang: Option<String>) -> Result<JsValue, JsValue> {
     let items = core_get_singing_presets(lang.as_deref());
@@ -469,7 +469,7 @@ pub fn get_singing_preset_by_id(id: &str) -> Result<JsValue, JsValue> {
     }
 }
 
-/// Retrieve grouped trilingual singing presets (`SINGING_PRESET_GROUPS`).
+/// Retrieve grouped multilingual singing presets (`SINGING_PRESET_GROUPS`).
 #[wasm_bindgen(js_name = getSingingPresetGroups)]
 pub fn get_singing_preset_groups() -> Result<JsValue, JsValue> {
     to_js(core_singing_presets())

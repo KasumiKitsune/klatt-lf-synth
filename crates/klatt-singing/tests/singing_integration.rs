@@ -279,18 +279,18 @@ fn test_mandarin_singing_pcenter_melisma_erhua_and_ornamental_tones() {
         "Erhua should keep open F3 at mid ({f3_mid:.1}) and retroflex F3 drop at tail ({f3_tail:.1})"
     );
 
-    // 3. Classical `zh_shuidiaogetou` ornamental "依字行腔" vs neutral mode
-    let shuidiao = get_singing_preset_by_id("zh_shuidiao_guofeng").expect("zh_shuidiao_guofeng");
+    // 3. Ballad `zh_songbie` ornamental "依字行腔" vs neutral mode
+    let songbie = get_singing_preset_by_id("zh_songbie").expect("zh_songbie");
     let orn_res = sing(
-        &SingingScoreInput::from(shuidiao.dsl),
+        &SingingScoreInput::from(songbie.dsl),
         Some(&SingOptions {
             tone_mode: Some(MandarinSingingToneMode::Ornamental),
             vibrato: Some(VibratoOverride::Enabled(false)),
             ..SingOptions::default()
         }),
     )
-    .expect("ornamental shuidiao");
-    assert_pcm_clean(&orn_res.pcm, "zh_shuidiaogetou_ornamental");
+    .expect("ornamental songbie");
+    assert_pcm_clean(&orn_res.pcm, "zh_songbie_ornamental");
     let (orn_mae, _) = measure_curve_steady_mae_cents(&orn_res, 0.35);
     assert!(
         orn_mae < 18.0,
@@ -371,19 +371,19 @@ fn test_japanese_sakura_senbon_chorus_affricates_and_compound_mora() {
 
 #[test]
 fn test_english_singing_twinkle_male_deep_clusters_and_low_f1_law() {
-    // 1. Twinkle preset (`+` multi-syllable continuation, cross-beat liaison, 86/14 diphthong)
-    let twinkle = get_singing_preset_by_id("en_twinkle_star").expect("en_twinkle_star");
-    let tw_res = sing(
-        &SingingScoreInput::from(twinkle.dsl),
+    // 1. Amazing Grace preset (`+` 3-syllable continuation, grace notes, mix climax)
+    let amazing = get_singing_preset_by_id("en_amazing_grace").expect("en_amazing_grace");
+    let am_res = sing(
+        &SingingScoreInput::from(amazing.dsl),
         Some(&SingOptions {
             vibrato: Some(VibratoOverride::Enabled(false)),
             ..SingOptions::default()
         }),
     )
-    .expect("sing en_twinkle_star");
-    assert_pcm_clean(&tw_res.pcm, "en_twinkle_star");
-    let (tw_mae, _) = measure_curve_steady_mae_cents(&tw_res, 0.30);
-    assert!(tw_mae < 18.0, "en_twinkle_star MAE {tw_mae:.2} >= 18 cents");
+    .expect("sing en_amazing_grace");
+    assert_pcm_clean(&am_res.pcm, "en_amazing_grace");
+    let (am_mae, _) = measure_curve_steady_mae_cents(&am_res, 0.30);
+    assert!(am_mae < 18.0, "en_amazing_grace MAE {am_mae:.2} >= 18 cents");
 
     // 2. Post-`/s/` stop de-aspiration (`star`, `sky`, `spring`) + closed consonant low-F1 law on high soprano
     let cluster_score = VocalScore {
@@ -528,9 +528,18 @@ fn test_cantonese_latin_french_and_inline_ipa_singing() {
 #[test]
 fn test_all_presets_voices_and_wav_export() {
     let groups = singing_presets();
-    assert_eq!(groups.len(), 3);
+    assert_eq!(groups.len(), 4);
     let total_presets: usize = groups.iter().map(|g| g.items.len()).sum();
-    assert!(total_presets >= 9);
+    assert_eq!(total_presets, 10);
+
+    // Verify every built-in public-domain preset synthesizes cleanly without clipping
+    for g in groups {
+        for item in g.items {
+            let r = sing(&SingingScoreInput::from(item.dsl), None)
+                .unwrap_or_else(|e| panic!("preset {} failed: {e}", item.id));
+            assert_pcm_clean(&r.pcm, item.id);
+        }
+    }
 
     // Export WAV + Praat TextGrid + Audacity TSV
     let wav_res = sing_to_wav(

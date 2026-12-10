@@ -1,5 +1,5 @@
 /**
- * klatt-lf-synth v0.7.1 — Complete TypeScript Declarations for the External-WASM Entry Point (`klatt-lf-synth/wasm`)
+ * klatt-lf-synth v0.7.2 — Complete TypeScript Declarations for the External-WASM Entry Point (`klatt-lf-synth/wasm`)
  */
 
 export type VoiceGender = 'female' | 'male';

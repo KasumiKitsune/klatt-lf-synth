@@ -15,7 +15,7 @@ Pure-Rust core for Python (PyPI) and JavaScript/TypeScript (npm / WebAssembly)
 
 <br />
 
-[![Version](https://img.shields.io/badge/version-0.7.1-00d4ee?style=flat-square&labelColor=121a24)](./Cargo.toml)
+[![Version](https://img.shields.io/badge/version-0.7.2-00d4ee?style=flat-square&labelColor=121a24)](./Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-ff6b1a?style=flat-square&labelColor=121a24)](./LICENSE)
 [![Python: 3.11+ abi3](https://img.shields.io/badge/Python-3.11%2B%20abi3-3776AB?style=flat-square&labelColor=121a24&logo=python&logoColor=white)](./crates/klatt-py)
 [![WASM: ESM](https://img.shields.io/badge/WASM-Sync%20%26%20Streaming%20ESM-F7DF1E?style=flat-square&labelColor=121a24&logo=webassembly&logoColor=white)](./crates/klatt-wasm)
@@ -275,6 +275,21 @@ let midi_tempo_events: Vec<(f64, u32)> = tm.to_midi_tempo_events(total_beats, 4)
 
 ---
 
+## Built-in Singing Presets & Examples / 内置公版歌唱预设与综合示例
+
+`klatt-singing` ships **10 globally public-domain singing presets** across 4 groups (`singing_presets()` / `get_singing_presets(lang)`), covering all 6 voices and 7 singing styles (`ballad`, `breathy_ballad`, `rock_belt`, `classical`, `opera`, `anime`, `choir`) with P2 ornaments, `@rit` tempo ramps, and dynamic contours:
+
+- **Mandarin (`zh`)**: `zh_molihua` (《茉莉花》), `zh_songbie` (《送别》), `zh_manjianghong` (《满江红·怒发冲冠》)
+- **Japanese (`ja`)**: `ja_sakura` (《さくらさくら》), `ja_kojo_no_tsuki` (《荒城の月》), `ja_haru_no_ogawa` (《春の小川》)
+- **English (`en`)**: `en_amazing_grace` (*Amazing Grace*), `en_scarborough_fair` (*Scarborough Fair*), `en_auld_lang_syne` (*Auld Lang Syne*)
+- **Cantonese / Universal IPA (`yue` / `ipa`)**: `yue_jyut_gwong_gwong` (《月光光》)
+
+### Python Theater Showcase / 中文对口相声与戏腔示例
+
+See [`examples/xiangsheng_theater/`](./examples/xiangsheng_theater/) for 《共振峰里说相声》 — a full Python crosstalk & Peking-opera showcase demonstrating syllable-level `groundTruth.syllables` prosody sculpting, accelerating *guankou* (《报菜名》), multi-voice character switching, and optional FluidSynth acoustic backing (`python3 examples/xiangsheng_theater/make_xiangsheng_natural.py --voice-only`).
+
+---
+
 ## Workspace Layout / 工作区模块
 
 | Crate | Responsibility / 核心职责 |
@@ -285,7 +300,7 @@ let midi_tempo_events: Vec<(f64, u32)> = tm.to_midi_tempo_events(total_beats, 4)
 | `crates/klatt-japanese` | Kana/Romaji/Kanji parser, 4-way moraic nasal `ん` assimilation, geminate `っ`, alveolar tap `[ɾ]`, high-vowel devoicing (`[i̥, ɯ̥]`), and Fujisaki pitch-accent contours. |
 | `crates/klatt-english` | `1,249`-word curated lexicon + embedded `24,500`-word compact CMUdict + morphological G2P fallback, ARPAbet/`/IPA/` pass-through, cross-word linking/flapping, and ToBI prosody. |
 | `crates/klatt-ipa` | Tonal IPA & X-SAMPA frontend: `37` vowels, `111` consonants, 4-way stop VOT, Cantonese/Wu/Min checked codas (`[-p̚, -t̚, -k̚, -ʔ]`), Sinological extensions (`ɿ, ʅ, ʮ, ʯ`), and qTA 5-level tone contours. |
-| `crates/klatt-singing` | Multilingual singing frontend (Slash-DSL, Jianpu, MML, JSON `VocalScore`, SMF MIDI import), 8 singing styles, `VocalAutomation`, stereo ADT/ensemble, `.lrc`/`.ass` export, and 11 public-domain presets. |
+| `crates/klatt-singing` | Multilingual singing frontend (Slash-DSL, Jianpu, MML, JSON `VocalScore`, SMF MIDI import), 8 singing styles, `VocalAutomation`, stereo ADT/ensemble, `.lrc`/`.ass` export, and 10 globally public-domain presets (`zh` / `ja` / `en` / Cantonese `ipa`). |
 | `crates/klatt-core` | Unified speech/IPA/singing API, automatic language detection (`zh`/`ja`/`en`/IPA), inline code-switching stitching, and `VoicePrint` application. |
 | `crates/klatt-py` | PyO3 `abi3-py311` Python extension (`AudioSamples` PEP 3118 buffer, GIL-free synthesis, `.pyi` stubs; default build enables `ja-jpreprocess`, `zh-jieba`, `en-cmudict-full`). |
 | `crates/klatt-wasm` | `wasm-bindgen` + `wasm-opt -Oz` npm package with both Base64-inlined sync ESM (`dist/index.js`) and streaming external-`.wasm` ESM (`dist/wasm.js`, `dist/browser-wasm.js`). |

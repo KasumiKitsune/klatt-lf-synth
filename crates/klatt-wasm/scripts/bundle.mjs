@@ -74,7 +74,7 @@ function readPackageVersion() {
   } catch {
     // Fallback below
   }
-  return '0.7.1';
+  return '0.7.2';
 }
 
 function parseCliArgs(argv) {

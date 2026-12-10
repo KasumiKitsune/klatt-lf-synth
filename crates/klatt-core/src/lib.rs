@@ -66,8 +66,8 @@ pub use klatt_singing::{
     SingingLanguage, SingingNote, SingingPresetCategory, SingingPresetGroup, SingingPresetItem,
     SingingScoreInput, SingingStyle, StereoSingResult, TempoCurve, TempoEvent, TempoMapResolver,
     VibratoConfig, VibratoConfigPatch, VibratoOverride, VocalAutomation, VocalScore,
-    ENGLISH_SINGING_PRESETS, JAPANESE_SINGING_PRESETS, MANDARIN_SINGING_PRESETS,
-    MAX_SING_DURATION_SEC, SINGING_PRESETS, SINGING_PRESET_GROUPS,
+    CANTONESE_SINGING_PRESETS, ENGLISH_SINGING_PRESETS, JAPANESE_SINGING_PRESETS,
+    MANDARIN_SINGING_PRESETS, MAX_SING_DURATION_SEC, SINGING_PRESETS, SINGING_PRESET_GROUPS,
 };
 
 pub use code_switch::{

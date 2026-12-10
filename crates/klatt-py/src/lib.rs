@@ -2140,7 +2140,7 @@ pub fn presets<'py>(py: Python<'py>, lang: Option<&str>) -> PyResult<Bound<'py, 
     }
 }
 
-/// Return curated public-domain singing presets (`list[dict]`), optionally filtered by `lang` (`"zh"`, `"ja"`, `"en"`).
+/// Return curated public-domain singing presets (`list[dict]`), optionally filtered by `lang` (`"zh"`, `"ja"`, `"en"`, `"yue"`, `"ipa"`).
 #[pyfunction]
 #[pyo3(signature = (lang = None))]
 pub fn singing_presets<'py>(py: Python<'py>, lang: Option<&str>) -> PyResult<Bound<'py, PyList>> {
@@ -2160,7 +2160,7 @@ pub fn get_singing_preset_by_id<'py>(
     }
 }
 
-/// Return grouped trilingual singing presets (`SINGING_PRESET_GROUPS`).
+/// Return grouped multilingual singing presets (`SINGING_PRESET_GROUPS`).
 #[pyfunction]
 pub fn get_singing_preset_groups<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
     serialize_to_pylist(py, klatt_core::singing_presets())
