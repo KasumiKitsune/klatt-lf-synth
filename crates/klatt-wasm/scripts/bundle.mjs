@@ -372,7 +372,19 @@ function main() {
     const rootReadme = path.join(REPO_ROOT, 'README.md');
     const rootLicense = path.join(REPO_ROOT, 'LICENSE');
     if (existsSync(rootReadme)) {
-      copyFileSync(rootReadme, path.join(CRATE_DIR, 'README.md'));
+      const npmReadmeRewrites = [
+        ['./assets/logo-dark.png', 'https://raw.githubusercontent.com/KasumiKitsune/klatt-lf-synth/main/assets/logo-dark.png'],
+        ['./assets/logo.png', 'https://raw.githubusercontent.com/KasumiKitsune/klatt-lf-synth/main/assets/logo.png'],
+        ['./Cargo.toml', 'https://github.com/KasumiKitsune/klatt-lf-synth/blob/main/Cargo.toml'],
+        ['./LICENSE', 'https://github.com/KasumiKitsune/klatt-lf-synth/blob/main/LICENSE'],
+        ['./crates/klatt-py', 'https://github.com/KasumiKitsune/klatt-lf-synth/tree/main/crates/klatt-py'],
+        ['./crates/klatt-wasm', 'https://github.com/KasumiKitsune/klatt-lf-synth/tree/main/crates/klatt-wasm'],
+      ];
+      let readmeText = readFileSync(rootReadme, 'utf8');
+      for (const [from, to] of npmReadmeRewrites) {
+        readmeText = readmeText.replaceAll(from, to);
+      }
+      writeFileSync(path.join(CRATE_DIR, 'README.md'), readmeText, 'utf8');
     }
     if (existsSync(rootLicense)) {
       copyFileSync(rootLicense, path.join(CRATE_DIR, 'LICENSE'));

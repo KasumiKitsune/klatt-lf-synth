@@ -1,6 +1,6 @@
 # `klatt-lf-synth` Offline Acoustic Fitting & Evaluation Toolkit (`tools/acoustic_fit`)
 
-Zero-Rust-dependency offline **Analysis-by-Synthesis (AbS)** calibration, acoustic feature extraction, and A/B regression scorecard pipeline for `klatt-lf-synth`.
+Offline Python **Analysis-by-Synthesis (AbS)** calibration, acoustic feature extraction, and A/B regression scorecard pipeline for `klatt-lf-synth`.
 
 > **Design invariant**: None of these Python/SciPy dependencies enter the Rust crates, PyPI runtime wheel, or WASM bundle. All calibrated targets are exported as static JSON / Rust `acoustic_tables.rs` patches.
 
@@ -72,7 +72,7 @@ When supplying real human reference audio for fitting `klatt-lf-synth` targets:
 
 - **`MultiResLogMel`**: Multi-resolution STFT (`256/512/1024/2048`) log-mel L1 + spectral convergence loss.
 - **`BarkFormantErr(F1..F4)`**: Traunmüller Bark-scale weighted distance between VTLN-normalized F1–F4.
-- **`F0SemitoneRMSE`**: Voiced F0 contour RMSE in semitones (length-aligned via resampling/DTW).
+- **`F0SemitoneRMSE`**: Voiced F0 contour RMSE in semitones (length-aligned via resampling).
 - **`DurRMSE`**: Phone/active-duration RMSE in milliseconds.
 - **`FricCentroidErr`**: High-frequency unvoiced spectral centroid discrepancy (Hz).
 - **`NasalVelarCheck`**: Detects `[w]`-like low-F2 ramps & insufficient mid-band nasal antiformant attenuation on `/m, n, ŋ, ɴ/` segments.
