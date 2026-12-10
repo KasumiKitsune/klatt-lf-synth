@@ -29,6 +29,9 @@ venv/
 *.egg-info/
 build/
 
+# Local mascot design drafts (keep locally, do not push)
+/assets/mascot/
+
 # OS & editor files
 .DS_Store
 Thumbs.db
