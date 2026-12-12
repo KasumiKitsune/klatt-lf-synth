@@ -284,6 +284,10 @@ let midi_tempo_events: Vec<(f64, u32)> = tm.to_midi_tempo_events(total_beats, 4)
 - **English (`en`)**: `en_amazing_grace` (*Amazing Grace*), `en_scarborough_fair` (*Scarborough Fair*), `en_auld_lang_syne` (*Auld Lang Syne*)
 - **Cantonese / Universal IPA (`yue` / `ipa`)**: `yue_jyut_gwong_gwong` (《月光光》)
 
+### Desktop GUI Demo / 桌面端 GUI 示例（Shiroko Vox）
+
+See [`examples/shiroko-vox/`](./examples/shiroko-vox/) for **Shiroko Vox v0.1.1** — a portable Windows x64 desktop GUI demo powered by `klatt-lf-synth` with a multi-voice choir piano roll, auto-follow playback, and interactive timeline zoom. Download [`shiroko-vox-v0.1.1-win64-portable.zip`](https://github.com/KasumiKitsune/klatt-lf-synth/releases/download/v0.7.2/shiroko-vox-v0.1.1-win64-portable.zip) from [GitHub Releases (`v0.7.2`)](https://github.com/KasumiKitsune/klatt-lf-synth/releases/tag/v0.7.2) (requires Windows Edge WebView2 Runtime).
+
 ### Python Theater Showcase / 中文对口相声与戏腔示例
 
 See [`examples/xiangsheng_theater/`](./examples/xiangsheng_theater/) for 《共振峰里说相声》 — a full Python crosstalk & Peking-opera showcase demonstrating syllable-level `groundTruth.syllables` prosody sculpting, accelerating *guankou* (《报菜名》), multi-voice character switching, and optional FluidSynth acoustic backing (`python3 examples/xiangsheng_theater/make_xiangsheng_natural.py --voice-only`).

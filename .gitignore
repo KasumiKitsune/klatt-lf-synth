@@ -32,6 +32,11 @@ build/
 # Local mascot design drafts (keep locally, do not push)
 /assets/mascot/
 
+# Local GUI demo portable binaries (distributed via GitHub Releases)
+/examples/shiroko-vox/*.exe
+/examples/shiroko-vox/*.dll
+/examples/shiroko-vox/*.zip
+
 # OS & editor files
 .DS_Store
 Thumbs.db
