@@ -1329,20 +1329,7 @@ pub fn synthesize_from_plan(
     drop(sub_mix_arr);
 
     // 4. Physical Glottal Source Shaping
-    let mut glot_act_sq = 0.0;
-    let mut glot_act_cnt = 0usize;
-    for i in 0..n {
-        if av_arr[i] > 0.25 {
-            let g = glottal_or_murmur[i];
-            glot_act_sq += g * g;
-            glot_act_cnt += 1;
-        }
-    }
-    let glot_ref_rms = if glot_act_cnt > 0 {
-        (glot_act_sq / (glot_act_cnt as f64)).sqrt()
-    } else {
-        0.22
-    };
+    let glot_ref_rms = compute_unit_voicing_ref_rms(&glottal_or_murmur, &av_arr, 0.22);
 
     run_biquad_into(
         &glottal_or_murmur,
@@ -1496,19 +1483,7 @@ pub fn synthesize_from_plan(
         Some(&period_boundary),
     );
 
-    let mut vt_act_sq = 0.0;
-    let mut vt_act_cnt = 0usize;
-    for i in 0..n {
-        if av_arr[i] > 0.25 {
-            vt_act_sq += sig[i] * sig[i];
-            vt_act_cnt += 1;
-        }
-    }
-    let src_ref_rms = if vt_act_cnt > 0 {
-        (vt_act_sq / (vt_act_cnt as f64)).sqrt()
-    } else {
-        glot_ref_rms * 1.8
-    };
+    let src_ref_rms = compute_unit_voicing_ref_rms(&sig, &av_arr, glot_ref_rms * 1.8);
 
     let breath_air_trim = if active_voice_print.is_some() {
         0.82
@@ -2211,6 +2186,43 @@ fn compute_lip_radiation_dir_base(voice: VoiceGender, sr_f: f64) -> f64 {
     base * sr_scale
 }
 
+const REF_RMS_AV_FLOOR: f64 = 1e-3;
+const REF_RMS_PRIOR_WEIGHT: f64 = 1e-3;
+
+/// Computes a voicing-normalized unit-voicing (`av = 1.0`) RMS reference over all active
+/// samples (`av > 1e-3`) using squared-voicing weighting (`sum(sig^2) / sum(av^2)`),
+/// smoothly blending toward `fallback` only as total voicing weight approaches zero.
+#[inline]
+fn compute_unit_voicing_ref_rms(signal: &[f64], av_arr: &[f64], fallback: f64) -> f64 {
+    let fb = if fallback.is_finite() && fallback >= 0.0 {
+        fallback
+    } else {
+        0.0
+    };
+    let n = signal.len().min(av_arr.len());
+    let mut sig_sq = 0.0_f64;
+    let mut av_sq = 0.0_f64;
+    for i in 0..n {
+        let av = av_arr[i];
+        if av.is_finite() && av > REF_RMS_AV_FLOOR {
+            let s = signal[i];
+            if s.is_finite() {
+                sig_sq += s * s;
+                av_sq += av * av;
+            }
+        }
+    }
+    if av_sq <= 0.0 || !sig_sq.is_finite() || !av_sq.is_finite() {
+        return fb;
+    }
+    let ms = (sig_sq + REF_RMS_PRIOR_WEIGHT * fb * fb) / (av_sq + REF_RMS_PRIOR_WEIGHT);
+    if ms.is_finite() && ms >= 0.0 {
+        ms.sqrt()
+    } else {
+        fb
+    }
+}
+
 #[cfg(test)]
 mod differentiator_tests {
     use super::*;
@@ -2308,6 +2320,414 @@ mod differentiator_tests {
             assert!(
                 drift < 0.5,
                 "aspiration {voice:?} cross-rate tilt drift exceeded 0.5 dB: {drift:.3} dB (tilts={asp_tilts:?})"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod ref_rms_tests {
+    use super::*;
+    use klatt_types::{PhoneticsPrinciplesPatch, PhoneticsVoice, SynthesisKnot};
+
+    fn make_steady_vowel_plan(
+        voice: PhoneticsVoice,
+        av: f64,
+        ah: f64,
+        breathy_ah: Option<f64>,
+    ) -> SynthesisPlan {
+        let f0 = if voice == PhoneticsVoice::Male {
+            130.0
+        } else {
+            220.0
+        };
+        let mk_knot = |t: f64, av_v: f64| SynthesisKnot {
+            t,
+            f0: Some(f0),
+            av: Some(av_v),
+            ah: Some(ah),
+            breathy_ah,
+            rd: Some(1.0),
+            f1: Some(720.0),
+            f2: Some(1220.0),
+            f3: Some(2620.0),
+            f4: Some(3650.0),
+            ..Default::default()
+        };
+        SynthesisPlan {
+            duration: 0.45,
+            voice,
+            f0_ref: f0,
+            vt_scale: 1.0,
+            seed: 20261220,
+            noise_floor_db: Some(-120.0),
+            knots: vec![
+                mk_knot(0.0, 0.0),
+                mk_knot(0.04, av),
+                mk_knot(0.41, av),
+                mk_knot(0.45, 0.0),
+            ],
+            ..Default::default()
+        }
+    }
+
+    /// Computes orthogonal residual RMS relative to `base` in `[t0, t1]` so static
+    /// utterance-wide RMS leveling cancels out cleanly.
+    fn relative_residual_rms(test_pcm: &[f32], base_pcm: &[f32], sr: u32, t0: f64, t1: f64) -> f64 {
+        let i0 = ((t0 * sr as f64).round() as usize).min(test_pcm.len());
+        let i1 = ((t1 * sr as f64).round() as usize).min(test_pcm.len()).min(base_pcm.len());
+        let mut dot = 0.0_f64;
+        let mut base_sq = 0.0_f64;
+        for i in i0..i1 {
+            let b = base_pcm[i] as f64;
+            let x = test_pcm[i] as f64;
+            dot += x * b;
+            base_sq += b * b;
+        }
+        assert!(base_sq > 1e-18, "base signal is silent in measurement window");
+        let alpha = dot / base_sq;
+        let mut res_sq = 0.0_f64;
+        for i in i0..i1 {
+            let r = (test_pcm[i] as f64) - alpha * (base_pcm[i] as f64);
+            res_sq += r * r;
+        }
+        (res_sq / base_sq).sqrt()
+    }
+
+    #[test]
+    fn test_compute_unit_voicing_ref_rms_invariance_and_smooth_fallback() {
+        let n = 4800usize;
+        let unit_sig: Vec<f64> = (0..n)
+            .map(|i| 0.35 * (TWO_PI * 140.0 * (i as f64) / 24000.0).sin())
+            .collect();
+        let fallback = 0.396;
+        let expected_unit_rms =
+            (unit_sig.iter().map(|s| s * s).sum::<f64>() / (n as f64)).sqrt();
+
+        // 1. Invariance across av = 0.05, 0.24, 0.26, 0.30, 1.00 and exact match at av = 1.00.
+        let mut rms_vals = Vec::new();
+        for &av in &[0.05, 0.24, 0.26, 0.30, 1.00] {
+            let sig: Vec<f64> = unit_sig.iter().map(|&s| s * av).collect();
+            let av_arr = vec![av; n];
+            let est = compute_unit_voicing_ref_rms(&sig, &av_arr, fallback);
+            assert!(est.is_finite() && est > 0.0);
+            let err_db = 20.0 * (est / expected_unit_rms).log10().abs();
+            assert!(
+                err_db < 0.01,
+                "unit-voicing RMS at av={av} deviated by {err_db:.4} dB (est={est}, expected={expected_unit_rms})"
+            );
+            rms_vals.push(est);
+        }
+        let step_024_026_db = 20.0 * (rms_vals[2] / rms_vals[1]).log10().abs();
+        assert!(
+            step_024_026_db < 0.01,
+            "step across av=0.24..0.26 was {step_024_026_db:.4} dB"
+        );
+
+        // 2. Unvoiced av = 0.0 returns exact calibrated fallback.
+        let zero_sig = vec![0.0; n];
+        let zero_av = vec![0.0; n];
+        assert_eq!(
+            compute_unit_voicing_ref_rms(&zero_sig, &zero_av, fallback),
+            fallback
+        );
+
+        // 3. Smooth monotonic blend to fallback as total voicing weight approaches zero.
+        let short_n = 200usize;
+        let short_unit = &unit_sig[..short_n];
+        let short_expected_rms =
+            (short_unit.iter().map(|s| s * s).sum::<f64>() / (short_n as f64)).sqrt();
+        let mut prev = fallback;
+        for &av in &[0.0, 1e-4, 1.2e-3, 2e-3, 5e-3, 0.05] {
+            let sig: Vec<f64> = short_unit.iter().map(|&s| s * av).collect();
+            let av_arr = vec![av; short_n];
+            let est = compute_unit_voicing_ref_rms(&sig, &av_arr, fallback);
+            assert!(est.is_finite());
+            // short_expected_rms (~0.240) < fallback (0.396), so est decreases monotonically.
+            assert!(
+                est <= prev + 1e-12 && est >= short_expected_rms - 1e-6,
+                "non-monotonic blend at av={av}: est={est}, prev={prev}, target={short_expected_rms}"
+            );
+            prev = est;
+        }
+
+        // 4. Non-finite and negative inputs are safely ignored.
+        let mut dirty_sig = unit_sig.clone();
+        let mut dirty_av = vec![0.5; n];
+        dirty_sig[10] = f64::NAN;
+        dirty_sig[20] = f64::INFINITY;
+        dirty_av[30] = f64::NAN;
+        dirty_av[40] = -0.5;
+        dirty_av[50] = f64::INFINITY;
+        let dirty_est = compute_unit_voicing_ref_rms(&dirty_sig, &dirty_av, fallback);
+        assert!(dirty_est.is_finite() && dirty_est > 0.0);
+    }
+
+    #[test]
+    fn test_excitation_domain_src_ref_rms_continuity_hnr_and_modal_calibration() {
+        let sr = 24000u32;
+        let sr_f = sr as f64;
+        let n = (0.40 * sr_f) as usize;
+        let av_sweep = [0.05_f64, 0.15, 0.24, 0.26, 0.30, 1.00];
+
+        for (voice, f0, open_breath_gain) in [
+            (VoiceGender::Male, 130.0_f64, 0.0056_f64),
+            (VoiceGender::Female, 220.0_f64, 0.0063_f64),
+        ] {
+            let f0_arr = vec![f0; n];
+            let rd_arr = vec![1.0_f64; n];
+            let z_dir = ((-TWO_PI * 255.0) / sr_f).exp();
+            let dir_base = compute_lip_radiation_dir_base(voice, sr_f);
+            let chest_weight = if voice == VoiceGender::Male { 0.93 } else { 0.81 };
+
+            let mut src_refs = Vec::new();
+            let mut exc_hnr_dbs = Vec::new();
+
+            for &av in &av_sweep {
+                let av_arr = vec![av; n];
+                let GlottalSourceOutput {
+                    glottal,
+                    open_env,
+                    period_boundary,
+                    ..
+                } = generate_glottal_source(GlottalSourceParams {
+                    f0_arr: &f0_arr,
+                    av_arr: &av_arr,
+                    rd_arr: &rd_arr,
+                    creak_arr: None,
+                    f0_ref: f0,
+                    sr,
+                    oversample: 4,
+                    seed: 20261220,
+                    voice_print: None,
+                    is_singing: false,
+                });
+
+                let glot_ref_rms = compute_unit_voicing_ref_rms(&glottal, &av_arr, 0.22);
+
+                let mut shaped = vec![0.0_f64; n];
+                let mut prev_g = 0.0_f64;
+                for i in 0..n {
+                    let g = glottal[i];
+                    shaped[i] = g * chest_weight + dir_base * (g - z_dir * prev_g);
+                    prev_g = g;
+                }
+                let tilt_arr = vec![if voice == VoiceGender::Male { 1.15 } else { 1.56 }; n];
+                let mut sig = vec![0.0_f64; n];
+                run_klatt_tilt_filter(
+                    &shaped,
+                    ParamTrack::Slice(&tilt_arr),
+                    sr_f,
+                    &mut sig,
+                    Some(&period_boundary),
+                );
+
+                let src_ref_rms = compute_unit_voicing_ref_rms(&sig, &av_arr, glot_ref_rms * 1.8);
+                src_refs.push(src_ref_rms);
+
+                // Verify av = 1.00 matches legacy av > 0.25 calibration within < 0.5 dB (in fact < 0.01 dB).
+                if (av - 1.0).abs() < 1e-9 {
+                    let legacy_glot = (glottal.iter().map(|g| g * g).sum::<f64>() / n as f64).sqrt();
+                    let legacy_src = (sig.iter().map(|s| s * s).sum::<f64>() / n as f64).sqrt();
+                    assert!(
+                        20.0 * (glot_ref_rms / legacy_glot).log10().abs() < 0.01,
+                        "{voice:?}: av=1.0 glot_ref_rms drifted from legacy calibration"
+                    );
+                    assert!(
+                        20.0 * (src_ref_rms / legacy_src).log10().abs() < 0.01,
+                        "{voice:?}: av=1.0 src_ref_rms drifted from legacy calibration"
+                    );
+                }
+
+                // Excitation-domain open-phase breath HNR using unit-RMS breath noise envelope.
+                let mut sig_sq = 0.0_f64;
+                let mut br_sq = 0.0_f64;
+                let core_start = n / 5;
+                let core_end = (4 * n) / 5;
+                for i in core_start..core_end {
+                    sig_sq += sig[i] * sig[i];
+                    if open_env[i] > 0.0 {
+                        let o_pulse = open_env[i].powf(1.38);
+                        let br_env = o_pulse * av * open_breath_gain * src_ref_rms;
+                        br_sq += br_env * br_env;
+                    }
+                }
+                exc_hnr_dbs.push(10.0 * (sig_sq / br_sq).log10());
+            }
+
+            // Continuous src_ref_rms across av = 0.24 (idx 2) to av = 0.26 (idx 3).
+            let src_step_db = 20.0 * (src_refs[3] / src_refs[2]).log10().abs();
+            assert!(
+                src_step_db < 1.0,
+                "{voice:?}: src_ref_rms step across av=0.24..0.26 was {src_step_db:.3} dB (refs={src_refs:?})"
+            );
+
+            // Constant excitation-domain open-phase breath HNR within 1.0 dB across av = 0.15..=1.00.
+            let hnr_slice = &exc_hnr_dbs[1..];
+            let hnr_span = hnr_slice.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                - hnr_slice.iter().copied().fold(f64::INFINITY, f64::min);
+            assert!(
+                hnr_span < 1.0,
+                "{voice:?}: excitation open-phase breath HNR drift across av=0.15..1.00 exceeded 1.0 dB: {hnr_span:.3} dB (hnrs={hnr_slice:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn test_voicing_sweep_continuity_across_0_25_end_to_end() {
+        let sr = 24000u32;
+        let av_sweep = [0.05_f64, 0.15, 0.24, 0.26, 0.30, 1.00];
+
+        for voice in [PhoneticsVoice::Male, PhoneticsVoice::Female] {
+            let mut open_breath_hnr_db = Vec::new();
+            let mut ah_unit_rel_db = Vec::new();
+            let mut bah_unit_rel_db = Vec::new();
+
+            for &av in &av_sweep {
+                let base_plan = make_steady_vowel_plan(voice, av, 0.0, None);
+                let base_out = synthesize_from_plan(
+                    &base_plan,
+                    Some(&SynthesizePlanOptions {
+                        sample_rate: Some(sr),
+                        oversample: Some(4),
+                        principles: Some(PhoneticsPrinciplesPatch {
+                            open_phase_breath: Some(false),
+                            studio_voice_print: Some(false),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                );
+
+                // A. Open-phase breath HNR (ratio of voiced harmonic core to open-phase breath)
+                let breath_out = synthesize_from_plan(
+                    &base_plan,
+                    Some(&SynthesizePlanOptions {
+                        sample_rate: Some(sr),
+                        oversample: Some(4),
+                        principles: Some(PhoneticsPrinciplesPatch {
+                            open_phase_breath: Some(true),
+                            studio_voice_print: Some(false),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                );
+                let breath_ratio =
+                    relative_residual_rms(&breath_out.pcm, &base_out.pcm, sr, 0.10, 0.36);
+                assert!(breath_ratio.is_finite() && breath_ratio > 0.0);
+                open_breath_hnr_db.push(-20.0 * breath_ratio.log10());
+
+                // B. `ah` aspiration anchored to unit-voicing level (av * residual / voiced_core)
+                let ah_plan = make_steady_vowel_plan(voice, av, 0.35, None);
+                let ah_out = synthesize_from_plan(
+                    &ah_plan,
+                    Some(&SynthesizePlanOptions {
+                        sample_rate: Some(sr),
+                        oversample: Some(4),
+                        principles: Some(PhoneticsPrinciplesPatch {
+                            open_phase_breath: Some(false),
+                            studio_voice_print: Some(false),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                );
+                let ah_ratio = relative_residual_rms(&ah_out.pcm, &base_out.pcm, sr, 0.10, 0.36);
+                assert!(ah_ratio.is_finite() && ah_ratio > 0.0);
+                ah_unit_rel_db.push(20.0 * (av * ah_ratio).log10());
+
+                // C. `breathy_ah` aspiration anchored to unit-voicing level
+                let bah_plan = make_steady_vowel_plan(voice, av, 0.0, Some(0.35));
+                let bah_out = synthesize_from_plan(
+                    &bah_plan,
+                    Some(&SynthesizePlanOptions {
+                        sample_rate: Some(sr),
+                        oversample: Some(4),
+                        principles: Some(PhoneticsPrinciplesPatch {
+                            open_phase_breath: Some(false),
+                            studio_voice_print: Some(false),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                );
+                let bah_ratio =
+                    relative_residual_rms(&bah_out.pcm, &base_out.pcm, sr, 0.10, 0.36);
+                assert!(bah_ratio.is_finite() && bah_ratio > 0.0);
+                bah_unit_rel_db.push(20.0 * (av * bah_ratio).log10());
+            }
+
+            // Index 2 is av=0.24, index 3 is av=0.26.
+            let breath_step_db = (open_breath_hnr_db[3] - open_breath_hnr_db[2]).abs();
+            let ah_step_db = (ah_unit_rel_db[3] - ah_unit_rel_db[2]).abs();
+            let bah_step_db = (bah_unit_rel_db[3] - bah_unit_rel_db[2]).abs();
+
+            assert!(
+                breath_step_db < 1.0,
+                "{voice:?}: open-phase breath jump across av=0.24..0.26 was {breath_step_db:.3} dB (hnrs={open_breath_hnr_db:?})"
+            );
+            assert!(
+                ah_step_db < 1.0,
+                "{voice:?}: ah jump across av=0.24..0.26 was {ah_step_db:.3} dB (ah={ah_unit_rel_db:?})"
+            );
+            assert!(
+                bah_step_db < 1.0,
+                "{voice:?}: breathy_ah jump across av=0.24..0.26 was {bah_step_db:.3} dB (bah={bah_unit_rel_db:?})"
+            );
+
+            // Soft-voicing region av = 0.15..=0.30 (constant effort tilt) stays within 1.0 dB.
+            let soft_slice = &open_breath_hnr_db[1..=4];
+            let soft_span = soft_slice.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                - soft_slice.iter().copied().fold(f64::INFINITY, f64::min);
+            assert!(
+                soft_span < 1.0,
+                "{voice:?}: post-tract open-phase breath HNR drift across av=0.15..0.30 exceeded 1.0 dB: {soft_span:.3} dB (hnrs={soft_slice:?})"
+            );
+
+            // Full sweep av = 0.15..=1.00 eliminates the 10.5 dB quadratic av^2 drift.
+            let full_slice = &open_breath_hnr_db[1..];
+            let full_span = full_slice.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                - full_slice.iter().copied().fold(f64::INFINITY, f64::min);
+            assert!(
+                full_span < 2.5,
+                "{voice:?}: post-tract open-phase breath HNR drift across av=0.15..1.00 exceeded 2.5 dB: {full_span:.3} dB (hnrs={full_slice:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn test_unvoiced_aspiration_av_zero_is_finite_and_calibrated() {
+        let sr = 24000u32;
+        for voice in [PhoneticsVoice::Male, PhoneticsVoice::Female] {
+            let unvoiced_plan = make_steady_vowel_plan(voice, 0.0, 0.45, Some(0.25));
+            let out = synthesize_from_plan(
+                &unvoiced_plan,
+                Some(&SynthesizePlanOptions {
+                    sample_rate: Some(sr),
+                    oversample: Some(4),
+                    principles: Some(PhoneticsPrinciplesPatch {
+                        studio_voice_print: Some(false),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+            );
+            assert!(
+                out.pcm.iter().all(|v| v.is_finite()),
+                "{voice:?}: non-finite sample in unvoiced aspiration output"
+            );
+            let i0 = (0.08 * sr as f64) as usize;
+            let i1 = (0.37 * sr as f64) as usize;
+            let rms = (out.pcm[i0..i1]
+                .iter()
+                .map(|&v| (v as f64) * (v as f64))
+                .sum::<f64>()
+                / ((i1 - i0) as f64))
+                .sqrt();
+            assert!(
+                rms > 1e-3 && rms < 0.9,
+                "{voice:?}: unvoiced aspiration RMS out of calibrated range: {rms:.6}"
             );
         }
     }
