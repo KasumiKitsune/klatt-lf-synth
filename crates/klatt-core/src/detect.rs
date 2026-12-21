@@ -601,6 +601,26 @@ fn extract_latin_pinyin_or_word_tokens(trimmed: &str) -> Vec<&str> {
     out
 }
 
+fn strip_pinyin_diacritics_to_ascii_base(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        let lower = ch.to_lowercase().next().unwrap_or(ch);
+        let mapped = match lower {
+            'ā' | 'á' | 'ǎ' | 'à' => 'a',
+            'ō' | 'ó' | 'ǒ' | 'ò' => 'o',
+            'ē' | 'é' | 'ě' | 'è' => 'e',
+            'ī' | 'í' | 'ǐ' | 'ì' => 'i',
+            'ū' | 'ú' | 'ǔ' | 'ù' => 'u',
+            'ǖ' | 'ǘ' | 'ǚ' | 'ǜ' | 'ü' => 'v',
+            'ń' | 'ň' | 'ǹ' => 'n',
+            'ḿ' => 'm',
+            other => other,
+        };
+        out.push(mapped);
+    }
+    out
+}
+
 pub(crate) fn is_all_explicit_mandarin_pinyin_chunk(chunk: &str) -> bool {
     let words: Vec<&str> = chunk.split_whitespace().filter(|w| !w.is_empty()).collect();
     if words.is_empty() {
@@ -618,7 +638,13 @@ pub(crate) fn is_all_explicit_mandarin_pinyin_chunk(chunk: &str) -> bool {
             return false;
         }
         if contains_pinyin_diacritic(cleaned) {
-            continue;
+            let base = strip_pinyin_diacritics_to_ascii_base(cleaned);
+            if is_valid_mandarin_pinyin_base(&base)
+                || matches!(cleaned.to_lowercase().as_str(), "ń" | "ň" | "ǹ" | "ḿ")
+            {
+                continue;
+            }
+            return false;
         }
         let lower = cleaned.to_ascii_lowercase();
         let bytes = lower.as_bytes();
