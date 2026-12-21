@@ -2053,3 +2053,303 @@ fn test_synthesize_from_plan_extreme_landmarks_and_knots() {
     assert!(!out.pcm.is_empty());
     assert!(out.pcm.iter().all(|v| v.is_finite()));
 }
+
+fn measure_band_ratio_db(
+    pcm: &[f32],
+    t_start: f64,
+    t_end: f64,
+    sr: u32,
+    lo_band: (f64, f64),
+    hi_band: (f64, f64),
+) -> f64 {
+    let sr_f = sr as f64;
+    let i0 = ((t_start * sr_f).floor().max(0.0) as usize).min(pcm.len());
+    let i1 = ((t_end * sr_f).ceil().max(0.0) as usize).min(pcm.len());
+    let seg = &pcm[i0..i1];
+
+    // Match frequency resolution (~15-24 Hz/bin) across 16/24/48/96 kHz.
+    let nfft = ((sr_f * 0.04).round().max(1024.0) as usize).next_power_of_two();
+    let hop = nfft / 2;
+    let half = (nfft >> 1) + 1;
+    let mut win = vec![0.0; nfft];
+    for (i, slot) in win.iter_mut().enumerate() {
+        *slot = 0.5 - 0.5 * ((std::f64::consts::TAU * (i as f64)) / ((nfft - 1) as f64)).cos();
+    }
+
+    let mut re = vec![0.0; nfft];
+    let mut im = vec![0.0; nfft];
+    let mut lo_e = 0.0;
+    let mut hi_e = 0.0;
+
+    let mut st = 0usize;
+    let mut frames = 0usize;
+    while st + nfft <= seg.len() {
+        for i in 0..nfft {
+            re[i] = (seg[st + i] as f64) * win[i];
+            im[i] = 0.0;
+        }
+        fft_in_place(&mut re, &mut im);
+        for k in 1..half {
+            let f = ((k as f64) * sr_f) / (nfft as f64);
+            let p = re[k] * re[k] + im[k] * im[k];
+            if f >= lo_band.0 && f <= lo_band.1 {
+                lo_e += p;
+            }
+            if f >= hi_band.0 && f <= hi_band.1 {
+                hi_e += p;
+            }
+        }
+        st += hop;
+        frames += 1;
+    }
+
+    if frames == 0 && !seg.is_empty() {
+        // Short burst segment: zero-pad single Hann-windowed frame.
+        let m = seg.len().min(nfft);
+        re.fill(0.0);
+        im.fill(0.0);
+        for i in 0..m {
+            let w = if m > 1 {
+                0.5 - 0.5 * ((std::f64::consts::TAU * (i as f64)) / ((m - 1) as f64)).cos()
+            } else {
+                1.0
+            };
+            re[i] = (seg[i] as f64) * w;
+        }
+        fft_in_place(&mut re, &mut im);
+        for k in 1..half {
+            let f = ((k as f64) * sr_f) / (nfft as f64);
+            let p = re[k] * re[k] + im[k] * im[k];
+            if f >= lo_band.0 && f <= lo_band.1 {
+                lo_e += p;
+            }
+            if f >= hi_band.0 && f <= hi_band.1 {
+                hi_e += p;
+            }
+        }
+    }
+
+    10.0 * (hi_e.max(1e-18) / lo_e.max(1e-18)).log10()
+}
+
+#[test]
+fn test_cross_rate_fricative_and_plosive_turbulence_tilt_invariance() {
+    use klatt_dsp::synthesize_consonant_track;
+
+    let srs = [16000_u32, 24000, 48000, 96000];
+
+    // 1. Fricative turbulence track across 16, 24, 48, and 96 kHz (isolates turbulence
+    //    differentiator + front-cavity bandpass/resonators without parallel formant bank).
+    let fric_desc = ConsonantDescriptor {
+        kind: Some("fricative".to_string()),
+        start: 0.05,
+        end: 0.60,
+        use_jet_model: Some(false),
+        bp_low: Some(600.0),
+        bp_high: Some(6400.0),
+        peak1: Some(2600.0),
+        peak2: Some(4600.0),
+        amp_rel: Some(0.45),
+        attack_ms: Some(15.0),
+        release_ms: Some(15.0),
+        ..Default::default()
+    };
+
+    let mut fric_ratios = Vec::with_capacity(srs.len());
+    for &sr in &srs {
+        let n = ((sr as f64) * 0.65).round() as usize;
+        let track = synthesize_consonant_track(
+            std::slice::from_ref(&fric_desc),
+            n,
+            sr,
+            0.2,
+            false,
+            2026,
+            None,
+            None,
+        );
+        assert!(track.iter().all(|v| v.is_finite()));
+        let pcm: Vec<f32> = track.iter().map(|&v| v as f32).collect();
+        let ratio =
+            measure_band_ratio_db(&pcm, 0.10, 0.55, sr, (600.0, 1800.0), (2200.0, 5800.0));
+        fric_ratios.push(ratio);
+    }
+    let fric_drift = fric_ratios.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+        - fric_ratios.iter().copied().fold(f64::INFINITY, f64::min);
+    assert!(
+        fric_drift < 1.0,
+        "fricative cross-rate tilt drift exceeded 1.0 dB: {fric_drift:.3} dB (ratios={fric_ratios:?})"
+    );
+
+    // 2. Plosive burst turbulence across 16, 24, 48, and 96 kHz.
+    let mut bursts = Vec::new();
+    for k in 0..10 {
+        let t0 = 0.04 + (k as f64) * 0.06;
+        bursts.push(ConsonantDescriptor {
+            kind: Some("burst".to_string()),
+            start: t0,
+            end: t0 + 0.032,
+            use_jet_model: Some(false),
+            bp_low: Some(600.0),
+            bp_high: Some(6400.0),
+            peak1: Some(2400.0),
+            peak2: Some(4400.0),
+            amp_rel: Some(0.55),
+            ..Default::default()
+        });
+    }
+
+    let mut plosive_ratios = Vec::with_capacity(srs.len());
+    for &sr in &srs {
+        let n = ((sr as f64) * 0.68).round() as usize;
+        let track = synthesize_consonant_track(&bursts, n, sr, 0.2, false, 4048, None, None);
+        assert!(track.iter().all(|v| v.is_finite()));
+        let pcm: Vec<f32> = track.iter().map(|&v| v as f32).collect();
+        let ratio =
+            measure_band_ratio_db(&pcm, 0.04, 0.64, sr, (600.0, 1800.0), (2200.0, 5800.0));
+        plosive_ratios.push(ratio);
+    }
+    let plosive_drift = plosive_ratios
+        .iter()
+        .copied()
+        .fold(f64::NEG_INFINITY, f64::max)
+        - plosive_ratios.iter().copied().fold(f64::INFINITY, f64::min);
+    assert!(
+        plosive_drift < 1.0,
+        "plosive burst cross-rate tilt drift exceeded 1.0 dB: {plosive_drift:.3} dB (ratios={plosive_ratios:?})"
+    );
+}
+
+#[test]
+fn test_cross_rate_voiced_lip_radiation_and_aspiration_tilt_invariance() {
+    let srs = [16000_u32, 24000, 48000, 96000];
+
+    // 1. Voiced vowel lip-radiation spectral balance across 16/24/48/96 kHz for Male & Female.
+    //    Bands (120..500 Hz vs 600..1800 Hz) span the 255 Hz lip-radiation corner while staying
+    //    below F4/F5/F6 cascade higher-pole Nyquist warping at 16 kHz.
+    for (voice, f0, f1, f2, f3, f4) in [
+        (PhoneticsVoice::Male, 128.0, 720.0, 1180.0, 2550.0, 3550.0),
+        (PhoneticsVoice::Female, 190.0, 700.0, 1220.0, 2750.0, 3850.0),
+    ] {
+        let mk = |t: f64, av: f64| SynthesisKnot {
+            t,
+            f0: Some(f0),
+            av: Some(av),
+            ah: Some(0.0),
+            f1: Some(f1),
+            f2: Some(f2),
+            f3: Some(f3),
+            f4: Some(f4),
+            ..Default::default()
+        };
+        let plan = SynthesisPlan {
+            duration: 0.60,
+            voice,
+            f0_ref: f0,
+            vt_scale: 1.0,
+            seed: 777,
+            knots: vec![
+                mk(0.0, 0.0),
+                mk(0.05, 0.85),
+                mk(0.55, 0.85),
+                mk(0.60, 0.0),
+            ],
+            ..Default::default()
+        };
+
+        let mut ratios = Vec::with_capacity(srs.len());
+        for &sr in &srs {
+            let out = synthesize_from_plan(
+                &plan,
+                Some(&SynthesizePlanOptions {
+                    sample_rate: Some(sr),
+                    oversample: Some(4),
+                    voice_print: Some(VoicePrintSetting::Disabled(false)),
+                    principles: Some(PhoneticsPrinciplesPatch {
+                        piriform_notch: Some(false),
+                        studio_voice_print: Some(false),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+            );
+            assert!(out.pcm.iter().all(|v| v.is_finite()));
+            let ratio =
+                measure_band_ratio_db(&out.pcm, 0.12, 0.48, sr, (120.0, 500.0), (600.0, 1800.0));
+            ratios.push(ratio);
+        }
+        let drift = ratios.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+            - ratios.iter().copied().fold(f64::INFINITY, f64::min);
+        let drift_24_96 = ratios[1..].iter().copied().fold(f64::NEG_INFINITY, f64::max)
+            - ratios[1..].iter().copied().fold(f64::INFINITY, f64::min);
+        if voice == PhoneticsVoice::Male {
+            assert!(
+                drift < 0.5,
+                "voiced Male lip-radiation cross-rate drift exceeded 0.5 dB: {drift:.3} dB (ratios={ratios:?})"
+            );
+        } else {
+            // Female F5/F6 (5.1/6.4 kHz) introduce ~0.4 dB cascade higher-pole skirt boost at 16 kHz.
+            assert!(
+                drift < 0.9 && drift_24_96 < 0.5,
+                "voiced Female lip-radiation cross-rate drift out of bounds: full={drift:.3} dB, 24-96={drift_24_96:.3} dB (ratios={ratios:?})"
+            );
+        }
+    }
+
+    // 2. Breathy / aspirated voiced speech spectral balance across 16/24/48/96 kHz.
+    let mk_asp = |t: f64, av: f64, ah: f64| SynthesisKnot {
+        t,
+        f0: Some(150.0),
+        av: Some(av),
+        ah: Some(ah),
+        f1: Some(680.0),
+        f2: Some(1220.0),
+        f3: Some(2550.0),
+        f4: Some(3550.0),
+        ..Default::default()
+    };
+    let asp_plan = SynthesisPlan {
+        duration: 0.65,
+        voice: PhoneticsVoice::Male,
+        f0_ref: 150.0,
+        vt_scale: 1.0,
+        seed: 909,
+        knots: vec![
+            mk_asp(0.0, 0.0, 0.0),
+            mk_asp(0.05, 0.65, 0.80),
+            mk_asp(0.60, 0.65, 0.80),
+            mk_asp(0.65, 0.0, 0.0),
+        ],
+        ..Default::default()
+    };
+
+    let mut asp_ratios = Vec::with_capacity(srs.len());
+    for &sr in &srs {
+        let out = synthesize_from_plan(
+            &asp_plan,
+            Some(&SynthesizePlanOptions {
+                sample_rate: Some(sr),
+                oversample: Some(4),
+                voice_print: Some(VoicePrintSetting::Disabled(false)),
+                principles: Some(PhoneticsPrinciplesPatch {
+                    piriform_notch: Some(false),
+                    studio_voice_print: Some(false),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+        );
+        assert!(out.pcm.iter().all(|v| v.is_finite()));
+        let ratio =
+            measure_band_ratio_db(&out.pcm, 0.12, 0.55, sr, (120.0, 500.0), (600.0, 1500.0));
+        asp_ratios.push(ratio);
+    }
+    let asp_drift = asp_ratios.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+        - asp_ratios.iter().copied().fold(f64::INFINITY, f64::min);
+    let asp_drift_24_96 = asp_ratios[1..].iter().copied().fold(f64::NEG_INFINITY, f64::max)
+        - asp_ratios[1..].iter().copied().fold(f64::INFINITY, f64::min);
+    assert!(
+        asp_drift < 0.6 && asp_drift_24_96 < 0.5,
+        "aspirated speech cross-rate drift out of bounds: full={asp_drift:.3} dB, 24-96={asp_drift_24_96:.3} dB (ratios={asp_ratios:?})"
+    );
+}
