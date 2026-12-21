@@ -1383,11 +1383,7 @@ pub fn synthesize_from_plan(
     );
 
     let z_dir = ((-TWO_PI * 255.0) / sr_f).exp();
-    let dir_base = (if voice == VoiceGender::Male {
-        3.25
-    } else {
-        2.72
-    }) * (sr_f / 24000.0).powf(0.85);
+    let dir_base = compute_lip_radiation_dir_base(voice, sr_f);
 
     let mut prev_glot = 0.0;
     for i in 0..n {
@@ -2197,5 +2193,122 @@ pub fn synthesize_from_plan(
             f2: f2_curve,
             f3: f3_curve,
         },
+    }
+}
+
+#[inline]
+fn compute_lip_radiation_dir_base(voice: VoiceGender, sr_f: f64) -> f64 {
+    let base = if voice == VoiceGender::Male {
+        3.25
+    } else {
+        2.72
+    };
+    let sr_scale = if sr_f.is_finite() && sr_f > 0.0 {
+        clamp(sr_f / 24000.0, 0.25, 8.0)
+    } else {
+        1.0
+    };
+    base * sr_scale
+}
+
+#[cfg(test)]
+mod differentiator_tests {
+    use super::*;
+
+    #[test]
+    fn test_lip_radiation_dir_base_24khz_calibration_and_clamping() {
+        // Exact 24 kHz voiced radiation calibration must be preserved.
+        assert_eq!(compute_lip_radiation_dir_base(VoiceGender::Male, 24000.0), 3.25);
+        assert_eq!(compute_lip_radiation_dir_base(VoiceGender::Female, 24000.0), 2.72);
+
+        // Linear scaling across 16 kHz..96 kHz.
+        for &(sr, ratio) in &[(16000.0, 16.0 / 24.0), (48000.0, 2.0), (96000.0, 4.0)] {
+            assert!(
+                (compute_lip_radiation_dir_base(VoiceGender::Male, sr) - 3.25 * ratio).abs() < 1e-12
+            );
+            assert!(
+                (compute_lip_radiation_dir_base(VoiceGender::Female, sr) - 2.72 * ratio).abs()
+                    < 1e-12
+            );
+        }
+
+        // Safe clamping on low, extreme, and invalid sample rates.
+        for &edge_sr in &[0.0, -24000.0, 50.0, 1000.0, f64::NAN, f64::INFINITY, 1e9] {
+            let m = compute_lip_radiation_dir_base(VoiceGender::Male, edge_sr);
+            let f = compute_lip_radiation_dir_base(VoiceGender::Female, edge_sr);
+            assert!(m.is_finite() && m > 0.0 && m <= 3.25 * 8.0 + 1e-12);
+            assert!(f.is_finite() && f > 0.0 && f <= 2.72 * 8.0 + 1e-12);
+        }
+    }
+
+    #[test]
+    fn test_lip_radiation_and_aspiration_differentiator_cross_rate_invariance() {
+        let srs = [16000.0_f64, 24000.0, 48000.0, 96000.0];
+
+        // 1. Pure leaky lip-radiation differentiator magnitude |dir_base * (1 - z_dir e^{-jw})|
+        //    at 1000 Hz across 16, 24, 48, 96 kHz (was 2.33 dB drift with powf(0.85)).
+        for voice in [VoiceGender::Male, VoiceGender::Female] {
+            let mut gain_dbs = Vec::with_capacity(srs.len());
+            for &sr_f in &srs {
+                let z_dir = ((-TWO_PI * 255.0) / sr_f).exp();
+                let dir_base = compute_lip_radiation_dir_base(voice, sr_f);
+                let w = (TWO_PI * 1000.0) / sr_f;
+                let re = dir_base * (1.0 - z_dir * w.cos());
+                let im = dir_base * (z_dir * w.sin());
+                gain_dbs.push(20.0 * re.hypot(im).log10());
+            }
+            let drift = gain_dbs.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                - gain_dbs.iter().copied().fold(f64::INFINITY, f64::min);
+            assert!(
+                drift < 0.5,
+                "pure lip-radiation {voice:?} cross-rate gain drift exceeded 0.5 dB: {drift:.3} dB (gains={gain_dbs:?})"
+            );
+        }
+
+        // 2. Voiced lip-radiation transfer function H_rad(f) = chest_weight + dir_base * (1 - z_dir e^{-jw})
+        //    evaluated at low (200 Hz) vs mid-high (1500 Hz) across 16, 24, 48, 96 kHz.
+        for (voice, chest_weight) in [(VoiceGender::Male, 0.93_f64), (VoiceGender::Female, 0.81)] {
+            let mut tilt_dbs = Vec::with_capacity(srs.len());
+            for &sr_f in &srs {
+                let z_dir = ((-TWO_PI * 255.0) / sr_f).exp();
+                let dir_base = compute_lip_radiation_dir_base(voice, sr_f);
+                let eval_mag_db = |f_hz: f64| -> f64 {
+                    let w = (TWO_PI * f_hz) / sr_f;
+                    let re = chest_weight + dir_base * (1.0 - z_dir * w.cos());
+                    let im = dir_base * (z_dir * w.sin());
+                    20.0 * re.hypot(im).log10()
+                };
+                tilt_dbs.push(eval_mag_db(1500.0) - eval_mag_db(200.0));
+            }
+            let drift = tilt_dbs.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                - tilt_dbs.iter().copied().fold(f64::INFINITY, f64::min);
+            assert!(
+                drift < 0.5,
+                "lip-radiation {voice:?} cross-rate tilt drift exceeded 0.5 dB: {drift:.3} dB (tilts={tilt_dbs:?})"
+            );
+        }
+
+        // 3. Aspiration noise pre-emphasis H_asp(f) = 1 + 0.85 * dir_base * (1 - z_dir e^{-jw})
+        //    across 16, 24, 48, 96 kHz.
+        for voice in [VoiceGender::Male, VoiceGender::Female] {
+            let mut asp_tilts = Vec::with_capacity(srs.len());
+            for &sr_f in &srs {
+                let z_dir = ((-TWO_PI * 255.0) / sr_f).exp();
+                let dir_base = compute_lip_radiation_dir_base(voice, sr_f);
+                let eval_asp_db = |f_hz: f64| -> f64 {
+                    let w = (TWO_PI * f_hz) / sr_f;
+                    let re = 1.0 + 0.85 * dir_base * (1.0 - z_dir * w.cos());
+                    let im = 0.85 * dir_base * (z_dir * w.sin());
+                    20.0 * re.hypot(im).log10()
+                };
+                asp_tilts.push(eval_asp_db(1200.0) - eval_asp_db(200.0));
+            }
+            let drift = asp_tilts.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                - asp_tilts.iter().copied().fold(f64::INFINITY, f64::min);
+            assert!(
+                drift < 0.5,
+                "aspiration {voice:?} cross-rate tilt drift exceeded 0.5 dB: {drift:.3} dB (tilts={asp_tilts:?})"
+            );
+        }
     }
 }

@@ -49,12 +49,19 @@ fn build_klatt_turbulence_excitation(work_len: usize, sr: f64, seed: u32) -> Vec
     if work_len == 0 {
         return raw;
     }
+    const REF_SR: f64 = 24000.0;
+    let sr_scale = if sr.is_finite() && sr > 0.0 {
+        clamp(sr / REF_SR, 0.05, 8.0)
+    } else {
+        1.0
+    };
+    let diff_gain = 1.35 * sr_scale;
     let mut prev = lp[0];
     for i in 0..work_len {
         let x = lp[i];
         let diff = x - prev;
         prev = x;
-        raw[i] = 1.35 * diff + 0.22 * x;
+        raw[i] = diff_gain * diff + 0.22 * x;
     }
     raw
 }
@@ -2098,5 +2105,75 @@ mod tests {
         let track_zero_sr =
             synthesize_consonant_track(&[valid_desc], 512, 0, 0.15, false, 1, None, None);
         assert!(track_zero_sr.iter().all(|&v| v == 0.0));
+    }
+
+    #[test]
+    fn test_turbulence_excitation_cross_rate_spectral_tilt_and_safety() {
+        // Verify cross-rate spectral tilt invariance across 16, 24, 48, and 96 kHz
+        // using direct DFT band power (avoids RBJ biquad warping near Nyquist in the meter).
+        let srs = [16000.0_f64, 24000.0, 48000.0, 96000.0];
+        let mut ratios_db = Vec::with_capacity(srs.len());
+
+        for &sr in &srs {
+            let work_len = (sr * 0.8).round() as usize;
+            let raw = build_klatt_turbulence_excitation(work_len, sr, 0x1234_5678);
+            assert_all_finite(&raw, &format!("turbulence sr={sr}"));
+
+            // Evaluate average Goertzel/DFT power across low (400..1500 Hz) and high (2000..6000 Hz)
+            // grids using fixed-duration Hann windows so frequency resolution matches across rates.
+            let win_len = (sr * 0.04).round() as usize;
+            let hop = win_len / 2;
+            let mut win = vec![0.0; win_len];
+            for (i, slot) in win.iter_mut().enumerate() {
+                *slot = 0.5 - 0.5 * ((TWO_PI * (i as f64)) / ((win_len - 1) as f64)).cos();
+            }
+            let goertzel_power = |seg: &[f64], f_hz: f64| -> f64 {
+                let w = (TWO_PI * f_hz) / sr;
+                let coeff = 2.0 * w.cos();
+                let mut s1 = 0.0;
+                let mut s2 = 0.0;
+                for (i, &v) in seg.iter().enumerate() {
+                    let s0 = v * win[i] + coeff * s1 - s2;
+                    s2 = s1;
+                    s1 = s0;
+                }
+                s1 * s1 + s2 * s2 - coeff * s1 * s2
+            };
+
+            let mut e_lo = 0.0;
+            let mut e_hi = 0.0;
+            let mut st = (sr * 0.05).round() as usize;
+            while st + win_len <= raw.len() {
+                let frame = &raw[st..st + win_len];
+                for f in (400..=1500).step_by(100) {
+                    e_lo += goertzel_power(frame, f as f64);
+                }
+                for f in (2000..=6000).step_by(200) {
+                    e_hi += goertzel_power(frame, f as f64);
+                }
+                st += hop;
+            }
+            let ratio_db = 10.0 * (e_hi.max(1e-18) / e_lo.max(1e-18)).log10();
+            ratios_db.push(ratio_db);
+        }
+
+        let min_db = ratios_db.iter().copied().fold(f64::INFINITY, f64::min);
+        let max_db = ratios_db.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let drift_db = max_db - min_db;
+        assert!(
+            drift_db < 1.0,
+            "turbulence excitation cross-rate tilt drift too high: {drift_db:.3} dB (ratios={ratios_db:?})"
+        );
+
+        // Verify safe clamping at low, extreme, and invalid sample rates.
+        for &edge_sr in &[0.0, -24000.0, 50.0, 1000.0, 8000.0, f64::NAN, f64::INFINITY, 1e9] {
+            let raw = build_klatt_turbulence_excitation(256, edge_sr, 42);
+            assert_all_finite(&raw, &format!("edge sr={edge_sr}"));
+            let peak = raw.iter().fold(0.0_f64, |a, &b| a.max(b.abs()));
+            assert!(
+                peak < 1e3,
+                "turbulence excitation exploded at edge sr={edge_sr}: peak={peak}"
+            );
+        }
     }
 }
