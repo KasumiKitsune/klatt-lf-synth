@@ -95,6 +95,9 @@ pub struct LfLut {
     pub open: Vec<f64>,
     pub te: Vec<f64>,
     pub stride: usize,
+    mip_waves: Vec<f32>,
+    mip_stride: usize,
+    mip_level_stride: usize,
 }
 
 pub fn solve_lf_cycle_params(rd: f64) -> LfCycleParams {
@@ -171,9 +174,72 @@ const LF_RD_MIN: f64 = 0.35;
 const LF_RD_MAX: f64 = 3.0;
 const LF_RD_STEPS: usize = 88;
 const LF_PHASE_N: usize = 2048;
+const LF_MIP_PHASE_N: usize = 1024;
+const LF_MIP_BASE_HARMONICS: f64 = 512.0;
+const LF_MIP_HARMONIC_CEILINGS: [usize; 7] = [256, 128, 64, 32, 16, 8, 4];
+const LF_MIP_LEVELS: usize = LF_MIP_HARMONIC_CEILINGS.len();
+const LF_MIP_TARGET_RATIO: f64 = 0.375;
 const CENTS_TO_RATIO: f64 = std::f64::consts::LN_2 / 1200.0;
 const LF_RESIDUAL_RMS_REF: f64 = 0.155;
 const GLOTTAL_BLOCK_BASE: usize = 4096;
+
+/// Pure-Rust in-place radix-2 Cooley-Tukey FFT/IFFT for power-of-two lengths.
+fn fft_radix2_in_place(re: &mut [f64], im: &mut [f64], inverse: bool) {
+    let n = re.len();
+    debug_assert_eq!(n, im.len());
+    debug_assert!(n.is_power_of_two());
+
+    let mut j = 0usize;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while (j & bit) != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+
+    let sign = if inverse { 1.0 } else { -1.0 };
+    let mut len = 2usize;
+    while len <= n {
+        let ang = (sign * TWO_PI) / (len as f64);
+        let wlen_r = ang.cos();
+        let wlen_i = ang.sin();
+        let half = len >> 1;
+        let mut i = 0usize;
+        while i < n {
+            let mut w_r = 1.0;
+            let mut w_i = 0.0;
+            for k in 0..half {
+                let u_r = re[i + k];
+                let u_i = im[i + k];
+                let v_r = re[i + k + half] * w_r - im[i + k + half] * w_i;
+                let v_i = re[i + k + half] * w_i + im[i + k + half] * w_r;
+                re[i + k] = u_r + v_r;
+                im[i + k] = u_i + v_i;
+                re[i + k + half] = u_r - v_r;
+                im[i + k + half] = u_i - v_i;
+                let next_wr = w_r * wlen_r - w_i * wlen_i;
+                w_i = w_r * wlen_i + w_i * wlen_r;
+                w_r = next_wr;
+            }
+            i += len;
+        }
+        len <<= 1;
+    }
+
+    if inverse {
+        let inv_n = 1.0 / (n as f64);
+        for k in 0..n {
+            re[k] *= inv_n;
+            im[k] *= inv_n;
+        }
+    }
+}
 
 static CACHED_LF_LUT: OnceLock<LfLut> = OnceLock::new();
 
@@ -181,13 +247,22 @@ pub fn get_lf_lut() -> &'static LfLut {
     CACHED_LF_LUT.get_or_init(|| {
         let rows = LF_RD_STEPS + 1;
         let stride = LF_PHASE_N + 1;
+        let mip_stride = LF_MIP_PHASE_N + 1;
+        let mip_level_stride = rows * mip_stride;
         let mut wave = vec![0.0; rows * stride];
         let mut open = vec![0.0; rows * stride];
         let mut te_arr = vec![0.0; rows];
+        let mut mip_waves = vec![0.0f32; LF_MIP_LEVELS * mip_level_stride];
         let mut e_tmp = vec![0.0; LF_PHASE_N];
         let mut w_tmp = vec![0.0; LF_PHASE_N];
         let mut raw_row = vec![0.0; LF_PHASE_N];
+        let mut fft_re = vec![0.0; LF_PHASE_N];
+        let mut fft_im = vec![0.0; LF_PHASE_N];
+        let mut mip_re = vec![0.0; LF_MIP_PHASE_N];
+        let mut mip_im = vec![0.0; LF_MIP_PHASE_N];
         let inv_n = 1.0 / (LF_PHASE_N as f64);
+        let inv_mip_n = 1.0 / (LF_MIP_PHASE_N as f64);
+        let mip_fft_scale = (LF_MIP_PHASE_N as f64) * inv_n;
 
         let k_radius: isize = 14;
         let k_sigma_base = 2.85_f64;
@@ -270,6 +345,37 @@ pub fn get_lf_lut() -> &'static LfLut {
             }
             wave[row_off + LF_PHASE_N] = wave[row_off];
             open[row_off + LF_PHASE_N] = open[row_off];
+
+            // Precompute octave-spaced bandlimited mipmap levels from the zero-mean base row.
+            fft_re.copy_from_slice(&wave[row_off..row_off + LF_PHASE_N]);
+            fft_im.fill(0.0);
+            fft_radix2_in_place(&mut fft_re, &mut fft_im, false);
+
+            for (lvl, &h_max) in LF_MIP_HARMONIC_CEILINGS.iter().enumerate() {
+                mip_re.fill(0.0);
+                mip_im.fill(0.0);
+                for h in 1..=h_max {
+                    let re_pos = fft_re[h] * mip_fft_scale;
+                    let im_pos = fft_im[h] * mip_fft_scale;
+                    mip_re[h] = re_pos;
+                    mip_im[h] = im_pos;
+                    mip_re[LF_MIP_PHASE_N - h] = re_pos;
+                    mip_im[LF_MIP_PHASE_N - h] = -im_pos;
+                }
+                fft_radix2_in_place(&mut mip_re, &mut mip_im, true);
+
+                let mut mip_mean = 0.0;
+                for &v in &mip_re {
+                    mip_mean += v;
+                }
+                mip_mean *= inv_mip_n;
+
+                let dst_off = lvl * mip_level_stride + r * mip_stride;
+                for k in 0..LF_MIP_PHASE_N {
+                    mip_waves[dst_off + k] = (mip_re[k] - mip_mean) as f32;
+                }
+                mip_waves[dst_off + LF_MIP_PHASE_N] = mip_waves[dst_off];
+            }
         }
 
         LfLut {
@@ -277,6 +383,9 @@ pub fn get_lf_lut() -> &'static LfLut {
             open,
             te: te_arr,
             stride,
+            mip_waves,
+            mip_stride,
+            mip_level_stride,
         }
     })
 }
@@ -425,6 +534,9 @@ pub fn generate_glottal_source_with_ext(
     let lf_open = &lut.open;
     let lf_te = &lut.te;
     let lf_stride = lut.stride;
+    let lf_mip_waves = &lut.mip_waves;
+    let lf_mip_stride = lut.mip_stride;
+    let lf_mip_level_stride = lut.mip_level_stride;
 
     let res_table: Option<&[f32]> = voice_print.and_then(|vp| {
         if vp.glottal_residual256.len() == 256
@@ -561,8 +673,8 @@ pub fn generate_glottal_source_with_ext(
     let mut smooth_amp_scale = 0.0;
     let mut cur_cycle_pitch_mul = 1.0;
 
-    let fir_taps = os * 16 + 1;
-    let fir = design_lowpass_sinc_fir(fir_taps, 0.472 / (os as f64));
+    let fir_taps = os * 48 + 1;
+    let fir = design_lowpass_sinc_fir(fir_taps, 0.435 / (os as f64));
     let half = (fir_taps - 1) >> 1;
     let lead_base = half / os;
     let hist_len_os = 2 * half;
@@ -828,9 +940,33 @@ pub fn generate_glottal_source_with_ext(
                         0.0
                     };
 
+                    let f0_min_sub = if creak_arr
+                        .and_then(|c| c.get(base_idx).copied())
+                        .map_or(false, |v| v > 0.02)
+                    {
+                        30.0
+                    } else if is_singing {
+                        36.0
+                    } else {
+                        48.0
+                    };
+                    let f0_max_sub = if is_singing { 1480.0 } else { 1180.0 };
+
                     let mut env_sum = 0.0;
                     let mut mod_sum = 0.0;
                     let mut all_zero = true;
+                    let mut f0_inst = clamp(
+                        f0_base * cur_cycle_pitch_mul * flutter_mul,
+                        f0_min_sub,
+                        f0_max_sub,
+                    );
+                    let mut mip_ratio = (LF_MIP_BASE_HARMONICS / LF_MIP_TARGET_RATIO)
+                        * (f0_inst * inv_sr_os);
+                    let mut mip_f = if mip_ratio > 1.0 {
+                        mip_ratio.log2().min(LF_MIP_LEVELS as f64)
+                    } else {
+                        0.0
+                    };
 
                     for sub in 0..os {
                         if !active_voicing {
@@ -861,6 +997,18 @@ pub fn generate_glottal_source_with_ext(
                             );
                             smooth_rd_f = cur_rd_f;
                             smooth_amp_scale = cur_amp_scale;
+                            f0_inst = clamp(
+                                f0_base * cur_cycle_pitch_mul * flutter_mul,
+                                f0_min_sub,
+                                f0_max_sub,
+                            );
+                            mip_ratio = (LF_MIP_BASE_HARMONICS / LF_MIP_TARGET_RATIO)
+                                * (f0_inst * inv_sr_os);
+                            mip_f = if mip_ratio > 1.0 {
+                                mip_ratio.log2().min(LF_MIP_LEVELS as f64)
+                            } else {
+                                0.0
+                            };
                         }
 
                         smooth_rd_f += glottal_smooth_alpha * (cur_rd_f - smooth_rd_f);
@@ -868,16 +1016,69 @@ pub fn generate_glottal_source_with_ext(
 
                         let r_idx = (smooth_rd_f as isize).clamp(0, (LF_RD_STEPS - 1) as isize) as usize;
                         let r_frac = smooth_rd_f - (r_idx as f64);
-                        let ph_scaled = phase.clamp(0.0, 0.999_999_999_999) * (LF_PHASE_N as f64);
+                        let ph_clamped = phase.clamp(0.0, 0.999_999_999_999);
+                        let ph_scaled = ph_clamped * (LF_PHASE_N as f64);
                         let k_idx = (ph_scaled as usize).min(LF_PHASE_N - 1);
                         let k_frac = ph_scaled - (k_idx as f64);
 
                         let off0 = r_idx * lf_stride + k_idx;
                         let off1 = off0 + lf_stride;
 
-                        let w0 = lf_wave[off0] + k_frac * (lf_wave[off0 + 1] - lf_wave[off0]);
-                        let w1 = lf_wave[off1] + k_frac * (lf_wave[off1 + 1] - lf_wave[off1]);
-                        let mut glot_wave = w0 + r_frac * (w1 - w0);
+                        let mut glot_wave = if mip_f == 0.0 {
+                            let w0 = lf_wave[off0] + k_frac * (lf_wave[off0 + 1] - lf_wave[off0]);
+                            let w1 = lf_wave[off1] + k_frac * (lf_wave[off1 + 1] - lf_wave[off1]);
+                            w0 + r_frac * (w1 - w0)
+                        } else {
+                            let ph_mip = ph_clamped * (LF_MIP_PHASE_N as f64);
+                            let mk_idx = (ph_mip as usize).min(LF_MIP_PHASE_N - 1);
+                            let mk_frac = ph_mip - (mk_idx as f64);
+                            let m_row_off = r_idx * lf_mip_stride + mk_idx;
+
+                            if mip_f < 1.0 {
+                                let w0 = lf_wave[off0] + k_frac * (lf_wave[off0 + 1] - lf_wave[off0]);
+                                let w1 = lf_wave[off1] + k_frac * (lf_wave[off1 + 1] - lf_wave[off1]);
+                                let val_hi = w0 + r_frac * (w1 - w0);
+
+                                let mo0 = m_row_off;
+                                let mo1 = mo0 + lf_mip_stride;
+                                let mw0 = (lf_mip_waves[mo0] as f64)
+                                    + mk_frac * ((lf_mip_waves[mo0 + 1] as f64) - (lf_mip_waves[mo0] as f64));
+                                let mw1 = (lf_mip_waves[mo1] as f64)
+                                    + mk_frac * ((lf_mip_waves[mo1 + 1] as f64) - (lf_mip_waves[mo1] as f64));
+                                let val_lo = mw0 + r_frac * (mw1 - mw0);
+
+                                val_hi + mip_f * (val_lo - val_hi)
+                            } else {
+                                let m_lvl = ((mip_f as usize) - 1).min(LF_MIP_LEVELS - 2);
+                                let m_frac = mip_f - ((m_lvl + 1) as f64);
+
+                                let base_hi = m_lvl * lf_mip_level_stride + m_row_off;
+                                let hi0 = (lf_mip_waves[base_hi] as f64)
+                                    + mk_frac
+                                        * ((lf_mip_waves[base_hi + 1] as f64)
+                                            - (lf_mip_waves[base_hi] as f64));
+                                let base_hi_next = base_hi + lf_mip_stride;
+                                let hi1 = (lf_mip_waves[base_hi_next] as f64)
+                                    + mk_frac
+                                        * ((lf_mip_waves[base_hi_next + 1] as f64)
+                                            - (lf_mip_waves[base_hi_next] as f64));
+                                let val_hi = hi0 + r_frac * (hi1 - hi0);
+
+                                let base_lo = base_hi + lf_mip_level_stride;
+                                let lo0 = (lf_mip_waves[base_lo] as f64)
+                                    + mk_frac
+                                        * ((lf_mip_waves[base_lo + 1] as f64)
+                                            - (lf_mip_waves[base_lo] as f64));
+                                let base_lo_next = base_lo + lf_mip_stride;
+                                let lo1 = (lf_mip_waves[base_lo_next] as f64)
+                                    + mk_frac
+                                        * ((lf_mip_waves[base_lo_next + 1] as f64)
+                                            - (lf_mip_waves[base_lo_next] as f64));
+                                let val_lo = lo0 + r_frac * (lo1 - lo0);
+
+                                val_hi + m_frac * (val_lo - val_hi)
+                            }
+                        };
 
                         if base_res_gate > 0.0 {
                             if let Some(rt) = res_table {
@@ -922,22 +1123,6 @@ pub fn generate_glottal_source_with_ext(
                             voiced_dur_sec = (voiced_dur_sec - 2.0 * inv_sr_os).max(0.0);
                         }
 
-                        let f0_min_sub = if creak_arr
-                            .and_then(|c| c.get(base_idx).copied())
-                            .map_or(false, |v| v > 0.02)
-                        {
-                            30.0
-                        } else if is_singing {
-                            36.0
-                        } else {
-                            48.0
-                        };
-                        let f0_max_sub = if is_singing { 1480.0 } else { 1180.0 };
-                        let f0_inst = clamp(
-                            f0_base * cur_cycle_pitch_mul * flutter_mul,
-                            f0_min_sub,
-                            f0_max_sub,
-                        );
                         phase += f0_inst * inv_sr_os;
 
                         if phase >= 1.0 {
@@ -961,6 +1146,18 @@ pub fn generate_glottal_source_with_ext(
                                     av_slow_cur,
                                     voiced_dur_sec,
                                 );
+                                f0_inst = clamp(
+                                    f0_base * cur_cycle_pitch_mul * flutter_mul,
+                                    f0_min_sub,
+                                    f0_max_sub,
+                                );
+                                mip_ratio = (LF_MIP_BASE_HARMONICS / LF_MIP_TARGET_RATIO)
+                                    * (f0_inst * inv_sr_os);
+                                mip_f = if mip_ratio > 1.0 {
+                                    mip_ratio.log2().min(LF_MIP_LEVELS as f64)
+                                } else {
+                                    0.0
+                                };
                             }
                         }
                     }
@@ -1049,11 +1246,26 @@ pub fn generate_glottal_source_with_ext(
         }
 
         if block_has_non_zero {
+            let fir_chunks = fir.chunks_exact(4);
+            let fir_rem = fir_chunks.remainder();
             for loc in 0..b_len {
                 let off = loc * os;
-                let mut acc = 0.0;
-                for j in 0..fir_taps {
-                    acc += chunk_os[off + j] * fir[j];
+                let src = &chunk_os[off..off + fir_taps];
+                let src_chunks = src.chunks_exact(4);
+                let src_rem = src_chunks.remainder();
+                let mut acc0 = 0.0;
+                let mut acc1 = 0.0;
+                let mut acc2 = 0.0;
+                let mut acc3 = 0.0;
+                for (sc, hc) in src_chunks.zip(fir_chunks.clone()) {
+                    acc0 += sc[0] * hc[0];
+                    acc1 += sc[1] * hc[1];
+                    acc2 += sc[2] * hc[2];
+                    acc3 += sc[3] * hc[3];
+                }
+                let mut acc = (acc0 + acc1) + (acc2 + acc3);
+                for (&s, &h) in src_rem.iter().zip(fir_rem.iter()) {
+                    acc += s * h;
                 }
                 glottal[b_start + loc] = acc;
             }
@@ -1072,5 +1284,403 @@ pub fn generate_glottal_source_with_ext(
         open_env,
         period_boundary,
         glottal_mod50,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fir_mag_db(h: &[f64], f_norm: f64) -> f64 {
+        let half = (h.len() - 1) >> 1;
+        let mut re = h[half];
+        for m in 1..=half {
+            re += 2.0 * h[half + m] * (TWO_PI * f_norm * (m as f64)).cos();
+        }
+        20.0 * re.abs().max(1e-12).log10()
+    }
+
+    fn measure_worst_alias_dbc(
+        glottal: &[f64],
+        sr: u32,
+        f0: f64,
+        guard_bins: usize,
+    ) -> (f64, f64) {
+        let n_fft = 16384usize;
+        assert!(
+            glottal.len() >= n_fft + 2048,
+            "signal too short for aliasing FFT"
+        );
+        let start = (glottal.len() - n_fft) / 2;
+        let seg = &glottal[start..start + n_fft];
+
+        let mut re = vec![0.0; n_fft];
+        let mut im = vec![0.0; n_fft];
+        let denom = (n_fft - 1) as f64;
+        for i in 0..n_fft {
+            let x = (TWO_PI * (i as f64)) / denom;
+            let win = 0.35875 - 0.48829 * x.cos() + 0.14128 * (2.0 * x).cos()
+                - 0.01168 * (3.0 * x).cos();
+            re[i] = seg[i] * win;
+        }
+        fft_radix2_in_place(&mut re, &mut im, false);
+
+        let half = n_fft / 2;
+        let mags: Vec<f64> = (0..half).map(|k| re[k].hypot(im[k])).collect();
+        let sr_f = sr as f64;
+        let bin_hz = sr_f / (n_fft as f64);
+
+        let f0_bin = (f0 / bin_hz).round() as usize;
+        let fund_lo = f0_bin.saturating_sub(guard_bins).max(1);
+        let fund_hi = (f0_bin + guard_bins + 1).min(half);
+        let fund_mag = mags[fund_lo..fund_hi]
+            .iter()
+            .copied()
+            .fold(0.0_f64, f64::max);
+        assert!(fund_mag > 1e-9, "fundamental peak missing");
+
+        let mut masked = vec![false; half];
+        for b in 0..guard_bins.max(12).min(half) {
+            masked[b] = true;
+        }
+        let mut k = 1usize;
+        while (k as f64) * f0 < 0.5 * sr_f {
+            let hb = (((k as f64) * f0) / bin_hz).round() as usize;
+            let lo = hb.saturating_sub(guard_bins);
+            let hi = (hb + guard_bins + 1).min(half);
+            for slot in &mut masked[lo..hi] {
+                *slot = true;
+            }
+            k += 1;
+        }
+
+        let mut worst_mag = 0.0_f64;
+        let mut worst_bin = 0usize;
+        for b in 0..half {
+            if !masked[b] && mags[b] > worst_mag {
+                worst_mag = mags[b];
+                worst_bin = b;
+            }
+        }
+        let dbc = 20.0 * (worst_mag / fund_mag).max(1e-12).log10();
+        (dbc, (worst_bin as f64) * bin_hz)
+    }
+
+    #[test]
+    fn test_decimation_fir_attenuation_at_nyquist() {
+        for os in 2usize..=8 {
+            let fir_taps = os * 48 + 1;
+            let cutoff = 0.435 / (os as f64);
+            let h = design_lowpass_sinc_fir(fir_taps, cutoff);
+            assert_eq!(h.len(), fir_taps);
+
+            let half = (fir_taps - 1) >> 1;
+            assert_eq!(half % os, 0, "group delay must be an exact multiple of os");
+
+            let nyq_db = fir_mag_db(&h, 0.50 / (os as f64));
+            let pass_db = fir_mag_db(&h, 0.35 / (os as f64));
+            assert!(
+                nyq_db <= -60.0,
+                "os={os}: expected <= -60 dB at Nyquist, got {nyq_db:.2} dB"
+            );
+            assert!(
+                pass_db >= -0.2,
+                "os={os}: expected flat passband at 0.35 fs, got {pass_db:.2} dB"
+            );
+        }
+    }
+
+    #[test]
+    fn test_lf_lut_mipmaps_zero_mean_and_bandlimited() {
+        let lut = get_lf_lut();
+        let rows = LF_RD_STEPS + 1;
+        assert_eq!(lut.mip_stride, LF_MIP_PHASE_N + 1);
+        assert_eq!(lut.mip_level_stride, rows * lut.mip_stride);
+        assert_eq!(lut.mip_waves.len(), LF_MIP_LEVELS * lut.mip_level_stride);
+
+        let extra_bytes = lut.mip_waves.len() * std::mem::size_of::<f32>();
+        assert!(
+            extra_bytes < 4 * 1024 * 1024,
+            "mipmap LUT memory {extra_bytes} bytes exceeds 4 MB budget"
+        );
+
+        let mut re = vec![0.0; LF_MIP_PHASE_N];
+        let mut im = vec![0.0; LF_MIP_PHASE_N];
+        for (lvl, &h_max) in LF_MIP_HARMONIC_CEILINGS.iter().enumerate() {
+            for &r in &[0usize, rows / 2, rows - 1] {
+                let off = lvl * lut.mip_level_stride + r * lut.mip_stride;
+                let row = &lut.mip_waves[off..off + lut.mip_stride];
+                assert_eq!(row[0], row[LF_MIP_PHASE_N], "wrap guard mismatch");
+
+                let mut mean = 0.0;
+                for k in 0..LF_MIP_PHASE_N {
+                    let v = row[k] as f64;
+                    assert!(v.is_finite());
+                    mean += v;
+                    re[k] = v;
+                    im[k] = 0.0;
+                }
+                mean /= LF_MIP_PHASE_N as f64;
+                assert!(
+                    mean.abs() < 1e-6,
+                    "lvl={lvl} row={r}: non-zero mean {mean:.3e}"
+                );
+
+                fft_radix2_in_place(&mut re, &mut im, false);
+                let fund = re[1].hypot(im[1]).max(1e-12);
+                let mut max_oob = 0.0_f64;
+                for h in (h_max + 1)..=(LF_MIP_PHASE_N / 2) {
+                    max_oob = max_oob.max(re[h].hypot(im[h]));
+                }
+                let oob_db = 20.0 * (max_oob / fund).max(1e-12).log10();
+                assert!(
+                    oob_db < -100.0,
+                    "lvl={lvl} (h_max={h_max}) row={r}: out-of-band energy {oob_db:.2} dBc"
+                );
+            }
+        }
+    }
+
+    fn clean_voice_print() -> VoicePrint {
+        VoicePrint {
+            id: "test-clean".to_string(),
+            sample_rate: 44100,
+            f0_median_hz: 200.0,
+            glottal_residual256: Vec::new(),
+            cavity_fir64: Vec::new(),
+            residual_mix: 0.0,
+            cavity_mix: 0.0,
+            flutter_cents: 0.0,
+        }
+    }
+
+    #[test]
+    fn test_worst_case_aliasing_below_minus_60_dbc() {
+        let clean_vp = clean_voice_print();
+
+        let cases = [
+            // Baseline DSP Metric 2 worst-case configuration
+            (16000u32, 2u32, 1180.0_f64, 0.35_f64, false, Some(&clean_vp), 18usize),
+            (16000u32, 2u32, 1180.0_f64, 0.35_f64, false, None, 40usize),
+            // High soprano singing at minimum sr and oversample
+            (16000u32, 2u32, 1480.0_f64, 0.35_f64, true, Some(&clean_vp), 18usize),
+            // Octave crossfade boundary stress case
+            (16000u32, 2u32, 941.0_f64, 0.35_f64, false, Some(&clean_vp), 18usize),
+            (24000u32, 2u32, 1480.0_f64, 0.35_f64, true, Some(&clean_vp), 18usize),
+            (44100u32, 4u32, 1180.0_f64, 0.35_f64, false, Some(&clean_vp), 18usize),
+        ];
+
+        for (sr, oversample, f0, rd, is_singing, vp, guard_bins) in cases {
+            let n = 22000usize;
+            let f0_arr = vec![f0; n];
+            let av_arr = vec![0.85; n];
+            let rd_arr = vec![rd; n];
+
+            let out = generate_glottal_source(GlottalSourceParams {
+                f0_arr: &f0_arr,
+                av_arr: &av_arr,
+                rd_arr: &rd_arr,
+                creak_arr: None,
+                f0_ref: f0.min(1180.0),
+                sr,
+                oversample,
+                seed: 20260401,
+                voice_print: vp,
+                is_singing,
+            });
+
+            assert!(out.glottal.iter().all(|v| v.is_finite()));
+            let steady = &out.glottal[2048..n - 1024];
+            let mean = steady.iter().sum::<f64>() / (steady.len() as f64);
+            let rms = (steady.iter().map(|v| v * v).sum::<f64>() / (steady.len() as f64)).sqrt();
+            assert!(rms > 1e-3, "glottal output unexpectedly silent");
+            assert!(
+                mean.abs() / rms < 0.02,
+                "sr={sr} os={oversample} f0={f0}: DC imbalance mean/rms={:.4}",
+                mean.abs() / rms
+            );
+
+            let (worst_dbc, worst_hz) =
+                measure_worst_alias_dbc(&out.glottal, sr, f0, guard_bins);
+            assert!(
+                worst_dbc < -60.0,
+                "sr={sr} os={oversample} f0={f0} rd={rd} vp={}: worst alias {worst_dbc:.2} dBc at {worst_hz:.1} Hz (expected < -60 dBc)",
+                vp.is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn test_pitch_glide_continuity_across_sr_and_os() {
+        for &sr in &[16000u32, 24000, 44100, 96000] {
+            for &oversample in &[2u32, 4, 8] {
+                let dur_sec = 0.6;
+                let n = ((dur_sec * (sr as f64)).round() as usize).max(2048);
+                let mut f0_arr = Vec::with_capacity(n);
+                let mut av_arr = Vec::with_capacity(n);
+                let rd_arr = vec![0.45; n];
+
+                // Continuous exponential glide from 60 Hz to 1480 Hz (>4.6 octaves)
+                let f0_start = 60.0_f64;
+                let f0_end = 1480.0_f64;
+                let ratio = f0_end / f0_start;
+                for i in 0..n {
+                    let t = (i as f64) / ((n - 1) as f64);
+                    f0_arr.push(f0_start * ratio.powf(t));
+                    let fade_in = ((i as f64) / (0.02 * (sr as f64))).min(1.0);
+                    let fade_out = (((n - 1 - i) as f64) / (0.02 * (sr as f64))).min(1.0);
+                    av_arr.push(0.8 * fade_in * fade_out);
+                }
+
+                let out = generate_glottal_source(GlottalSourceParams {
+                    f0_arr: &f0_arr,
+                    av_arr: &av_arr,
+                    rd_arr: &rd_arr,
+                    creak_arr: None,
+                    f0_ref: 220.0,
+                    sr,
+                    oversample,
+                    seed: 42,
+                    voice_print: None,
+                    is_singing: true,
+                });
+
+                assert!(
+                    out.glottal.iter().all(|v| v.is_finite()),
+                    "non-finite sample in glide sr={sr} os={oversample}"
+                );
+
+                // Check DC balance across the glide
+                let mean = out.glottal.iter().sum::<f64>() / (n as f64);
+                let rms = (out.glottal.iter().map(|v| v * v).sum::<f64>() / (n as f64)).sqrt();
+                assert!(rms > 1e-3);
+                assert!(
+                    mean.abs() / rms < 0.03,
+                    "sr={sr} os={oversample}: glide DC imbalance {:.4}",
+                    mean.abs() / rms
+                );
+
+                // Check smooth RMS envelope across overlapping 20 ms frames (no step discontinuities
+                // when crossing mipmap octave boundaries)
+                let win = ((0.020 * (sr as f64)).round() as usize).max(64);
+                let hop = (win / 4).max(16);
+                let start = ((0.05 * (sr as f64)).round() as usize).min(n / 4);
+                let end = n.saturating_sub(start + win);
+                let mut prev_rms: Option<f64> = None;
+                let mut idx = start;
+                while idx < end {
+                    let frame = &out.glottal[idx..idx + win];
+                    let frame_rms = (frame.iter().map(|v| v * v).sum::<f64>() / (win as f64)).sqrt();
+                    if let Some(pr) = prev_rms {
+                        let jump_db = 20.0 * (frame_rms / pr.max(1e-9)).abs().max(1e-9).log10();
+                        assert!(
+                            jump_db.abs() < 3.0,
+                            "sr={sr} os={oversample} idx={idx} (f0={:.1} Hz): sudden frame RMS jump {jump_db:.2} dB",
+                            f0_arr[idx]
+                        );
+                    }
+                    prev_rms = Some(frame_rms);
+                    idx += hop;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_decimation_group_delay_alignment() {
+        let sr = 24000u32;
+        let n = 4800usize;
+        let f0_arr = vec![150.0; n];
+        let av_arr = vec![0.85; n];
+        let rd_arr = vec![0.8; n];
+
+        let clean_vp = clean_voice_print();
+
+        let out_os2 = generate_glottal_source(GlottalSourceParams {
+            f0_arr: &f0_arr,
+            av_arr: &av_arr,
+            rd_arr: &rd_arr,
+            creak_arr: None,
+            f0_ref: 150.0,
+            sr,
+            oversample: 2,
+            seed: 99,
+            voice_print: Some(&clean_vp),
+            is_singing: false,
+        });
+        let out_os4 = generate_glottal_source(GlottalSourceParams {
+            f0_arr: &f0_arr,
+            av_arr: &av_arr,
+            rd_arr: &rd_arr,
+            creak_arr: None,
+            f0_ref: 150.0,
+            sr,
+            oversample: 4,
+            seed: 99,
+            voice_print: Some(&clean_vp),
+            is_singing: false,
+        });
+        let out_os8 = generate_glottal_source(GlottalSourceParams {
+            f0_arr: &f0_arr,
+            av_arr: &av_arr,
+            rd_arr: &rd_arr,
+            creak_arr: None,
+            f0_ref: 150.0,
+            sr,
+            oversample: 8,
+            seed: 99,
+            voice_print: Some(&clean_vp),
+            is_singing: false,
+        });
+
+        // Cross-correlation between os=2, os=4, os=8 must peak at lag=0 (exact group delay compensation)
+        for (label, other) in [("os2 vs os4", &out_os2.glottal), ("os8 vs os4", &out_os8.glottal)] {
+            let mut best_lag = 0isize;
+            let mut best_corr = f64::NEG_INFINITY;
+            for lag in -12isize..=12 {
+                let mut dot = 0.0;
+                for i in 1000..3800 {
+                    let j = (i as isize + lag) as usize;
+                    dot += out_os4.glottal[i] * other[j];
+                }
+                if dot > best_corr {
+                    best_corr = dot;
+                    best_lag = lag;
+                }
+            }
+            assert_eq!(
+                best_lag, 0,
+                "{label}: expected peak cross-correlation at lag 0, got lag {best_lag}"
+            );
+        }
+
+        // Verify negative GCI peak in glottal occurs near the end of open_env (where open_env drops to 0)
+        // and aligns consistently with period_boundary.
+        let mut boundary_indices = Vec::new();
+        for i in 800..3200 {
+            if out_os4.period_boundary[i] == 1 {
+                boundary_indices.push(i);
+            }
+        }
+        assert!(boundary_indices.len() >= 10, "expected periodic boundaries");
+        for win in boundary_indices.windows(2) {
+            let b0 = win[0];
+            let b1 = win[1];
+            let period = b1 - b0;
+            if period < 100 {
+                continue;
+            }
+            let (min_off, _) = out_os4.glottal[b0..b1]
+                .iter()
+                .enumerate()
+                .min_by(|a, b| a.1.total_cmp(b.1))
+                .unwrap();
+            let gci_phase = (min_off as f64) / (period as f64);
+            let te_expected = solve_lf_cycle_params(0.8).te;
+            assert!(
+                (gci_phase - te_expected).abs() < 0.08,
+                "GCI phase {gci_phase:.3} drifted from expected te={te_expected:.3}"
+            );
+        }
     }
 }
