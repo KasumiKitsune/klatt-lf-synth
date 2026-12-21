@@ -12,9 +12,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use klatt_core::{
     AutoDoubleTrackOptions, ChoirPart, EnsembleOptions, IpaCompileOverrides, JapaneseLexiconResult,
-    MidiImportOptions, MultilingualCompileOverrides, SingOptions, SingToWavOptions, SingingNote,
-    SingingScoreInput, SynthesizeIpaOptions, SynthesizeIpaToWavOptions, SynthesizeOptions,
-    SynthesizeToWavOptions, VocalScore, ALL_PHONETICS_LANGUAGES,
+    MidiImportOptions, MultilingualCompileOverrides, PresetLikeObject, SingOptions,
+    SingToWavOptions, SingingNote, SingingScoreInput, SynthesizeIpaOptions,
+    SynthesizeIpaToWavOptions, SynthesizeOptions, SynthesizeToWavOptions, VocalScore,
+    ALL_PHONETICS_LANGUAGES, MAX_SING_DURATION_SEC, MAX_SPEECH_DURATION_SEC,
+    MAX_SYNTH_DURATION_SEC, SUPPORTED_LANGUAGES, VOICE_PRINT_BASE_SR, VOICE_PRINT_FIR_TAPS,
+    VOICE_PRINT_GCI_PHASE, VOICE_PRINT_RESIDUAL_LEN,
 };
 use klatt_types::{
     AssExportOptions, ExtractVoicePrintOptions, GroundTruth, GroundTruthEvent, GroundTruthPhone,
@@ -2031,6 +2034,24 @@ pub fn detect_language(text: &str, hint: Option<&str>) -> String {
     klatt_core::detect_language(text, hint).as_str().to_owned()
 }
 
+/// Normalize BCP-47 / human language aliases to `"zh"`, `"ja"`, `"en"`, `"ipa"`, or `None` if unknown.
+#[pyfunction]
+#[pyo3(signature = (lang = None))]
+pub fn normalize_language_code(lang: Option<&str>) -> Option<String> {
+    lang.and_then(klatt_core::normalize_language_code)
+        .map(|code| code.as_str().to_owned())
+}
+
+/// Segment an inline code-switched utterance into language-tagged spans (`[{"lang", "text", "pauseAfterSec"}, ...]`).
+#[pyfunction]
+pub fn segment_code_switched_utterance<'py>(
+    py: Python<'py>,
+    text: &str,
+) -> PyResult<Bound<'py, PyList>> {
+    let spans = klatt_core::segment_code_switched_utterance(text);
+    serialize_to_pylist(py, &spans)
+}
+
 /// Convert Mandarin Hanzi or numeric text into tone-numbered Pinyin with polyphone disambiguation.
 #[pyfunction]
 pub fn hanzi_to_pinyin(text: &str) -> String {
@@ -2041,6 +2062,59 @@ pub fn hanzi_to_pinyin(text: &str) -> String {
 #[pyfunction]
 pub fn xsampa_to_ipa(xsampa: &str) -> String {
     klatt_core::xsampa_to_ipa(xsampa)
+}
+
+/// Return `True` if `text` contains unambiguous universal tonal/cross-linguistic IPA notation.
+#[pyfunction]
+pub fn is_universal_ipa_string(text: &str) -> bool {
+    klatt_core::is_universal_ipa_string(text)
+}
+
+/// Extract canonical compilable text from a preset dictionary or string.
+#[pyfunction]
+#[pyo3(signature = (item, lang = None))]
+pub fn extract_preset_input(
+    py: Python<'_>,
+    item: Option<&Bound<'_, PyAny>>,
+    lang: Option<&str>,
+) -> PyResult<String> {
+    let Some(obj) = item else {
+        return Ok(String::new());
+    };
+    if obj.is_none() {
+        return Ok(String::new());
+    }
+    if let Ok(s) = obj.extract::<String>() {
+        return Ok(s.trim().to_owned());
+    }
+    let jv = py_to_json_value(py, obj, true)?;
+    let preset: PresetLikeObject = serde_json::from_value(jv).map_err(|e| {
+        PyValueError::new_err(format!("Invalid preset item for extract_preset_input: {e}"))
+    })?;
+    Ok(klatt_core::extract_preset_input(&preset, lang))
+}
+
+/// Extract formatted phonetic display subtitle (`nǐ hǎo`, Romaji, or `/IPA/`) from a preset dictionary.
+#[pyfunction]
+#[pyo3(signature = (item, lang = None))]
+pub fn extract_preset_display_sub(
+    py: Python<'_>,
+    item: Option<&Bound<'_, PyAny>>,
+    lang: Option<&str>,
+) -> PyResult<String> {
+    let Some(obj) = item else {
+        return Ok(String::new());
+    };
+    if obj.is_none() {
+        return Ok(String::new());
+    }
+    let jv = py_to_json_value(py, obj, true)?;
+    let preset: PresetLikeObject = serde_json::from_value(jv).map_err(|e| {
+        PyValueError::new_err(format!(
+            "Invalid preset item for extract_preset_display_sub: {e}"
+        ))
+    })?;
+    Ok(klatt_core::extract_preset_display_sub(&preset, lang))
 }
 
 /// Encode mono PCM samples (`AudioSamples`, buffer, or float sequence) into RIFF WAVE bytes.
@@ -2641,7 +2715,29 @@ pub fn is_jpreprocess_enabled() -> bool {
 
 #[pymodule]
 fn klatt_lf_synth(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    let py = m.py();
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+
+    // Shared runtime constants (sourced directly from Rust core/types/dsp constants)
+    m.add(
+        "SUPPORTED_VOICES",
+        PyTuple::new(py, SUPPORTED_VOICES.iter().map(|v| v.as_str()))?,
+    )?;
+    m.add(
+        "SUPPORTED_LANGUAGES",
+        PyTuple::new(py, SUPPORTED_LANGUAGES.iter().map(|l| l.as_str()))?,
+    )?;
+    m.add(
+        "ALL_PHONETICS_LANGUAGES",
+        PyTuple::new(py, ALL_PHONETICS_LANGUAGES.iter().map(|l| l.as_str()))?,
+    )?;
+    m.add("MAX_SPEECH_DURATION_SEC", MAX_SPEECH_DURATION_SEC)?;
+    m.add("MAX_SING_DURATION_SEC", MAX_SING_DURATION_SEC)?;
+    m.add("MAX_SYNTH_DURATION_SEC", MAX_SYNTH_DURATION_SEC)?;
+    m.add("VOICE_PRINT_BASE_SR", VOICE_PRINT_BASE_SR)?;
+    m.add("VOICE_PRINT_RESIDUAL_LEN", VOICE_PRINT_RESIDUAL_LEN)?;
+    m.add("VOICE_PRINT_FIR_TAPS", VOICE_PRINT_FIR_TAPS)?;
+    m.add("VOICE_PRINT_GCI_PHASE", VOICE_PRINT_GCI_PHASE)?;
 
     m.add_class::<AudioSamples>()?;
     m.add_class::<AudioSamplesIter>()?;
@@ -2677,8 +2773,11 @@ fn klatt_lf_synth(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(detect_singing_language, m)?)?;
     m.add_function(wrap_pyfunction!(extract_voice_print, m)?)?;
     m.add_function(wrap_pyfunction!(detect_language, m)?)?;
+    m.add_function(wrap_pyfunction!(normalize_language_code, m)?)?;
+    m.add_function(wrap_pyfunction!(segment_code_switched_utterance, m)?)?;
     m.add_function(wrap_pyfunction!(hanzi_to_pinyin, m)?)?;
     m.add_function(wrap_pyfunction!(xsampa_to_ipa, m)?)?;
+    m.add_function(wrap_pyfunction!(is_universal_ipa_string, m)?)?;
     m.add_function(wrap_pyfunction!(encode_wav, m)?)?;
     m.add_function(wrap_pyfunction!(encode_wav_stereo, m)?)?;
     m.add_function(wrap_pyfunction!(decode_wav, m)?)?;
@@ -2690,6 +2789,8 @@ fn klatt_lf_synth(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(resolve_voice_profile, m)?)?;
     m.add_function(wrap_pyfunction!(supported_voices, m)?)?;
     m.add_function(wrap_pyfunction!(presets, m)?)?;
+    m.add_function(wrap_pyfunction!(extract_preset_input, m)?)?;
+    m.add_function(wrap_pyfunction!(extract_preset_display_sub, m)?)?;
     m.add_function(wrap_pyfunction!(singing_presets, m)?)?;
     m.add_function(wrap_pyfunction!(get_singing_preset_by_id, m)?)?;
     m.add_function(wrap_pyfunction!(get_singing_preset_groups, m)?)?;

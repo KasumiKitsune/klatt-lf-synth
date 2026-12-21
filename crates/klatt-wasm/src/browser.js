@@ -16,8 +16,10 @@ import {
   singAutoDoubleTrack,
   singEnsemble,
   singToWav,
+  speak,
   synthesize,
   synthesizeIpa,
+  synthesizeToWav,
 } from './index.js';
 import { createBrowserAudioRuntime } from './browser-runtime.js';
 
@@ -28,8 +30,10 @@ const runtime = createBrowserAudioRuntime({
   singAutoDoubleTrack,
   singEnsemble,
   singToWav,
+  speak,
   synthesize,
   synthesizeIpa,
+  synthesizeToWav,
 });
 
 export const {
@@ -38,9 +42,12 @@ export const {
   activateAudioRuntime,
   stop,
   playPcm,
+  playStereoPcm,
   disposeAudioRuntime,
   disposeAudio,
+  speakAsync,
   synthesizeAsync,
+  synthesizeToWavAsync,
   synthesizeMultilingualAsync,
   synthesizeIpaAsync,
   singAsync,
