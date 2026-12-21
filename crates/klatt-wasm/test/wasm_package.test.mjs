@@ -191,7 +191,7 @@ test('multilingual speech synthesis: Mandarin, English, Japanese, Cantonese IPA 
   assert.equal(yue.meta.hasLexicalTone, true);
   assert.ok(computeRms(yue.pcm) > 0.02);
 
-  const ipaDirect = synthesizeIpa('p_h a_55 t_h a_51', { format: 'xsampa', sampleRate: 24000 });
+  const ipaDirect = synthesizeIpa('p_h a_T_T t_h a_F', { format: 'xsampa', sampleRate: 24000 });
   assert.ok(ipaDirect.pcm instanceof Float32Array);
   assert.equal(ipaDirect.meta.format, 'xsampa');
 
@@ -835,7 +835,7 @@ test('TypeScript-declared IPA enums, prosodyContext, and TSV tier aliases deseri
   };
 
   for (const format of ['auto', 'ipa', 'xsampa']) {
-    const sample = format === 'xsampa' ? 'p_h a_55 t_h a_51' : '/sɪk5 fɐn55/';
+    const sample = format === 'xsampa' ? 'p_h a_T_T t_h a_F' : '/sɪk5 fɐn55/';
     const compiled = compileIpaUtterance(sample, {
       format,
       prosodyContext,

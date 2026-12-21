@@ -95,31 +95,37 @@ fn split_click_accompaniment(base: &str) -> Option<(char, &'static str)> {
     Some((first, click))
 }
 
-fn normalize_consonant_base(base: &str) -> String {
+/// Normalizes a consonant base symbol to a known key in `IPA_CONSONANT_TABLE_FEMALE`.
+/// Returns `None` if the symbol is unrecognized (without falling back to `"t"`).
+pub fn try_normalize_consonant_base(base: &str) -> Option<String> {
     if lookup_ipa_consonant_female(base).is_some() {
-        return base.to_string();
+        return Some(base.to_string());
     }
     let no_tie: String = base
         .chars()
         .filter(|&c| c != '\u{0361}' && c != '\u{035C}')
         .collect();
     if lookup_ipa_consonant_female(&no_tie).is_some() {
-        return no_tie;
+        return Some(no_tie);
     }
     if let Some((_, click)) = split_click_accompaniment(&no_tie) {
-        return click.to_string();
+        return Some(click.to_string());
     }
     for &(k, v) in CONSONANT_ALIASES {
         if k == base {
-            return v.to_string();
+            return Some(v.to_string());
         }
     }
     for &(k, v) in CONSONANT_ALIASES {
         if k == no_tie {
-            return v.to_string();
+            return Some(v.to_string());
         }
     }
-    "t".to_string()
+    None
+}
+
+fn normalize_consonant_base(base: &str) -> String {
+    try_normalize_consonant_base(base).unwrap_or_else(|| "t".to_string())
 }
 
 #[inline]
