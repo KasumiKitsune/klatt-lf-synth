@@ -424,6 +424,18 @@ pub fn extract_voice_print_setting_fast(
     })))
 }
 
+/// Sentinel wrapper distinguishing an omitted Python keyword argument from an explicit `None`.
+pub enum OptionalArg<'py> {
+    Omitted,
+    Present(Bound<'py, PyAny>),
+}
+
+impl<'py> FromPyObject<'py> for OptionalArg<'py> {
+    fn extract_bound(ob: &Bound<'py, PyAny>) -> PyResult<Self> {
+        Ok(Self::Present(ob.clone()))
+    }
+}
+
 /// Merge optional `options` dict, explicit named keyword arguments, and `**kwargs` into a target
 /// Rust options struct `T`, while extracting `voice_print` and `voice_slice` via zero-JSON fast paths.
 pub fn deserialize_merged_options_with_vp<T: DeserializeOwned + Default>(
@@ -432,10 +444,42 @@ pub fn deserialize_merged_options_with_vp<T: DeserializeOwned + Default>(
     explicit_pairs: &[(&str, Option<&Bound<'_, PyAny>>)],
     kwargs: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<(Option<T>, Option<VoicePrintSetting>, Option<VoiceSliceInput>)> {
+    deserialize_merged_options_with_vp_inner(py, options, explicit_pairs, None, kwargs, false)
+}
+
+/// Singing-specific variant of [`deserialize_merged_options_with_vp`] that detects explicit `None`
+/// for `noise_floor_db` / `noiseFloorDb` (in `options`, explicit `noise_floor_db` arg, or `**kwargs`)
+/// and sets `clearNoiseFloor = true` unless `clear_noise_floor` / `clearNoiseFloor` was explicitly provided.
+pub fn deserialize_merged_sing_options_with_vp<T: DeserializeOwned + Default>(
+    py: Python<'_>,
+    options: Option<&Bound<'_, PyDict>>,
+    explicit_pairs: &[(&str, Option<&Bound<'_, PyAny>>)],
+    explicit_noise_floor_db: Option<&Bound<'_, PyAny>>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<(Option<T>, Option<VoicePrintSetting>, Option<VoiceSliceInput>)> {
+    deserialize_merged_options_with_vp_inner(
+        py,
+        options,
+        explicit_pairs,
+        explicit_noise_floor_db,
+        kwargs,
+        true,
+    )
+}
+
+fn deserialize_merged_options_with_vp_inner<T: DeserializeOwned + Default>(
+    py: Python<'_>,
+    options: Option<&Bound<'_, PyDict>>,
+    explicit_pairs: &[(&str, Option<&Bound<'_, PyAny>>)],
+    explicit_noise_floor_db: Option<&Bound<'_, PyAny>>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+    track_explicit_null_noise_floor: bool,
+) -> PyResult<(Option<T>, Option<VoicePrintSetting>, Option<VoiceSliceInput>)> {
     let mut map = Map::new();
     let mut vp_out: Option<VoicePrintSetting> = None;
     let mut vs_out: Option<VoiceSliceInput> = None;
     let mut has_vp_or_vs = false;
+    let mut explicit_null_noise_floor = false;
 
     let mut handle_entry = |camel_key: String, val: &Bound<'_, PyAny>| -> PyResult<()> {
         if camel_key == "voicePrint" {
@@ -452,6 +496,16 @@ pub fn deserialize_merged_options_with_vp<T: DeserializeOwned + Default>(
             has_vp_or_vs = true;
             return Ok(());
         }
+        if track_explicit_null_noise_floor && camel_key == "noiseFloorDb" {
+            if val.is_none() {
+                map.remove("noiseFloorDb");
+                explicit_null_noise_floor = true;
+            } else {
+                map.insert(camel_key, py_to_json_value(py, val, true)?);
+                explicit_null_noise_floor = false;
+            }
+            return Ok(());
+        }
         if !val.is_none() {
             map.insert(camel_key, py_to_json_value(py, val, true)?);
         }
@@ -460,13 +514,14 @@ pub fn deserialize_merged_options_with_vp<T: DeserializeOwned + Default>(
 
     if let Some(opt_dict) = options {
         for (k, v) in opt_dict.iter() {
-            if v.is_none() {
-                continue;
-            }
             let raw_k: String = k
                 .extract()
                 .map_err(|_| PyTypeError::new_err("options dictionary keys must be strings"))?;
-            handle_entry(snake_to_camel(&raw_k), &v)?;
+            let camel_k = snake_to_camel(&raw_k);
+            if v.is_none() && !(track_explicit_null_noise_floor && camel_k == "noiseFloorDb") {
+                continue;
+            }
+            handle_entry(camel_k, &v)?;
         }
     }
 
@@ -478,16 +533,28 @@ pub fn deserialize_merged_options_with_vp<T: DeserializeOwned + Default>(
         }
     }
 
+    if let Some(nf_val) = explicit_noise_floor_db {
+        handle_entry("noiseFloorDb".to_string(), nf_val)?;
+    }
+
     if let Some(kw_dict) = kwargs {
         for (k, v) in kw_dict.iter() {
-            if v.is_none() {
-                continue;
-            }
             let raw_k: String = k
                 .extract()
                 .map_err(|_| PyTypeError::new_err("keyword argument names must be strings"))?;
-            handle_entry(snake_to_camel(&raw_k), &v)?;
+            let camel_k = snake_to_camel(&raw_k);
+            if v.is_none() && !(track_explicit_null_noise_floor && camel_k == "noiseFloorDb") {
+                continue;
+            }
+            handle_entry(camel_k, &v)?;
         }
+    }
+
+    if track_explicit_null_noise_floor
+        && explicit_null_noise_floor
+        && !map.contains_key("clearNoiseFloor")
+    {
+        map.insert("clearNoiseFloor".to_string(), Value::Bool(true));
     }
 
     if map.is_empty() && !has_vp_or_vs {

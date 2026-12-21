@@ -68,3 +68,17 @@ def check_voice_print_dict_keys() -> None:
     _ = klatt.speak("你好世界", voice_print=vp_snake_compact, sample_rate=24000)
     _ = klatt.speak("你好世界", voice_print=vp_snake_full, sample_rate=24000)
     _ = _vp_bad
+
+
+def check_v080_binding_defaults_types() -> None:
+    res = klatt.speak("hello")
+    _w1: bytes = klatt.encode_wav(res.pcm)
+    _w2: bytes = klatt.encode_wav(res.pcm, sample_rate=None)
+    _w3: bytes = klatt.encode_wav(res.pcm, sample_rate=24000)
+    _ = (_w1, _w2, _w3)
+
+    _ = klatt.sing("@bpm 96 @lang en\nC4/1 la", noise_floor_db=None)
+    _ = klatt.sing_auto_double_track("@bpm 96 @lang en\nC4/1 la", noise_floor_db=None, clear_noise_floor=False)
+    _ = klatt.presets()
+    _ = klatt.presets(None)
+    _ = klatt.presets("all")

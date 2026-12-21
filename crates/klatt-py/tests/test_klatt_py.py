@@ -252,8 +252,12 @@ def test_gate3_ipa_xsampa_and_helper_utilities() -> None:
     studio_vps = klatt.studio_voice_prints()
     assert set(studio_vps.keys()) == set(voices)
 
-    all_presets = klatt.presets()
+    default_presets = klatt.presets()
+    assert default_presets["lang"] == "zh" and len(default_presets["presets"]) >= 1
+    all_presets = klatt.presets("all")
     assert set(all_presets.keys()) == {"zh", "ja", "en", "ipa"}
+    star_presets = klatt.presets("*")
+    assert set(star_presets.keys()) == {"zh", "ja", "en", "ipa"}
     zh_presets = klatt.presets("zh")
     assert zh_presets["lang"] == "zh" and len(zh_presets["presets"]) >= 1
 
@@ -555,4 +559,108 @@ def test_ipa_format_auto_and_snake_case_voice_print_keys() -> None:
     }
     res_full = klatt.speak("这是蛇形命名声纹测试。", voice_print=vp_snake_full, sample_rate=24000)
     assert len(res_full.pcm) == len(res_compact.pcm)
+
+
+def test_v080_binding_defaults_parity() -> None:
+    # 1. encode_wav defaults to 44100 Hz matching default speak(), while encode_wav_stereo stays 24000 Hz
+    speech = klatt.speak("hello")
+    assert speech.sample_rate == 44100
+    wav_default = klatt.encode_wav(speech.pcm)
+    decoded_pcm, decoded_sr = klatt.decode_wav(wav_default)
+    assert decoded_sr == 44100
+    assert len(decoded_pcm) == len(speech.pcm)
+
+    wav_explicit_none = klatt.encode_wav(speech.pcm, sample_rate=None)
+    _, decoded_sr_none = klatt.decode_wav(wav_explicit_none)
+    assert decoded_sr_none == 44100
+
+    wav_24k = klatt.encode_wav(speech.pcm, sample_rate=24000)
+    _, decoded_sr_24k = klatt.decode_wav(wav_24k)
+    assert decoded_sr_24k == 24000
+
+    stereo_wav = klatt.encode_wav_stereo([0.0] * 128, [0.0] * 128)
+    stereo_sr = int.from_bytes(stereo_wav[24:28], "little")
+    assert stereo_sr == 24000
+
+    # 2. Explicit None for noise_floor_db clears style/score noise floor; omitted preserves it;
+    #    explicit clear_noise_floor=False takes precedence.
+    score = {
+        "bpm": 100.0,
+        "lang": "en",
+        "noiseFloorDb": -48.0,
+        "notes": [{"pitch": "C4", "beats": 1.0, "lyric": "la"}],
+    }
+
+    # Omitted preserves score noiseFloorDb
+    c_omitted = klatt.compile_singing(score)
+    assert c_omitted["plan"].get("noiseFloorDb") == -48.0
+
+    # Explicit noise_floor_db=None clears noiseFloorDb across compile_singing / compile_singing_score
+    c_kw_none = klatt.compile_singing(score, noise_floor_db=None)
+    assert c_kw_none["plan"].get("noiseFloorDb") is None
+
+    c_alias_none = klatt.compile_singing_score(score, noise_floor_db=None)
+    assert c_alias_none["plan"].get("noiseFloorDb") is None
+
+    # options dict snake_case and camelCase
+    c_opt_snake = klatt.compile_singing(score, options={"noise_floor_db": None})
+    assert c_opt_snake["plan"].get("noiseFloorDb") is None
+
+    c_opt_camel = klatt.compile_singing(score, options={"noiseFloorDb": None})
+    assert c_opt_camel["plan"].get("noiseFloorDb") is None
+
+    # **kwargs camelCase
+    c_kwargs_camel = klatt.compile_singing(score, **{"noiseFloorDb": None})
+    assert c_kwargs_camel["plan"].get("noiseFloorDb") is None
+
+    # Precedence: clear_noise_floor=False overrides noise_floor_db=None
+    c_keep_false = klatt.compile_singing(score, noise_floor_db=None, clear_noise_floor=False)
+    assert c_keep_false["plan"].get("noiseFloorDb") == -48.0
+
+    # Precedence: later non-None overrides earlier None in options
+    c_override_val = klatt.compile_singing(
+        score, options={"noise_floor_db": None}, noise_floor_db=-52.0
+    )
+    assert c_override_val["plan"].get("noiseFloorDb") == -52.0
+
+    # sing() and sing_to_wav() also propagate explicit noise_floor_db=None
+    s_cleared = klatt.sing(score, noise_floor_db=None, sample_rate=24000)
+    assert s_cleared.plan.get("noiseFloorDb") is None
+
+    sw_cleared = klatt.sing_to_wav(score, options={"noise_floor_db": None}, sample_rate=24000)
+    assert sw_cleared.plan.get("noiseFloorDb") is None
+
+    # sing_auto_double_track() with noise_floor_db=None and **{"noiseFloorDb": None}
+    adt_cleared = klatt.sing_auto_double_track(
+        score, noise_floor_db=None, sample_rate=24000, copies=1
+    )
+    assert len(adt_cleared.pcm_left) > 0
+
+    adt_kwargs_cleared = klatt.sing_auto_double_track(
+        score, sample_rate=24000, copies=1, **{"noiseFloorDb": None}
+    )
+    assert len(adt_kwargs_cleared.pcm_left) > 0
+
+    # sing_ensemble() per-part options={"noise_floor_db": None}
+    ens = klatt.sing_ensemble(
+        [{"score": score, "options": {"noise_floor_db": None}}],
+        sample_rate=24000,
+        include_stems=True,
+    )
+    assert ens.stems is not None and len(ens.stems) == 1
+    assert ens.stems[0].plan.get("noiseFloorDb") is None
+
+    # 3. presets() / presets(None) returns default "zh" pack; "all" / "*" return 4-language map
+    p_default = klatt.presets()
+    p_none = klatt.presets(None)
+    assert p_default["lang"] == "zh"
+    assert p_none["lang"] == "zh"
+    assert set(klatt.presets("all").keys()) == {"zh", "ja", "en", "ipa"}
+    assert set(klatt.presets("*").keys()) == {"zh", "ja", "en", "ipa"}
+
+    # 4. compile_ipa_utterance rejects empty and non-syllabic IPA with ValueError
+    for bad_ipa in ("", "   ", "...", "//"):
+        with pytest.raises(ValueError):
+            klatt.compile_ipa_utterance(bad_ipa)
+
 
