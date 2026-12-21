@@ -251,13 +251,24 @@ pub fn synthesize_from_plan(
         ..SynthesisKnot::default()
     };
 
+    let knot_t_margin = duration.max(1.0) * 2.0 + 10.0;
+    let knot_t_min = -knot_t_margin;
+    let knot_t_max = duration + knot_t_margin;
+    let clamp_knot_t = |t: f64| -> f64 {
+        if t.is_finite() {
+            clamp(t, knot_t_min, knot_t_max)
+        } else {
+            0.0
+        }
+    };
+
     let mut raw_knots: Vec<&SynthesisKnot> = if plan.knots.is_empty() {
         vec![&fallback_knot]
     } else {
         let mut refs: Vec<&SynthesisKnot> = plan.knots.iter().collect();
         refs.sort_by(|a, b| {
-            let ta = if a.t.is_finite() { a.t } else { 0.0 };
-            let tb = if b.t.is_finite() { b.t } else { 0.0 };
+            let ta = clamp_knot_t(a.t);
+            let tb = clamp_knot_t(b.t);
             ta.total_cmp(&tb)
         });
         refs
@@ -265,9 +276,9 @@ pub fn synthesize_from_plan(
 
     let mut knots: Vec<&SynthesisKnot> = Vec::with_capacity(raw_knots.len());
     for k in raw_knots.drain(..) {
-        let kt = if k.t.is_finite() { k.t } else { 0.0 };
+        let kt = clamp_knot_t(k.t);
         if let Some(last) = knots.last_mut() {
-            let last_t = if last.t.is_finite() { last.t } else { 0.0 };
+            let last_t = clamp_knot_t(last.t);
             if kt - last_t < 1e-5 {
                 *last = k;
                 continue;
@@ -314,7 +325,7 @@ pub fn synthesize_from_plan(
     let mut has_sub_mix = false;
 
     for (i, k) in knots.iter().enumerate() {
-        ts[i] = if k.t.is_finite() { k.t } else { 0.0 };
+        ts[i] = clamp_knot_t(k.t);
         k_f0[i] = valid_num(k.f0, f0_ref);
         k_av[i] = clamp(valid_num(k.av, 0.0), 0.0, 1.2);
         k_rd[i] = clamp(valid_num(k.rd, def_modal_rd), 0.35, 3.0);
@@ -393,13 +404,24 @@ pub fn synthesize_from_plan(
     let mut pchip_delta = vec![0.0; m.saturating_sub(1).max(1)];
     let mut pchip_d = vec![0.0; m.max(1)];
 
+    let bounded_landmarks: Vec<f64> = if principles.fast_landmarks {
+        let lm_min = -1.0;
+        let lm_max = duration + 1.0;
+        plan.landmarks
+            .iter()
+            .copied()
+            .filter(|&t| t.is_finite() && (lm_min..=lm_max).contains(&t))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let lm_mask = if principles.fast_landmarks {
-        Some(build_landmark_mask(&plan.landmarks, n, sr_f, 0.014))
+        Some(build_landmark_mask(&bounded_landmarks, n, sr_f, 0.014))
     } else {
         None
     };
     let lm_formant_mask = if principles.fast_landmarks {
-        Some(build_landmark_mask(&plan.landmarks, n, sr_f, 0.0085))
+        Some(build_landmark_mask(&bounded_landmarks, n, sr_f, 0.0085))
     } else {
         None
     };

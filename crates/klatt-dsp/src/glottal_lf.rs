@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use klatt_types::{create_prng, MulberryPrng, VoicePrint};
 
-use crate::resonators::{biquad_coeffs_lpf, clamp, TWO_PI};
+use crate::resonators::{biquad_coeffs_lpf, clamp, is_valid_sr, wrap_unit_phase, TWO_PI};
 
 // ---------------------------------------------------------------------------
 // Sample-rate-invariant Klatt `klsyn88` aerodynamic low-pass turbulence source
@@ -22,6 +22,14 @@ pub struct LpNoiseSource {
 impl LpNoiseSource {
     pub fn new(sr: f64, seed: u32) -> Self {
         let rand = create_prng(seed);
+        if !is_valid_sr(sr) {
+            return Self {
+                rand,
+                b: 0.0,
+                dc_comp: 1.0,
+                y1: 0.0,
+            };
+        }
         let old_b = 0.75_f64;
         let f1k = 1000.0_f64;
         let g1k = (1.0 - old_b)
@@ -354,7 +362,7 @@ pub fn generate_glottal_source_with_ext(
     let mut open_env = vec![0.0; n];
     let mut glottal_mod50 = vec![0.0; n];
     let mut period_boundary = vec![0u8; n];
-    if n == 0 {
+    if n == 0 || !is_valid_sr(sr as f64) {
         return GlottalSourceOutput {
             glottal,
             open_env,
@@ -869,7 +877,7 @@ pub fn generate_glottal_source_with_ext(
                         phase += f0_inst * inv_sr_os;
 
                         if phase >= 1.0 {
-                            phase -= 1.0;
+                            phase = wrap_unit_phase(phase);
                             period_boundary[base_idx] = 1;
                             if av < 1e-4 {
                                 active_voicing = false;

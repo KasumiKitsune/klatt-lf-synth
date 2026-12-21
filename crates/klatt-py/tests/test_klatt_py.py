@@ -428,3 +428,131 @@ def test_ipa_format_auto_and_snake_case_voice_print_keys() -> None:
     res_full = klatt.speak("这是蛇形命名声纹测试。", voice_print=vp_snake_full, sample_rate=24000)
     assert len(res_full.pcm) == len(res_compact.pcm)
 
+
+# ============================================================================
+# Gate 6: FFI Input Guards & Checked Export Arithmetic Regression Tests
+# ============================================================================
+
+
+def _sample_voice_print(**overrides: object) -> dict:
+    vp: dict = {
+        "id": "test_vp",
+        "sampleRate": 24000,
+        "f0MedianHz": 180.0,
+        "glottalResidual256": [0.0] * 256,
+        "cavityFir64": [1.0] + [0.0] * 63,
+        "residualMix": 0.15,
+        "cavityMix": 1.0,
+        "flutterCents": 3.8,
+    }
+    vp.update(overrides)
+    return vp
+
+
+def test_ffi_py_to_json_cycle_and_depth_guards() -> None:
+    # 1. Self-referential dict
+    cyclic_dict: dict = {}
+    cyclic_dict["self"] = cyclic_dict
+    with pytest.raises(ValueError, match="Circular reference"):
+        klatt.ground_truth_to_textgrid(cyclic_dict)
+
+    # 2. Self-referential list inside dict
+    cyclic_list: list = []
+    cyclic_list.append(cyclic_list)
+    with pytest.raises(ValueError, match="Circular reference"):
+        klatt.ground_truth_to_textgrid({"syllables": cyclic_list})
+
+    # 3. Mutual cycle through tuple
+    mutual_list: list = []
+    mutual_tuple = (mutual_list,)
+    mutual_list.append(mutual_tuple)
+    with pytest.raises(ValueError, match="Circular reference"):
+        klatt.ground_truth_to_textgrid({"syllables": mutual_tuple})
+
+    # 4. Self-referential custom iterable
+    class SelfIterable:
+        def __iter__(self):
+            yield self
+
+    with pytest.raises(ValueError, match="Circular reference"):
+        klatt.ground_truth_to_textgrid({"syllables": SelfIterable()})
+
+    # 5. Deeply nested structure (> 64 levels)
+    deep: dict = {"leaf": 1}
+    for _ in range(80):
+        deep = {"nested": deep}
+    with pytest.raises(ValueError, match="Maximum nesting depth"):
+        klatt.ground_truth_to_textgrid(deep)
+
+    # 6. Shared non-cyclic DAG references must still succeed
+    shared_syllable = {"xmin": 0.0, "xmax": 0.5, "text": "a"}
+    shared_gt = {
+        "duration": 1.0,
+        "syllables": [shared_syllable, shared_syllable],
+        "phones": [],
+        "events": [],
+    }
+    tg = klatt.ground_truth_to_textgrid(shared_gt)
+    assert 'Object class = "TextGrid"' in tg
+
+
+def test_ffi_extract_f32_pcm_forged_len_iterable() -> None:
+    class ForgedLenIterable:
+        def __len__(self) -> int:
+            return sys.maxsize
+
+        def __iter__(self):
+            return iter([0.1, -0.2, 0.3])
+
+    forged = ForgedLenIterable()
+    samples = klatt.AudioSamples(forged)
+    assert len(samples) == 3
+    assert samples[0] == pytest.approx(0.1, abs=1e-6)
+    assert samples[1] == pytest.approx(-0.2, abs=1e-6)
+    assert samples[2] == pytest.approx(0.3, abs=1e-6)
+
+    wav = klatt.encode_wav(forged, sample_rate=24000, bit_depth=16)
+    assert wav[:4] == b"RIFF"
+    assert len(wav) == 44 + 3 * 2
+
+
+@pytest.mark.parametrize(
+    "bad_sr",
+    [0.0, 0.25, 0.49, -1.0, float("nan"), float("inf"), float("-inf"), float(2**32)],
+)
+def test_ffi_invalid_sample_rate_rejected(bad_sr: float) -> None:
+    with pytest.raises(ValueError):
+        klatt.speak("hi", voice_slice={"pcm": [0.0, 0.1, -0.1], "sample_rate": bad_sr})
+
+    with pytest.raises(ValueError):
+        klatt.speak("hi", voice_print=_sample_voice_print(sampleRate=bad_sr))
+
+
+@pytest.mark.parametrize("field", ["residualMix", "cavityMix", "flutterCents"])
+@pytest.mark.parametrize("bad_val", [float("nan"), float("inf"), float("-inf")])
+def test_ffi_voice_print_non_finite_fields_rejected(field: str, bad_val: float) -> None:
+    vp = _sample_voice_print(**{field: bad_val})
+    with pytest.raises(ValueError, match="Non-finite"):
+        klatt.speak("hi", voice_print=vp)
+
+
+def test_ffi_encode_wav_sample_rate_overflow() -> None:
+    with pytest.raises(ValueError, match="byteRate overflow"):
+        klatt.encode_wav([0.0, 0.1], sample_rate=2**32 - 1, bit_depth=16)
+
+    with pytest.raises(ValueError, match="byteRate overflow"):
+        klatt.encode_wav([0.0, 0.1], sample_rate=(2**30) + 1, bit_depth=32)
+
+
+def test_ffi_textgrid_extreme_xmin_no_panic() -> None:
+    gt = {
+        "duration": 1.0,
+        "syllables": [{"xmin": 0.0, "xmax": 0.5, "text": "a"}],
+        "phones": [{"xmin": 0.0, "xmax": 0.5, "text": "a", "role": "vowel"}],
+        "events": [{"t": 0.25, "label": "burst"}],
+    }
+    tg = klatt.ground_truth_to_textgrid(gt, xmin=1e305, include_events_tier=True)
+    assert 'Object class = "TextGrid"' in tg
+    assert "inf" not in tg
+    assert "NaN" not in tg
+

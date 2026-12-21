@@ -90,13 +90,33 @@ pub fn encode_wav(pcm: &[f32], options: WavEncodeOptions) -> Result<Vec<u8>, Str
     let bytes_per_sample: u16 = if bit_depth == 32 { 4 } else { 2 };
     let audio_format: u16 = if bit_depth == 32 { 3 } else { 1 };
     let num_samples = pcm.len();
-    let data_size = (num_samples * (bytes_per_sample as usize)) as u32;
-    let block_align = num_channels * bytes_per_sample;
-    let byte_rate = sample_rate * (block_align as u32);
+    let data_size_usize = num_samples
+        .checked_mul(bytes_per_sample as usize)
+        .ok_or_else(|| "WAV PCM data size overflow".to_string())?;
+    let data_size = u32::try_from(data_size_usize)
+        .map_err(|_| format!("WAV data chunk exceeds 4 GiB RIFF limit ({data_size_usize} bytes)"))?;
+    let riff_chunk_size = 36u32
+        .checked_add(data_size)
+        .ok_or_else(|| format!("WAV RIFF chunk size overflow (data_size={data_size})"))?;
+    let total_len = 44usize
+        .checked_add(data_size as usize)
+        .ok_or_else(|| "WAV output buffer length overflow".to_string())?;
+    let block_align = num_channels
+        .checked_mul(bytes_per_sample)
+        .ok_or_else(|| "WAV blockAlign overflow".to_string())?;
+    let byte_rate = sample_rate
+        .checked_mul(block_align as u32)
+        .ok_or_else(|| {
+            format!(
+                "WAV byteRate overflow for sampleRate={sample_rate}, blockAlign={block_align}"
+            )
+        })?;
 
-    let mut buf = Vec::with_capacity(44 + data_size as usize);
+    let mut buf = Vec::new();
+    buf.try_reserve_exact(total_len)
+        .map_err(|e| format!("Failed to allocate WAV buffer ({total_len} bytes): {e}"))?;
     buf.extend_from_slice(b"RIFF");
-    buf.extend_from_slice(&(36u32.saturating_add(data_size)).to_le_bytes());
+    buf.extend_from_slice(&riff_chunk_size.to_le_bytes());
     buf.extend_from_slice(b"WAVE");
     buf.extend_from_slice(b"fmt ");
     buf.extend_from_slice(&16u32.to_le_bytes());
@@ -352,8 +372,28 @@ fn round_time(t: f64) -> f64 {
     if !t.is_finite() {
         return 0.0;
     }
-    let r = (t * 1e6).round() / 1e6;
+    let scaled = t * 1e6;
+    if !scaled.is_finite() {
+        return t;
+    }
+    let r = scaled.round() / 1e6;
+    if !r.is_finite() {
+        return t;
+    }
     if r == 0.0 { 0.0 } else { r }
+}
+
+fn ensure_valid_time_bounds(xmin: f64, xmax: f64) -> (f64, f64) {
+    if xmin.is_finite() && xmax.is_finite() && xmin < xmax {
+        return (xmin, xmax);
+    }
+    if xmin.is_finite() {
+        let bumped = round_time(xmin + 0.001);
+        if bumped.is_finite() && bumped > xmin {
+            return (xmin, bumped);
+        }
+    }
+    (0.0, 0.001)
 }
 
 fn escape_praat(s: &str) -> String {
@@ -361,6 +401,7 @@ fn escape_praat(s: &str) -> String {
 }
 
 fn normalize_intervals(raw: &[RawInterval], xmin: f64, xmax: f64) -> Vec<RawInterval> {
+    let (xmin, xmax) = ensure_valid_time_bounds(xmin, xmax);
     let mut candidates: Vec<RawInterval> = raw
         .iter()
         .filter_map(|b| {
@@ -460,7 +501,19 @@ fn render_textgrid(
     options: &TextGridExportOptions,
 ) -> String {
     let xmin = round_time(options.xmin.unwrap_or(0.0));
-    let mut max_obs = xmin.max(xmin + duration.max(0.0));
+    let safe_duration = if duration.is_finite() && duration > 0.0 {
+        duration
+    } else {
+        0.0
+    };
+    let mut max_obs = {
+        let end = xmin + safe_duration;
+        if end.is_finite() {
+            xmin.max(end)
+        } else {
+            xmin
+        }
+    };
     for u in units {
         if u.end.is_finite() && u.end > max_obs {
             max_obs = u.end;
@@ -484,10 +537,8 @@ fn render_textgrid(
             max_obs = ev.t;
         }
     }
-    let mut xmax = round_time(options.xmax.unwrap_or(max_obs));
-    if xmax <= xmin {
-        xmax = round_time(xmin + 0.001);
-    }
+    let xmax = round_time(options.xmax.unwrap_or(max_obs));
+    let (xmin, xmax) = ensure_valid_time_bounds(xmin, xmax);
 
     let syl_name = options.syllable_tier_name.as_deref().unwrap_or("syllables");
     let phone_name = options.phone_tier_name.as_deref().unwrap_or("phones");
@@ -1212,5 +1263,130 @@ mod tests {
         assert!(ass.contains("[Events]"));
         assert!(ass.contains("Dialogue: 0,0:00:00.15,0:00:01.65,Default,,0,0,0,karaoke,{\\k100}好{\\k50}花"));
         assert!(ass.contains("Dialogue: 0,0:00:02.20,0:00:02.80,Default,,0,0,0,karaoke,{\\k60}star"));
+    }
+
+    #[test]
+    fn test_encode_wav_sample_rate_overflow_returns_err() {
+        let pcm = [0.0f32, 0.25, -0.25];
+        let err16 = encode_wav(
+            &pcm,
+            WavEncodeOptions {
+                sample_rate: Some(u32::MAX),
+                bit_depth: Some(16),
+                dither: Some(false),
+            },
+        )
+        .expect_err("sample_rate = u32::MAX with 16-bit WAV should overflow byte_rate");
+        assert!(err16.contains("byteRate overflow"), "unexpected error: {err16}");
+
+        let err16_edge = encode_wav(
+            &pcm,
+            WavEncodeOptions {
+                sample_rate: Some((u32::MAX / 2) + 1),
+                bit_depth: Some(16),
+                dither: Some(false),
+            },
+        )
+        .expect_err("sample_rate = u32::MAX/2 + 1 with 16-bit WAV should overflow byte_rate");
+        assert!(err16_edge.contains("byteRate overflow"));
+
+        let err32 = encode_wav(
+            &pcm,
+            WavEncodeOptions {
+                sample_rate: Some((u32::MAX / 4) + 1),
+                bit_depth: Some(32),
+                dither: Some(false),
+            },
+        )
+        .expect_err("sample_rate = u32::MAX/4 + 1 with 32-bit WAV should overflow byte_rate");
+        assert!(err32.contains("byteRate overflow"));
+
+        let max_valid_16 = u32::MAX / 2;
+        let ok_wav = encode_wav(
+            &pcm,
+            WavEncodeOptions {
+                sample_rate: Some(max_valid_16),
+                bit_depth: Some(16),
+                dither: Some(false),
+            },
+        )
+        .expect("max non-overflowing 16-bit sample_rate should succeed");
+        let byte_rate = u32::from_le_bytes([ok_wav[28], ok_wav[29], ok_wav[30], ok_wav[31]]);
+        assert_eq!(byte_rate, max_valid_16 * 2);
+    }
+
+    #[test]
+    fn test_round_time_and_render_textgrid_extreme_bounds() {
+        assert_eq!(round_time(1e305), 1e305);
+        assert!(round_time(1e305).is_finite());
+        assert_eq!(round_time(-1e305), -1e305);
+        assert_eq!(round_time(f64::NAN), 0.0);
+        assert_eq!(round_time(f64::INFINITY), 0.0);
+
+        let gt = GroundTruth {
+            duration: 1.0,
+            syllables: vec![GroundTruthSyllable {
+                xmin: 0.0,
+                xmax: 0.5,
+                text: "a".to_string(),
+                pinyin: String::new(),
+                ..Default::default()
+            }],
+            phones: vec![GroundTruthPhone {
+                xmin: 0.0,
+                xmax: 0.5,
+                text: "a".to_string(),
+                role: "vowel".to_string(),
+            }],
+            events: vec![GroundTruthEvent {
+                t: 0.25,
+                kind: "plosive".to_string(),
+                label: "burst".to_string(),
+            }],
+            target_guide: Default::default(),
+        };
+
+        for opts in [
+            TextGridExportOptions {
+                xmin: Some(1e305),
+                include_events_tier: Some(true),
+                ..Default::default()
+            },
+            TextGridExportOptions {
+                xmin: Some(f64::MAX),
+                include_events_tier: Some(true),
+                ..Default::default()
+            },
+            TextGridExportOptions {
+                xmin: Some(f64::NAN),
+                xmax: Some(f64::INFINITY),
+                include_events_tier: Some(true),
+                ..Default::default()
+            },
+            TextGridExportOptions {
+                xmin: Some(10.0),
+                xmax: Some(5.0),
+                include_events_tier: Some(true),
+                ..Default::default()
+            },
+        ] {
+            let tg = ground_truth_to_textgrid(&gt, opts);
+            assert!(tg.contains("Object class = \"TextGrid\""));
+            assert!(!tg.contains("inf"));
+            assert!(!tg.contains("NaN"));
+        }
+
+        // Direct normalize_intervals guard with inverted/non-finite bounds
+        let ivs = normalize_intervals(
+            &[RawInterval {
+                start: 0.0,
+                end: 0.5,
+                text: "x".to_string(),
+            }],
+            f64::INFINITY,
+            0.0,
+        );
+        assert_eq!(ivs.len(), 1);
+        assert!(ivs[0].start.is_finite() && ivs[0].end.is_finite() && ivs[0].start < ivs[0].end);
     }
 }
