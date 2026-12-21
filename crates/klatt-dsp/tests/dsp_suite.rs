@@ -2053,3 +2053,259 @@ fn test_synthesize_from_plan_extreme_landmarks_and_knots() {
     assert!(!out.pcm.is_empty());
     assert!(out.pcm.iter().all(|v| v.is_finite()));
 }
+
+#[test]
+fn test_glottal_source_sanitizes_non_finite_and_negative_av() {
+    let n = 512usize;
+    let f0_arr = vec![160.0; n];
+    let rd_arr = vec![0.95; n];
+
+    // 1. Single NaN / Inf in av_arr during active voicing must not poison output or biquad state.
+    let mut av_poison = vec![0.8; n];
+    av_poison[128] = f64::NAN;
+    av_poison[200] = f64::INFINITY;
+    av_poison[260] = f64::NEG_INFINITY;
+    let out_poison = generate_glottal_source(GlottalSourceParams {
+        f0_arr: &f0_arr,
+        av_arr: &av_poison,
+        rd_arr: &rd_arr,
+        creak_arr: None,
+        f0_ref: 160.0,
+        sr: 24000,
+        oversample: 4,
+        seed: 77,
+        voice_print: None,
+        is_singing: false,
+    });
+    assert!(
+        out_poison.glottal.iter().all(|v| v.is_finite()),
+        "non-finite av_arr poisoned glottal output"
+    );
+    assert!(out_poison.open_env.iter().all(|v| v.is_finite()));
+    assert!(out_poison.glottal_mod50.iter().all(|v| v.is_finite()));
+    // Subsequent voiced samples must remain active and non-zero.
+    let tail_energy: f64 = out_poison.glottal[350..].iter().map(|v| v * v).sum();
+    assert!(tail_energy > 1e-4, "voicing failed to recover after NaN av");
+
+    // 2. All-negative and non-finite av_arr must stay completely silent (no polarity inversion or active voicing).
+    let mut av_neg = vec![-0.8; n];
+    av_neg[10] = f64::NAN;
+    av_neg[20] = f64::NEG_INFINITY;
+    av_neg[30] = f64::INFINITY;
+    let out_neg = generate_glottal_source(GlottalSourceParams {
+        f0_arr: &f0_arr,
+        av_arr: &av_neg,
+        rd_arr: &rd_arr,
+        creak_arr: None,
+        f0_ref: 160.0,
+        sr: 24000,
+        oversample: 4,
+        seed: 77,
+        voice_print: None,
+        is_singing: false,
+    });
+    assert!(
+        out_neg.glottal.iter().all(|&v| v == 0.0),
+        "negative/non-finite av_arr produced non-zero glottal output"
+    );
+    assert!(out_neg.open_env.iter().all(|&v| v == 0.0));
+    assert!(out_neg.glottal_mod50.iter().all(|&v| (v - 1.0).abs() < 1e-12));
+
+    // 3. Transition from positive to negative av must match positive to zero bit-for-bit.
+    let mut av_to_neg = vec![0.8; n];
+    let mut av_to_zero = vec![0.8; n];
+    for i in 200..n {
+        av_to_neg[i] = -0.8;
+        av_to_zero[i] = 0.0;
+    }
+    let out_to_neg = generate_glottal_source(GlottalSourceParams {
+        f0_arr: &f0_arr,
+        av_arr: &av_to_neg,
+        rd_arr: &rd_arr,
+        creak_arr: None,
+        f0_ref: 160.0,
+        sr: 24000,
+        oversample: 4,
+        seed: 77,
+        voice_print: None,
+        is_singing: false,
+    });
+    let out_to_zero = generate_glottal_source(GlottalSourceParams {
+        f0_arr: &f0_arr,
+        av_arr: &av_to_zero,
+        rd_arr: &rd_arr,
+        creak_arr: None,
+        f0_ref: 160.0,
+        sr: 24000,
+        oversample: 4,
+        seed: 77,
+        voice_print: None,
+        is_singing: false,
+    });
+    assert_eq!(out_to_neg.glottal, out_to_zero.glottal);
+    assert_eq!(out_to_neg.open_env, out_to_zero.open_env);
+}
+
+#[test]
+fn test_design_lowpass_sinc_fir_edge_cases() {
+    use klatt_dsp::design_lowpass_sinc_fir;
+
+    // taps == 0 -> empty vector for any cutoff
+    for cutoff in [0.25, 0.0, -0.5, 0.5, 1.0, f64::NAN, f64::INFINITY] {
+        assert!(design_lowpass_sinc_fir(0, cutoff).is_empty());
+    }
+
+    // taps == 1 -> vec![1.0] for positive finite cutoff, vec![0.0] for non-positive/non-finite
+    assert_eq!(design_lowpass_sinc_fir(1, 0.25), vec![1.0]);
+    assert_eq!(design_lowpass_sinc_fir(1, 0.5), vec![1.0]);
+    assert_eq!(design_lowpass_sinc_fir(1, 0.0), vec![0.0]);
+    assert_eq!(design_lowpass_sinc_fir(1, -0.1), vec![0.0]);
+    assert_eq!(design_lowpass_sinc_fir(1, f64::NAN), vec![0.0]);
+
+    // Non-positive or non-finite cutoff -> zero-filled vector of length taps
+    for taps in [2usize, 4, 17, 65] {
+        for cutoff in [0.0, -0.25, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let h = design_lowpass_sinc_fir(taps, cutoff);
+            assert_eq!(h.len(), taps);
+            assert!(
+                h.iter().all(|&v| v == 0.0),
+                "expected zeros for taps={taps}, cutoff={cutoff}, got {h:?}"
+            );
+        }
+    }
+
+    // cutoff_norm >= 0.5 -> finite unit impulse centered at (taps - 1) >> 1
+    for taps in [2usize, 4, 17, 65] {
+        let center = (taps - 1) >> 1;
+        for cutoff in [0.5, 0.75, 1.0, 100.0] {
+            let h = design_lowpass_sinc_fir(taps, cutoff);
+            assert_eq!(h.len(), taps);
+            assert!(h.iter().all(|v| v.is_finite()));
+            for (i, &v) in h.iter().enumerate() {
+                let expected = if i == center { 1.0 } else { 0.0 };
+                assert_eq!(v, expected, "taps={taps}, cutoff={cutoff}, idx={i}");
+            }
+        }
+    }
+
+    // Tiny cutoff where sum <= 1e-15 must stay finite
+    for cutoff in [1e-20, 1e-300] {
+        let h = design_lowpass_sinc_fir(17, cutoff);
+        assert_eq!(h.len(), 17);
+        assert!(h.iter().all(|v| v.is_finite()));
+    }
+
+    // Valid even and odd tap counts retain unity DC gain and finite taps
+    for taps in [2usize, 4, 16, 17, 65] {
+        let h = design_lowpass_sinc_fir(taps, 0.25);
+        assert_eq!(h.len(), taps);
+        assert!(h.iter().all(|v| v.is_finite()));
+        let sum: f64 = h.iter().sum();
+        assert!((sum - 1.0).abs() < 1e-12, "taps={taps}: DC sum={sum}");
+        if taps % 2 == 1 {
+            for i in 0..(taps / 2) {
+                assert!(
+                    (h[i] - h[taps - 1 - i]).abs() < 1e-12,
+                    "taps={taps}: asymmetric at {i}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn test_glottal_residual_sanitizes_non_finite_and_preserves_dc_balance() {
+    let sr = 24000u32;
+    let f0 = 150.0; // exact 160 samples per period at 24 kHz
+    let period_samples = 160usize;
+    let n = period_samples * 30; // 30 full periods = 4800 samples
+    let f0_arr = vec![f0; n];
+    let av_arr = vec![0.85; n];
+
+    // 1. Non-finite entries in glottal_residual256 must never poison glottal output.
+    let mut vp_bad = get_studio_voice_print(PhoneticsVoice::Female);
+    vp_bad.residual_mix = 0.4;
+    vp_bad.glottal_residual256[0] = f32::NAN;
+    vp_bad.glottal_residual256[128] = f32::INFINITY;
+    vp_bad.glottal_residual256[153] = f32::NEG_INFINITY;
+    vp_bad.glottal_residual256[255] = f32::NAN;
+
+    let rd_modal = vec![0.95; n];
+    let out_bad = generate_glottal_source(GlottalSourceParams {
+        f0_arr: &f0_arr,
+        av_arr: &av_arr,
+        rd_arr: &rd_modal,
+        creak_arr: None,
+        f0_ref: f0,
+        sr,
+        oversample: 4,
+        seed: 123,
+        voice_print: Some(&vp_bad),
+        is_singing: true,
+    });
+    assert!(
+        out_bad.glottal.iter().all(|v| v.is_finite()),
+        "non-finite glottal_residual256 entry poisoned glottal output"
+    );
+    let energy: f64 = out_bad.glottal.iter().map(|v| v * v).sum();
+    assert!(energy > 1e-2, "expected non-zero voiced output");
+
+    // 2. Zero-mean residual with strong open/return asymmetry must stay zero-mean when te != 0.6.
+    let mut vp_asym = get_studio_voice_print(PhoneticsVoice::Female);
+    vp_asym.residual_mix = 0.45;
+    vp_asym.flutter_cents = 0.0;
+    for k in 0..256 {
+        vp_asym.glottal_residual256[k] = if k < 128 { 1.0 } else { -1.0 };
+    }
+
+    // Test both low Rd (te ~ 0.45 < 0.6) and high Rd (te ~ 0.86 > 0.6).
+    for rd_val in [0.45_f64, 2.4_f64] {
+        let rd_arr = vec![rd_val; n];
+        let out_with = generate_glottal_source(GlottalSourceParams {
+            f0_arr: &f0_arr,
+            av_arr: &av_arr,
+            rd_arr: &rd_arr,
+            creak_arr: None,
+            f0_ref: f0,
+            sr,
+            oversample: 4,
+            seed: 42,
+            voice_print: Some(&vp_asym),
+            is_singing: true,
+        });
+        let out_without = generate_glottal_source(GlottalSourceParams {
+            f0_arr: &f0_arr,
+            av_arr: &av_arr,
+            rd_arr: &rd_arr,
+            creak_arr: None,
+            f0_ref: f0,
+            sr,
+            oversample: 4,
+            seed: 42,
+            voice_print: None,
+            is_singing: true,
+        });
+
+        // Measure DC mean of the residual contribution across 20 interior steady-state periods.
+        let start = period_samples * 5;
+        let end = period_samples * 25;
+        let mut diff_sum = 0.0;
+        let mut diff_sq = 0.0;
+        for i in start..end {
+            let d = out_with.glottal[i] - out_without.glottal[i];
+            diff_sum += d;
+            diff_sq += d * d;
+        }
+        let count = (end - start) as f64;
+        let residual_dc = diff_sum / count;
+        let residual_rms = (diff_sq / count).sqrt();
+        assert!(
+            residual_rms > 0.01,
+            "rd={rd_val}: expected active residual contribution, got rms={residual_rms}"
+        );
+        assert!(
+            residual_dc.abs() < 1e-3,
+            "rd={rd_val}: warped residual introduced DC bias {residual_dc:.6} (rms={residual_rms:.6})"
+        );
+    }
+}
