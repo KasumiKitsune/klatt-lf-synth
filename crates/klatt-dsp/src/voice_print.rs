@@ -784,7 +784,11 @@ fn build_minimum_phase_causal_fir64(
 ) -> Vec<f32> {
     let target_sr_f = target_sr as f64;
     for k in 0..=FFT_HALF {
-        let v = w.log_mag[k];
+        let v = if w.log_mag[k].is_finite() {
+            w.log_mag[k]
+        } else {
+            0.0
+        };
         w.fft_re[k] = v;
         w.fft_im[k] = 0.0;
         if k > 0 && k < FFT_HALF {
@@ -804,8 +808,17 @@ fn build_minimum_phase_causal_fir64(
 
     fft1024_in_place(&mut w.fft_re, &mut w.fft_im, false, tables);
     for i in 0..FFT_N {
-        let mag = clamp(w.fft_re[i], -12.0, 12.0).exp();
-        let ph = w.fft_im[i];
+        let re = if w.fft_re[i].is_finite() {
+            w.fft_re[i]
+        } else {
+            0.0
+        };
+        let ph = if w.fft_im[i].is_finite() {
+            w.fft_im[i]
+        } else {
+            0.0
+        };
+        let mag = clamp(re, -12.0, 12.0).exp();
         w.fft_re[i] = mag * ph.cos();
         w.fft_im[i] = mag * ph.sin();
     }
@@ -838,7 +851,7 @@ fn build_minimum_phase_causal_fir64(
         lo_cnt += 1;
         f += 35.0;
     }
-    let lo_mean = if lo_cnt > 0 && lo_mag_sum > 1e-12 {
+    let lo_mean = if lo_cnt > 0 && lo_mag_sum.is_finite() && lo_mag_sum > 1e-12 {
         lo_mag_sum / (lo_cnt as f64)
     } else {
         1.0
@@ -846,7 +859,11 @@ fn build_minimum_phase_causal_fir64(
     let inv_lo = 1.0 / lo_mean;
     let mut out = vec![0.0_f32; VOICE_PRINT_FIR_TAPS];
     for k in 0..VOICE_PRINT_FIR_TAPS {
-        out[k] = (fir64[k] * inv_lo) as f32;
+        let tap = (fir64[k] * inv_lo) as f32;
+        if !tap.is_finite() {
+            return neutral_cavity_fir64();
+        }
+        out[k] = tap;
     }
     out
 }
@@ -899,7 +916,12 @@ fn compute_cepstral_cavity_fir64(
         };
         if st_a.saturating_add(fft_win_len) <= pcm.len() {
             for i in 0..fft_win_len {
-                w.fft_re[i] = (pcm[st_a + i] as f64) * w.hann_fft[i];
+                let s = pcm[st_a + i] as f64;
+                w.fft_re[i] = if s.is_finite() {
+                    s * w.hann_fft[i]
+                } else {
+                    0.0
+                };
             }
             pair_frames += 1;
         }
@@ -911,7 +933,12 @@ fn compute_cepstral_cavity_fir64(
             };
             if st_b.saturating_add(fft_win_len) <= pcm.len() {
                 for i in 0..fft_win_len {
-                    w.fft_im[i] = (pcm[st_b + i] as f64) * w.hann_fft[i];
+                    let s = pcm[st_b + i] as f64;
+                    w.fft_im[i] = if s.is_finite() {
+                        s * w.hann_fft[i]
+                    } else {
+                        0.0
+                    };
                 }
                 pair_frames += 1;
             }
@@ -1318,7 +1345,24 @@ pub fn adapt_cavity_fir_to_sample_rate(fir: &[f32], fir_sr: u32, target_sr: u32)
     })
     .max(8000);
     if src_sr == dst_sr && fir.len() == VOICE_PRINT_FIR_TAPS {
-        return fir.to_vec();
+        if fir.iter().all(|v| v.is_finite()) {
+            return fir.to_vec();
+        }
+        let mut sanitized = vec![0.0_f32; VOICE_PRINT_FIR_TAPS];
+        let mut has_nonzero_finite = false;
+        for (dst, &src) in sanitized.iter_mut().zip(fir.iter()) {
+            if src.is_finite() {
+                *dst = src;
+                if src != 0.0 {
+                    has_nonzero_finite = true;
+                }
+            }
+        }
+        return if has_nonzero_finite {
+            sanitized
+        } else {
+            neutral_cavity_fir64()
+        };
     }
 
     let key = AdaptedFirKey {
@@ -1343,8 +1387,18 @@ pub fn adapt_cavity_fir_to_sample_rate(fir: &[f32], fir_sr: u32, target_sr: u32)
         w.fft_re.fill(0.0);
         w.fft_im.fill(0.0);
         let copy_len = FFT_N.min(fir.len());
+        let mut has_nonzero_finite = false;
         for i in 0..copy_len {
-            w.fft_re[i] = fir[i] as f64;
+            let v = fir[i] as f64;
+            if v.is_finite() {
+                w.fft_re[i] = v;
+                if v != 0.0 {
+                    has_nonzero_finite = true;
+                }
+            }
+        }
+        if !has_nonzero_finite {
+            return neutral_cavity_fir64();
         }
         fft1024_in_place(&mut w.fft_re, &mut w.fft_im, false, tables);
 
@@ -1719,5 +1773,83 @@ mod tests {
             tables,
         );
         assert_neutral_fir(&fir_oob);
+    }
+
+    #[test]
+    fn voice_print_fir_builders_sanitize_non_finite_inputs() {
+        let tables = get_vp_tables();
+        let mut work = VoicePrintWork::new_boxed();
+
+        // 1. compute_cepstral_cavity_fir64 with NaN/+Inf/-Inf mixed into pcm
+        let mut pcm_mixed = vec![0.0_f32; 2048];
+        for (i, slot) in pcm_mixed.iter_mut().enumerate() {
+            *slot = 0.25 * ((2.0 * std::f32::consts::PI * 180.0 * (i as f32)) / 44100.0).sin();
+        }
+        pcm_mixed[10] = f32::NAN;
+        pcm_mixed[55] = f32::INFINITY;
+        pcm_mixed[120] = f32::NEG_INFINITY;
+        pcm_mixed[600] = f32::INFINITY;
+        work.top_starts[0] = 0;
+        work.top_starts[1] = 512;
+        let fir_mixed = compute_cepstral_cavity_fir64(
+            &mut work,
+            &pcm_mixed,
+            false,
+            2,
+            512,
+            VOICE_PRINT_BASE_SR,
+            VOICE_PRINT_BASE_SR,
+            180.0,
+            2.65,
+            tables,
+        );
+        assert_eq!(fir_mixed.len(), VOICE_PRINT_FIR_TAPS);
+        assert!(
+            fir_mixed.iter().all(|v| v.is_finite()),
+            "compute_cepstral_cavity_fir64 emitted non-finite taps on mixed NaN/Inf pcm"
+        );
+
+        // 2. build_minimum_phase_causal_fir64 with non-finite log_mag values
+        work.log_mag.fill(0.0);
+        work.log_mag[0] = f64::NAN;
+        work.log_mag[17] = f64::INFINITY;
+        work.log_mag[42] = f64::NEG_INFINITY;
+        let fir_phase = build_minimum_phase_causal_fir64(&mut work, VOICE_PRINT_BASE_SR, tables);
+        assert_eq!(fir_phase.len(), VOICE_PRINT_FIR_TAPS);
+        assert!(
+            fir_phase.iter().all(|v| v.is_finite()),
+            "build_minimum_phase_causal_fir64 emitted non-finite taps on non-finite log_mag"
+        );
+
+        // 3. adapt_cavity_fir_to_sample_rate with all-infinite inputs returns clean identity impulse
+        let all_inf = vec![f32::INFINITY; VOICE_PRINT_FIR_TAPS];
+        let adapted_inf_resampled = adapt_cavity_fir_to_sample_rate(&all_inf, 44100, 24000);
+        assert_neutral_fir(&adapted_inf_resampled);
+        let adapted_inf_same_sr = adapt_cavity_fir_to_sample_rate(&all_inf, 44100, 44100);
+        assert_neutral_fir(&adapted_inf_same_sr);
+
+        let all_nan = vec![f32::NAN; VOICE_PRINT_FIR_TAPS];
+        let adapted_nan_resampled = adapt_cavity_fir_to_sample_rate(&all_nan, 44100, 24000);
+        assert_neutral_fir(&adapted_nan_resampled);
+        let adapted_nan_same_sr = adapt_cavity_fir_to_sample_rate(&all_nan, 44100, 44100);
+        assert_neutral_fir(&adapted_nan_same_sr);
+
+        // 4. adapt_cavity_fir_to_sample_rate with mixed NaN/Inf and finite taps stays finite
+        let mut mixed_fir = neutral_cavity_fir64();
+        mixed_fir[3] = f32::NAN;
+        mixed_fir[7] = f32::INFINITY;
+        mixed_fir[11] = f32::NEG_INFINITY;
+        let adapted_mixed_resampled = adapt_cavity_fir_to_sample_rate(&mixed_fir, 44100, 24000);
+        assert_eq!(adapted_mixed_resampled.len(), VOICE_PRINT_FIR_TAPS);
+        assert!(
+            adapted_mixed_resampled.iter().all(|v| v.is_finite()),
+            "adapt_cavity_fir_to_sample_rate emitted non-finite taps on mixed NaN/Inf FIR"
+        );
+        let adapted_mixed_same_sr = adapt_cavity_fir_to_sample_rate(&mixed_fir, 44100, 44100);
+        assert_eq!(adapted_mixed_same_sr.len(), VOICE_PRINT_FIR_TAPS);
+        assert!(
+            adapted_mixed_same_sr.iter().all(|v| v.is_finite()),
+            "adapt_cavity_fir_to_sample_rate (same sr) emitted non-finite taps"
+        );
     }
 }

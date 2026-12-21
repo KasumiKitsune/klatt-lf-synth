@@ -5,12 +5,17 @@
 //! negative/zero, out-of-range, and low sample-rate inputs.
 
 use klatt_dsp::{
-    biquad_coeffs_allpass, biquad_coeffs_bpf, biquad_coeffs_high_shelf, biquad_coeffs_hpf,
-    biquad_coeffs_low_shelf, biquad_coeffs_lpf, biquad_coeffs_notch, biquad_coeffs_peak_eq, clamp,
-    generate_glottal_source, run_bandpass_in_place, run_biquad, run_klatt_parallel_resonator,
-    run_klatt_tilt_filter_in_place, run_normal_form_resonator_in_place,
-    run_pole_zero_branch_in_place, run_weighted_direct_pole_zero_in_place, BiquadCoeffs,
-    GlottalSourceParams, LpNoiseSource, ParamTrack,
+    adapt_cavity_fir_to_sample_rate, apply_lookahead_limiter, biquad_coeffs_allpass,
+    biquad_coeffs_bpf, biquad_coeffs_high_shelf, biquad_coeffs_hpf, biquad_coeffs_low_shelf,
+    biquad_coeffs_lpf, biquad_coeffs_notch, biquad_coeffs_peak_eq, build_closure_atten_db,
+    build_closure_mask, clamp, extract_voice_print, generate_glottal_source, run_bandpass_in_place,
+    run_biquad, run_klatt_parallel_resonator, run_klatt_tilt_filter_in_place, run_mastering_chain,
+    run_normal_form_resonator_in_place, run_pole_zero_branch_in_place,
+    run_weighted_direct_pole_zero_in_place, BiquadCoeffs, GlottalSourceParams, LpNoiseSource,
+    MasteringChainParams, ParamTrack, DEFAULT_PRINCIPLES, VOICE_PRINT_FIR_TAPS,
+};
+use klatt_types::{
+    ConsonantDescriptor, ExtractVoicePrintOptions, StopClosureInterval, VoiceGender,
 };
 
 fn assert_biquad_stable(label: &str, c: BiquadCoeffs) {
@@ -417,4 +422,256 @@ fn case_04_glottal_source_sr_zero_and_high_f0_phase_wrap() {
             "LpNoiseSource produced non-finite samples for sr={bad_sr}"
         );
     }
+}
+
+/// Case 11: `apply_lookahead_limiter` sanitizes `NaN` (to `0.0`) and `±Inf` (to `±hard_ceil`)
+/// before computing lookahead gain reduction, keeping all output samples finite and bounded
+/// within `[-hard_ceil, hard_ceil]`, even when no finite sample exceeds `ceil_lim`.
+#[test]
+fn case_11_lookahead_limiter_sanitizes_nan_and_inf() {
+    let sr = 44100u32;
+    let n = 1024usize;
+    let hard_ceil = 10.0_f64.powf(-0.35 / 20.0);
+    let mut scratch_a = vec![0.0_f64; n];
+    let mut scratch_b = vec![0.0_f64; n];
+
+    // 1. Sub-ceiling signal with NaN only (must not early-return with NaN intact)
+    let mut sig_nan_only: Vec<f64> = (0..n)
+        .map(|i| 0.3 * ((2.0 * std::f64::consts::PI * 220.0 * (i as f64)) / (sr as f64)).sin())
+        .collect();
+    sig_nan_only[128] = f64::NAN;
+    sig_nan_only[512] = f64::NAN;
+    apply_lookahead_limiter(&mut sig_nan_only, sr, &mut scratch_a, &mut scratch_b);
+    assert!(
+        sig_nan_only
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= hard_ceil),
+        "sub-ceiling NaN bypassed apply_lookahead_limiter"
+    );
+    assert_eq!(sig_nan_only[128], 0.0);
+    assert_eq!(sig_nan_only[512], 0.0);
+
+    // 2. Signal with NaN, +Inf, -Inf, and loud finite peaks
+    let mut sig_mixed: Vec<f64> = (0..n)
+        .map(|i| 1.4 * ((2.0 * std::f64::consts::PI * 440.0 * (i as f64)) / (sr as f64)).sin())
+        .collect();
+    sig_mixed[100] = f64::NAN;
+    sig_mixed[300] = f64::INFINITY;
+    sig_mixed[600] = f64::NEG_INFINITY;
+    sig_mixed[800] = f64::MAX;
+    apply_lookahead_limiter(&mut sig_mixed, sr, &mut scratch_a, &mut scratch_b);
+    assert!(
+        sig_mixed
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= hard_ceil),
+        "apply_lookahead_limiter emitted non-finite or out-of-bounds samples"
+    );
+    assert_eq!(sig_mixed[100], 0.0);
+    assert!(sig_mixed[300] > 0.0 && sig_mixed[300] <= hard_ceil);
+    assert!(sig_mixed[600] < 0.0 && sig_mixed[600] >= -hard_ceil);
+}
+
+/// Case 13: Voice-print FIR builders stay finite under `NaN`/`Inf` inputs and return
+/// a clean identity impulse `[1.0, 0.0, ...]` for all-infinite inputs.
+#[test]
+fn case_13_voice_print_fir_sanitizes_non_finite_inputs() {
+    let sr = 44100u32;
+    let no_cache = ExtractVoicePrintOptions {
+        use_cache: Some(false),
+        ..Default::default()
+    };
+
+    // All-infinite pcm -> identity FIR [1.0, 0.0, ...]
+    let all_inf_pcm = vec![f32::INFINITY; 4096];
+    let vp_inf = extract_voice_print(&all_inf_pcm, sr, Some(&no_cache));
+    assert_eq!(vp_inf.cavity_fir64.len(), VOICE_PRINT_FIR_TAPS);
+    assert_eq!(vp_inf.cavity_fir64[0], 1.0);
+    assert!(vp_inf.cavity_fir64[1..].iter().all(|&v| v == 0.0));
+    assert!(vp_inf.glottal_residual256.iter().all(|v| v.is_finite()));
+
+    // Mixed voiced pcm with injected NaN and ±Inf -> all 64 FIR taps finite
+    let mut mixed_pcm: Vec<f32> = (0..4096)
+        .map(|i| 0.35 * ((2.0 * std::f32::consts::PI * 160.0 * (i as f32)) / (sr as f32)).sin())
+        .collect();
+    mixed_pcm[201] = f32::NAN;
+    mixed_pcm[502] = f32::INFINITY;
+    mixed_pcm[903] = f32::NEG_INFINITY;
+    mixed_pcm[1505] = f32::INFINITY;
+    let vp_mixed = extract_voice_print(&mixed_pcm, sr, Some(&no_cache));
+    assert_eq!(vp_mixed.cavity_fir64.len(), VOICE_PRINT_FIR_TAPS);
+    assert!(
+        vp_mixed.cavity_fir64.iter().all(|v| v.is_finite()),
+        "extract_voice_print produced non-finite FIR taps on mixed NaN/Inf pcm"
+    );
+
+    // adapt_cavity_fir_to_sample_rate with all-Inf and mixed NaN/Inf
+    let all_inf_fir = vec![f32::INFINITY; VOICE_PRINT_FIR_TAPS];
+    let adapted_inf = adapt_cavity_fir_to_sample_rate(&all_inf_fir, 44100, 24000);
+    assert_eq!(adapted_inf.len(), VOICE_PRINT_FIR_TAPS);
+    assert_eq!(adapted_inf[0], 1.0);
+    assert!(adapted_inf[1..].iter().all(|&v| v == 0.0));
+
+    let mut mixed_fir = vec![0.0_f32; VOICE_PRINT_FIR_TAPS];
+    mixed_fir[0] = 1.0;
+    mixed_fir[2] = f32::NAN;
+    mixed_fir[5] = f32::INFINITY;
+    let adapted_mixed = adapt_cavity_fir_to_sample_rate(&mixed_fir, 44100, 24000);
+    assert_eq!(adapted_mixed.len(), VOICE_PRINT_FIR_TAPS);
+    assert!(
+        adapted_mixed.iter().all(|v| v.is_finite()),
+        "adapt_cavity_fir_to_sample_rate produced non-finite FIR taps"
+    );
+}
+
+/// Case 14: `build_closure_mask` and `build_closure_atten_db` taper smoothly to zero at both
+/// edges on short stop closures (< 10.7 ms default fade_in + fade_out), handle single-sample
+/// closures (`i0 == i1`) cleanly without division by zero, and remain unchanged on long closures.
+#[test]
+fn case_14_short_stop_closure_fades_and_single_sample_edge() {
+    let sr = 44100u32;
+    let n = 4410usize; // 100 ms
+
+    // Short closures under default 6.5 ms + 4.2 ms = 10.7 ms
+    for &dur_sec in &[0.002, 0.005, 0.008, 0.010] {
+        let cl = StopClosureInterval {
+            start: 0.020,
+            end: 0.020 + dur_sec,
+            fade_in_ms: None,
+            fade_out_ms: None,
+            atten_db: Some(-48.0),
+        };
+        let mask = build_closure_mask(&[cl], n, sr);
+        let atten = build_closure_atten_db(&[cl], n, sr);
+
+        assert!(mask.iter().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0));
+        assert!(atten
+            .iter()
+            .all(|v| v.is_finite() && *v <= 0.0 && *v >= -48.0));
+
+        // Max sample-to-sample step in mask must be small (smooth taper, no 0.9855 step drop)
+        let max_mask_step = mask
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0_f64, f64::max);
+        assert!(
+            max_mask_step < 0.02,
+            "short closure ({dur_sec}s) had steep mask discontinuity: max_step={max_mask_step}"
+        );
+
+        let max_atten_step = atten
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0_f64, f64::max);
+        assert!(
+            max_atten_step < 1.0,
+            "short closure ({dur_sec}s) had steep atten_db discontinuity: max_step={max_atten_step}"
+        );
+
+        // Both edges must start and end at 0.0
+        let i0 = (cl.start * (sr as f64)).floor() as usize;
+        let i1 = (cl.end * (sr as f64)).ceil() as usize;
+        assert_eq!(mask[i0], 0.0);
+        assert_eq!(mask[i1], 0.0);
+        assert_eq!(atten[i0], 0.0);
+        assert_eq!(atten[i1], 0.0);
+    }
+
+    // Zero-length / single-sample closure (i0 == i1): emits 0.0 without NaN or div-by-zero
+    let single_cl = StopClosureInterval {
+        start: 0.050,
+        end: 0.050,
+        fade_in_ms: None,
+        fade_out_ms: None,
+        atten_db: Some(-48.0),
+    };
+    let mask_single = build_closure_mask(&[single_cl], n, sr);
+    let atten_single = build_closure_atten_db(&[single_cl], n, sr);
+    assert!(mask_single.iter().all(|&v| v == 0.0));
+    assert!(atten_single.iter().all(|&v| v == 0.0));
+
+    // Long closure (> 10.7 ms) reaches full 1.0 plateau and -48.0 dB
+    let long_cl = StopClosureInterval {
+        start: 0.020,
+        end: 0.060,
+        fade_in_ms: None,
+        fade_out_ms: None,
+        atten_db: Some(-48.0),
+    };
+    let mask_long = build_closure_mask(&[long_cl], n, sr);
+    let atten_long = build_closure_atten_db(&[long_cl], n, sr);
+    let mid = (0.040 * (sr as f64)) as usize;
+    assert_eq!(mask_long[mid], 1.0);
+    assert_eq!(atten_long[mid], -48.0);
+}
+
+/// Case 15: `run_mastering_chain` safely skips malformed click descriptors with inverted
+/// (`start > end + 0.012`), negative, or non-finite bounds without panicking.
+#[test]
+fn case_15_mastering_chain_guards_inverted_and_non_finite_click_bounds() {
+    let sr = 44100u32;
+    let n = 2205usize; // 50 ms
+    let mut voiced_body: Vec<f64> = (0..n)
+        .map(|i| 0.5 * ((2.0 * std::f64::consts::PI * 200.0 * (i as f64)) / (sr as f64)).sin())
+        .collect();
+    let closure_mask = vec![0.0_f64; n];
+    let av_arr = vec![0.8_f64; n];
+    let v_stop_arr = vec![0.0_f64; n];
+    let open_env = vec![0.5_f64; n];
+    let mut scratch_a = vec![0.0_f64; n];
+    let mut scratch_b = vec![0.0_f64; n];
+
+    let malformed_clicks = vec![
+        ConsonantDescriptor {
+            transient_mode: Some("click".to_string()),
+            start: 0.040,
+            end: 0.010, // start > end + 0.012 => c0 > c1
+            ..Default::default()
+        },
+        ConsonantDescriptor {
+            transient_mode: Some("click".to_string()),
+            start: f64::NAN,
+            end: 0.020,
+            ..Default::default()
+        },
+        ConsonantDescriptor {
+            transient_mode: Some("click".to_string()),
+            start: 0.010,
+            end: f64::INFINITY,
+            ..Default::default()
+        },
+        ConsonantDescriptor {
+            transient_mode: Some("click".to_string()),
+            start: -0.050,
+            end: -0.020, // c0 == c1 == 0
+            ..Default::default()
+        },
+    ];
+
+    run_mastering_chain(
+        MasteringChainParams {
+            voiced_body: &mut voiced_body,
+            closure_mask: &closure_mask,
+            av_arr: &av_arr,
+            v_stop_arr: &v_stop_arr,
+            open_env: &open_env,
+            scratch_a: &mut scratch_a,
+            scratch_b: &mut scratch_b,
+            voice: VoiceGender::Female,
+            sr,
+            seed: 7,
+            noise_floor_db: None,
+            stop_closures: &[],
+            consonants: &malformed_clicks,
+            principles: DEFAULT_PRINCIPLES,
+            tract_tracks: None,
+            voice_print: None,
+            is_singing: false,
+        },
+        None,
+    );
+
+    assert!(
+        voiced_body.iter().all(|v| v.is_finite()),
+        "run_mastering_chain produced non-finite samples with malformed click descriptors"
+    );
 }
