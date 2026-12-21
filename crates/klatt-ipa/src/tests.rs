@@ -102,12 +102,24 @@ fn test_is_universal_ipa_string_rejects_paths_versions_dates_and_plain_words() {
     assert!(!is_universal_ipa_string("/ly]"));
     assert!(!is_universal_ipa_string("[ly/"));
 
-    // Valid positive IPA cases must still pass
+    // Valid positive IPA cases (single- and multi-syllable pure-ASCII & Unicode) must pass
     assert!(is_universal_ipa_string("/ly/"));
     assert!(is_universal_ipa_string("[y]"));
     assert!(is_universal_ipa_string("/qa/"));
+    assert!(is_universal_ipa_string("/qala/"));
+    assert!(is_universal_ipa_string("/qamar/"));
+    assert!(is_universal_ipa_string("/qalam/"));
+    assert!(is_universal_ipa_string("/maqam/"));
+    assert!(is_universal_ipa_string("/paqala/"));
+    assert!(is_universal_ipa_string("/lyly/"));
+    assert!(is_universal_ipa_string("/kyla/"));
+    assert!(is_universal_ipa_string("/yksi/"));
+    assert!(is_universal_ipa_string("/syty/"));
     assert!(is_universal_ipa_string("[maʔ5]"));
     assert!(is_universal_ipa_string("[ma55]"));
+    assert!(is_universal_ipa_string("/ma55pa35/"));
+    assert!(is_universal_ipa_string("[ma5pa3]"));
+    assert!(is_universal_ipa_string("/ma55.pa35/"));
     assert!(is_universal_ipa_string("[sakɯɾa]"));
     assert!(is_universal_ipa_string("/kʷɔːŋ˧˥/"));
     assert!(is_universal_ipa_string("/lǚ mǎ/"));

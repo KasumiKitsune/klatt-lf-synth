@@ -363,9 +363,148 @@ fn is_valid_bracketed_ipa_char(c: char) -> bool {
     is_vowel_base(s) || is_consonant_base(s)
 }
 
-fn is_valid_ascii_ipa_qy_syllable(stem: &str) -> bool {
+// Sorted list of common English words containing `y` that are not caught by
+// orthographic digraph (`th`/`sh`/`ch`/`wh`/`ph`/`ck`/`gh`) or vowel-adjacent `y` rules.
+const COMMON_ENGLISH_Y_WORDS: &[&str] = &[
+    "activity",
+    "already",
+    "angry",
+    "any",
+    "apply",
+    "army",
+    "baby",
+    "battery",
+    "belly",
+    "berry",
+    "body",
+    "busy",
+    "by",
+    "byte",
+    "capacity",
+    "carry",
+    "category",
+    "century",
+    "city",
+    "clearly",
+    "company",
+    "copy",
+    "country",
+    "cry",
+    "curry",
+    "cycle",
+    "daily",
+    "dairy",
+    "delivery",
+    "directly",
+    "dirty",
+    "dry",
+    "duty",
+    "early",
+    "easy",
+    "empty",
+    "entry",
+    "every",
+    "exactly",
+    "factory",
+    "family",
+    "ferry",
+    "fifty",
+    "finally",
+    "fly",
+    "forty",
+    "fry",
+    "funny",
+    "gallery",
+    "glory",
+    "gym",
+    "happy",
+    "heavy",
+    "history",
+    "hobby",
+    "holy",
+    "hurry",
+    "ivory",
+    "jelly",
+    "jolly",
+    "july",
+    "lady",
+    "lazy",
+    "library",
+    "lily",
+    "lobby",
+    "lucky",
+    "many",
+    "marry",
+    "memory",
+    "merry",
+    "money",
+    "my",
+    "myself",
+    "mystery",
+    "navy",
+    "nearly",
+    "only",
+    "party",
+    "penny",
+    "pony",
+    "pretty",
+    "primary",
+    "priority",
+    "property",
+    "puppy",
+    "rally",
+    "ready",
+    "really",
+    "reply",
+    "retry",
+    "ruby",
+    "salty",
+    "sandy",
+    "scary",
+    "security",
+    "silly",
+    "simply",
+    "sixty",
+    "sky",
+    "sly",
+    "sorry",
+    "spicy",
+    "spy",
+    "story",
+    "study",
+    "style",
+    "summary",
+    "sunny",
+    "symbol",
+    "sync",
+    "syntax",
+    "system",
+    "tasty",
+    "tidy",
+    "tiny",
+    "truly",
+    "try",
+    "type",
+    "ugly",
+    "usually",
+    "velocity",
+    "very",
+    "victory",
+    "windy",
+    "witty",
+    "worry",
+];
+
+fn is_valid_ascii_ipa_qy_token(stem: &str) -> bool {
     let b = stem.as_bytes();
-    if b.is_empty() || b.len() > 4 {
+    if b.is_empty() {
+        return false;
+    }
+    // Require at least one IPA vowel (note `y` itself is the close front rounded vowel [y])
+    if !b
+        .iter()
+        .any(|&ch| matches!(ch, b'a' | b'e' | b'i' | b'o' | b'u' | b'y'))
+    {
         return false;
     }
     // Reject English orthographic digraphs (IPA uses θ, ʃ, tʃ, ʍ, f, k)
@@ -379,11 +518,9 @@ fn is_valid_ascii_ipa_qy_syllable(stem: &str) -> bool {
     {
         return false;
     }
-    // Reject English/Latin `qu` + vowel spelling (e.g. `query`, `qua`, `que`, `qui`, `quo`)
-    if b.len() >= 3
-        && b[0] == b'q'
-        && b[1] == b'u'
-        && matches!(b[2], b'a' | b'e' | b'i' | b'o' | b'y')
+    // Reject English/Latin `qu` + vowel spelling anywhere in the token (e.g. `query`, `request`, `equal`)
+    if b.windows(3)
+        .any(|w| w[0] == b'q' && w[1] == b'u' && matches!(w[2], b'a' | b'e' | b'i' | b'o' | b'y'))
     {
         return false;
     }
@@ -399,27 +536,20 @@ fn is_valid_ascii_ipa_qy_syllable(stem: &str) -> bool {
             }
         }
     }
-    // Require a single vowel nucleus group per syllable token (rejects multi-syllable words
-    // like `query`, `very`, `only`, `copy`, `many`, `type`, `any`).
-    let mut vowel_groups = 0usize;
-    let mut in_vowel = false;
-    for &ch in b {
-        let is_v = matches!(ch, b'a' | b'e' | b'i' | b'o' | b'u' | b'y');
-        if is_v && !in_vowel {
-            vowel_groups += 1;
-            in_vowel = true;
-        } else if !is_v {
-            in_vowel = false;
-        }
+    // Reject common English `y` words (e.g. `system`, `happy`, `very`, `only`, `copy`)
+    // without capping length or syllable count so multi-syllable IPA (`/qamar/`, `/lyly/`, `/qala/`) passes.
+    if COMMON_ENGLISH_Y_WORDS.binary_search(&stem).is_ok() {
+        return false;
     }
-    vowel_groups == 1
+    true
 }
 
 fn is_valid_bracketed_ipa_inner(inner: &str) -> bool {
     if inner.is_empty() || inner.contains('/') || inner.contains('\\') {
         return false;
     }
-    // Reject dots used in version tags/dates (leading/trailing dot, `..`, or dot adjacent to a digit)
+    // Reject dots used in version tags/dates (leading/trailing dot, `..`, or dot followed by a digit
+    // like `[v1.2]` / `[2026.05.01]`), while allowing syllable-dot tonal IPA like `/ma55.pa35/`.
     let raw_chars: Vec<char> = inner.chars().collect();
     for (idx, &ch) in raw_chars.iter().enumerate() {
         if ch == '.' {
@@ -428,7 +558,7 @@ fn is_valid_bracketed_ipa_inner(inner: &str) -> bool {
             }
             let prev = raw_chars[idx - 1];
             let next = raw_chars[idx + 1];
-            if prev == '.' || next == '.' || prev.is_ascii_digit() || next.is_ascii_digit() {
+            if prev == '.' || next == '.' || next.is_ascii_digit() {
                 return false;
             }
         }
@@ -459,32 +589,42 @@ fn is_valid_bracketed_ipa_inner(inner: &str) -> bool {
             has_combining_tone_diacritic = true;
         }
 
-        let digit_start = tok
-            .rfind(|c: char| !('0'..='5').contains(&c))
-            .map(|idx| idx + tok[idx..].chars().next().unwrap().len_utf8())
-            .unwrap_or(0);
-        let stem = &tok[..digit_start];
-        let trailing_digits = &tok[digit_start..];
-
-        // Reject bare numeric tokens (e.g. `05`, `01`) or digits inside a stem (e.g. `v1a`)
-        if stem.is_empty() || stem.chars().any(|c| ('0'..='5').contains(&c)) {
-            return false;
-        }
-
-        if !trailing_digits.is_empty() {
-            if trailing_digits.len() > 3 || !stem.chars().any(is_ipa_vowel_char) {
+        // Parse alternating (non-digit-chunk, tone-digit-run) segments so unspaced multi-syllable
+        // tonal IPA (e.g. `/ma55pa35/`, `[ma5pa3]`) is accepted, while bare numbers (`[01]`),
+        // 4+ digit runs, and consonant-only tags (`[v2]`, `/v1/`, `[v1a]`) are rejected.
+        let mut cursor = 0usize;
+        while cursor < tok.len() {
+            let rest = &tok[cursor..];
+            let first = rest.chars().next().unwrap();
+            if ('0'..='5').contains(&first) {
                 return false;
             }
-            has_valid_tone_digit = true;
-        }
+            let chunk_len = rest
+                .find(|c: char| ('0'..='5').contains(&c))
+                .unwrap_or(rest.len());
+            let chunk = &rest[..chunk_len];
+            cursor += chunk_len;
 
-        if stem.contains('q') || stem.contains('y') {
-            if stem.is_ascii() {
-                if is_valid_ascii_ipa_qy_syllable(stem) {
+            if chunk.contains('q') || chunk.contains('y') {
+                if chunk.is_ascii() {
+                    if is_valid_ascii_ipa_qy_token(chunk) {
+                        has_valid_qy_syllable = true;
+                    }
+                } else {
                     has_valid_qy_syllable = true;
                 }
-            } else {
-                has_valid_qy_syllable = true;
+            }
+
+            if cursor < tok.len() {
+                let digit_rest = &tok[cursor..];
+                let digit_len = digit_rest
+                    .find(|c: char| !('0'..='5').contains(&c))
+                    .unwrap_or(digit_rest.len());
+                if digit_len > 3 || !chunk.chars().any(is_ipa_vowel_char) {
+                    return false;
+                }
+                has_valid_tone_digit = true;
+                cursor += digit_len;
             }
         }
     }

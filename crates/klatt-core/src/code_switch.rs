@@ -1977,7 +1977,7 @@ mod tests {
     #[test]
     fn test_strip_or_protect_inline_phonetic_spans_skips_paths_tags_and_plain_words() {
         // English prose with multi-segment paths, plain slashed dirs, version tags, and bracketed words
-        let en = "Please check /api/v1/users/, /etc/, /v1/, /py/, [v2], and [query] today.";
+        let en = "Please check /api/v1/users/, /etc/, /usr/, /v1/, [v2], and [query] today.";
         let (stripped_en, _protected_en, saved_en) = strip_or_protect_inline_phonetic_spans(en);
         assert!(
             saved_en.is_empty(),
@@ -1985,11 +1985,12 @@ mod tests {
         );
         assert!(stripped_en.contains("/api/v1/users/"));
         assert!(stripped_en.contains("/etc/"));
+        assert!(stripped_en.contains("/usr/"));
         assert!(stripped_en.contains("[query]"));
         assert!(stripped_en.contains("[v2]"));
 
-        // Chinese prose with [query], [v2], /v1/, /py/, /etc/, /api/v1/users/ -> none extracted
-        let zh_plain = "请查看 [query]、[v2]、/v1/、/py/、/etc/ 和 /api/v1/users/。";
+        // Chinese prose with [query], [v2], /v1/, /usr/, /etc/, /api/v1/users/ -> none extracted
+        let zh_plain = "请查看 [query]、[v2]、/v1/、/usr/、/etc/ 和 /api/v1/users/。";
         let (stripped_zh, _protected_zh, saved_zh) =
             strip_or_protect_inline_phonetic_spans(zh_plain);
         assert!(
@@ -1999,12 +2000,12 @@ mod tests {
         assert!(stripped_zh.contains("[query]"));
         assert!(stripped_zh.contains("[v2]"));
         assert!(stripped_zh.contains("/v1/"));
-        assert!(stripped_zh.contains("/py/"));
+        assert!(stripped_zh.contains("/usr/"));
         assert!(stripped_zh.contains("/etc/"));
         assert!(stripped_zh.contains("/api/v1/users/"));
 
-        // Chinese prose with [v2], [query], /py/ AND real inline IPA /kʷɔːŋ˧˥/
-        let zh_mixed = "请看 [v2] 和 [query] 还有 /py/ 以及粤语 /kʷɔːŋ˧˥/。";
+        // Chinese prose with [v2], [query], /usr/ AND real inline IPA /kʷɔːŋ˧˥/
+        let zh_mixed = "请看 [v2] 和 [query] 还有 /usr/ 以及粤语 /kʷɔːŋ˧˥/。";
         let (stripped_mix, _protected_mix, saved_mix) =
             strip_or_protect_inline_phonetic_spans(zh_mixed);
         assert_eq!(saved_mix.len(), 1, "expected exactly 1 IPA span, got {saved_mix:?}");
@@ -2012,7 +2013,22 @@ mod tests {
         assert_eq!(saved_mix[0].text, "/kʷɔːŋ˧˥/");
         assert!(stripped_mix.contains("[v2]"));
         assert!(stripped_mix.contains("[query]"));
-        assert!(stripped_mix.contains("/py/"));
+        assert!(stripped_mix.contains("/usr/"));
+
+        // Pure-ASCII inline slash IPA spans like /ly/ and /qa/ must be preserved as IPA
+        let ascii_ipa = "French /ly/ and Arabic /qa/ contrast with /etc/.";
+        let (stripped_ascii, _protected_ascii, saved_ascii) =
+            strip_or_protect_inline_phonetic_spans(ascii_ipa);
+        assert_eq!(
+            saved_ascii.len(),
+            2,
+            "expected /ly/ and /qa/ to be extracted as inline IPA, got {saved_ascii:?}"
+        );
+        assert_eq!(saved_ascii[0].lang, PhoneticsLanguage::Ipa);
+        assert_eq!(saved_ascii[0].text, "/ly/");
+        assert_eq!(saved_ascii[1].lang, PhoneticsLanguage::Ipa);
+        assert_eq!(saved_ascii[1].text, "/qa/");
+        assert!(stripped_ascii.contains("/etc/"));
 
         // Multi-segment path containing even IPA-like chars must still be skipped as a path
         let path_with_ipa = "Check /api/v1/users/ and /ˈʃiːp/ here.";

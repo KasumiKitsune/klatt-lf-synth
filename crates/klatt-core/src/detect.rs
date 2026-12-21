@@ -622,9 +622,9 @@ pub(crate) fn is_inline_phonetic_span_candidate(span: &str) -> bool {
         {
             return false;
         }
-        return has_unambiguous_xsampa_marker(inner)
-            || inner.chars().any(is_inline_english_ipa_char)
-            || (!inner.is_ascii() && is_universal_ipa_string(span));
+        return is_universal_ipa_string(span)
+            || has_unambiguous_xsampa_marker(inner)
+            || inner.chars().any(is_inline_english_ipa_char);
     }
     if span.starts_with('[') && span.ends_with(']') && span.len() >= 2 {
         let inner = span[1..span.len() - 1].trim();
@@ -783,20 +783,23 @@ pub fn detect_language(input: &str, hint: Option<&str>) -> PhoneticsLanguage {
         return PhoneticsLanguage::En;
     }
 
+    if contains_arpabet_token(input) {
+        return PhoneticsLanguage::En;
+    }
+
     if contains_pinyin_diacritic(trimmed) {
         return PhoneticsLanguage::Zh;
     }
 
     let latin_words = extract_latin_pinyin_or_word_tokens(trimmed);
-    let mut non_pinyin_count = 0usize;
-    let mut english_lexicon_count = 0usize;
     if !latin_words.is_empty() {
         let mut tone_marked_pinyin_count = 0usize;
-        let mut non_pinyin_non_acronym_count = 0usize;
+        let mut non_pinyin_count = 0usize;
+        let mut non_pinyin_non_tag_count = 0usize;
+        let mut short_tag_count = 0usize;
+        let mut english_lexicon_count = 0usize;
 
         for tok in &latin_words {
-            let is_uppercase_acronym =
-                tok.len() >= 2 && tok.bytes().all(|b| b.is_ascii_uppercase());
             let lower = tok.to_ascii_lowercase();
             let bytes = lower.as_bytes();
             if bytes.len() >= 2
@@ -810,36 +813,46 @@ pub fn detect_language(input: &str, hint: Option<&str>) -> PhoneticsLanguage {
                     tone_marked_pinyin_count += 1;
                 } else {
                     non_pinyin_count += 1;
-                    if !is_uppercase_acronym {
-                        non_pinyin_non_acronym_count += 1;
-                    }
+                    non_pinyin_non_tag_count += 1;
                 }
                 continue;
             }
-            if COMMON_ENGLISH_WORDS.contains(&lower.as_str())
-                || is_known_english_word(&lower)
-            {
+            let is_english_word =
+                COMMON_ENGLISH_WORDS.contains(&lower.as_str()) || is_known_english_word(&lower);
+            if is_english_word {
                 english_lexicon_count += 1;
             }
+            let is_all_caps = tok.len() >= 2 && tok.bytes().all(|b| b.is_ascii_uppercase());
+            let is_common_2letter_en = COMMON_ENGLISH_WORDS.contains(&lower.as_str())
+                || matches!(
+                    lower.as_str(),
+                    "ok" | "am" | "pm" | "id" | "ad" | "tv" | "oh" | "ah" | "uh" | "ox" | "ax" | "ex"
+                );
+            let is_short_zh_tag = is_all_caps && tok.len() == 2 && !is_common_2letter_en;
             if !is_valid_mandarin_pinyin_base(&lower) {
                 non_pinyin_count += 1;
-                if !is_uppercase_acronym {
-                    non_pinyin_non_acronym_count += 1;
+                if is_short_zh_tag {
+                    short_tag_count += 1;
+                } else {
+                    non_pinyin_non_tag_count += 1;
                 }
+            } else if is_all_caps && is_english_word {
+                // ALL-CAPS untoned English words that happen to overlap a Pinyin base
+                // (e.g. `MAN`, `RUN`, `SUN`, `HE`, `ME`, `NO`) should route to En.
+                non_pinyin_count += 1;
+                non_pinyin_non_tag_count += 1;
             }
         }
 
-        if tone_marked_pinyin_count > 0 && non_pinyin_non_acronym_count == 0 {
+        if tone_marked_pinyin_count > 0
+            && (non_pinyin_count == 0
+                || (non_pinyin_non_tag_count == 0 && short_tag_count == 1))
+        {
             return PhoneticsLanguage::Zh;
         }
-    }
-
-    if contains_arpabet_token(input) {
-        return PhoneticsLanguage::En;
-    }
-
-    if non_pinyin_count > 0 || english_lexicon_count > 0 {
-        return PhoneticsLanguage::En;
+        if non_pinyin_count > 0 || english_lexicon_count > 0 {
+            return PhoneticsLanguage::En;
+        }
     }
 
     PhoneticsLanguage::Zh
@@ -886,6 +899,16 @@ mod tests {
             "[query]",
             "SH IY1 P",
             "/ˈʃiːp / ˈʃɪp/",
+            // ALL-CAPS English + tone-marked pinyin must route to En
+            "HELLO WORLD ni3 hao3",
+            "PLEASE CHECK ni3 hao3",
+            "STOP NOW ma3",
+            "THE CAT ni3 hao3",
+            "MAN ni3 hao3",
+            "US ni3 hao3",
+            "API ni3 hao3",
+            "SH IY1 P nǐ hǎo",
+            "SH DH ni3",
         ] {
             assert_eq!(
                 detect_language(en_input, None),
@@ -934,11 +957,15 @@ mod tests {
 
         // Inline phonetic span candidate guard unit checks
         assert!(!is_inline_phonetic_span_candidate("/etc/"));
-        assert!(!is_inline_phonetic_span_candidate("/py/"));
+        assert!(!is_inline_phonetic_span_candidate("/usr/"));
         assert!(!is_inline_phonetic_span_candidate("/v1/"));
         assert!(!is_inline_phonetic_span_candidate("[query]"));
         assert!(!is_inline_phonetic_span_candidate("[v2]"));
         assert!(!is_inline_phonetic_span_candidate("[v1.2]"));
+        assert!(is_inline_phonetic_span_candidate("/ly/"));
+        assert!(is_inline_phonetic_span_candidate("/qa/"));
+        assert!(is_inline_phonetic_span_candidate("/qamar/"));
+        assert!(is_inline_phonetic_span_candidate("/ma55pa35/"));
         assert!(is_inline_phonetic_span_candidate("/kʷɔːŋ˧˥/"));
         assert!(is_inline_phonetic_span_candidate("/ˈʃiːp/"));
         assert!(is_inline_phonetic_span_candidate("/p_h a_55/"));
