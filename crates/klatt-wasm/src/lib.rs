@@ -8,7 +8,6 @@ use js_sys::{Array, Float32Array, Float64Array, Object, RangeError, Reflect, Uin
 use klatt_core::{
     clear_japanese_dict as core_clear_japanese_dict,
     clear_japanese_lexicon as core_clear_japanese_lexicon,
-    compile_ipa_utterance as core_compile_ipa_utterance,
     compile_multilingual_utterance as core_compile_multilingual_utterance,
     compile_singing as core_compile_singing,
     detect_language as core_detect_language,
@@ -52,6 +51,7 @@ use klatt_core::{
     synthesize_ipa as core_synthesize_ipa,
     synthesize_ipa_to_wav as core_synthesize_ipa_to_wav,
     synthesize_to_wav as core_synthesize_to_wav,
+    try_compile_ipa_utterance as core_try_compile_ipa_utterance,
     xsampa_to_ipa as core_xsampa_to_ipa,
     AssExportOptions, AutoDoubleTrackOptions, ChoirPart, EnsembleOptions,
     ExtractVoicePrintOptions, GroundTruth, GroundTruthEvent, GroundTruthPhone,
@@ -529,7 +529,7 @@ struct WasmWavExtraOptions {
 // Package Metadata & Voice / Preset Queries
 // ---------------------------------------------------------------------------
 
-/// Return crate / package version (`"0.7.2"`).
+/// Return crate / package version (`"0.8.0"`).
 #[wasm_bindgen]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -829,7 +829,7 @@ pub fn compile_ipa_utterance(input: JsValue, overrides: JsValue) -> Result<JsVal
     if ov.format.is_none() {
         ov.format = resolved.inferred_format;
     }
-    let compiled = core_compile_ipa_utterance(&resolved.text, Some(&ov));
+    let compiled = core_try_compile_ipa_utterance(&resolved.text, Some(&ov)).map_err(js_err)?;
     to_js(&compiled)
 }
 
@@ -1663,5 +1663,49 @@ mod tests {
         );
         assert!(validate_length_u32((MAX_ENSEMBLE_PARTS + 1) as u32, MAX_ENSEMBLE_PARTS, "parts").is_err());
         assert!(validate_length_u32(u32::MAX, MAX_PCM_SAMPLES, "PCM").is_err());
+    }
+
+    #[test]
+    fn try_compile_ipa_utterance_rejects_empty_and_non_syllabic_input() {
+        assert!(core_try_compile_ipa_utterance("", None).is_err());
+        assert!(core_try_compile_ipa_utterance("   ", None).is_err());
+        assert!(core_try_compile_ipa_utterance("...", None).is_err());
+        assert!(core_try_compile_ipa_utterance("//", None).is_err());
+
+        let ok = core_try_compile_ipa_utterance("/tɕʰi˥˥/", None)
+            .expect("valid syllabic IPA should compile");
+        assert!(!ok.tokens.is_empty());
+        assert!(ok.plan.duration > 0.0);
+    }
+
+    #[test]
+    fn core_defaults_align_wav_presets_and_clear_noise_floor() {
+        // Default encode_wav sample rate is 44100 Hz
+        let wav = core_encode_wav(&[0.0_f32; 256], WavEncodeOptions::default())
+            .expect("default encode_wav should succeed");
+        let sr = u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]);
+        assert_eq!(sr, 44_100);
+
+        // Default get_language_presets(None) returns "zh" pack
+        let default_pack = core_get_language_presets(None);
+        assert_eq!(default_pack.lang, PhoneticsLanguage::Zh);
+        assert!(!default_pack.presets.is_empty());
+
+        // clear_noise_floor=Some(true) clears noise_floor_db; Some(false) preserves it
+        let mut nf = Some(-48.0);
+        let clear_opts = SingOptions {
+            clear_noise_floor: Some(true),
+            ..Default::default()
+        };
+        clear_opts.apply_noise_floor_override(&mut nf);
+        assert_eq!(nf, None);
+
+        let mut nf_preserved = Some(-48.0);
+        let keep_opts = SingOptions {
+            clear_noise_floor: Some(false),
+            ..Default::default()
+        };
+        keep_opts.apply_noise_floor_override(&mut nf_preserved);
+        assert_eq!(nf_preserved, Some(-48.0));
     }
 }

@@ -788,6 +788,8 @@ def sing_auto_double_track(
     style: SingingStyleId | str | None = None,
     bpm: float | None = None,
     lang: SingingLanguageCode | str | None = None,
+    noise_floor_db: float | None = ...,
+    clear_noise_floor: bool | None = None,
     sample_rate: int | None = None,
     voice_print: VoicePrintDict | Mapping[str, Any] | bool | None = None,
     voice_slice: VoiceSliceInputDict | Mapping[str, Any] | None = None,
@@ -850,7 +852,7 @@ def xsampa_to_ipa(xsampa: str) -> str: ...
 
 def encode_wav(
     pcm: PcmInput,
-    sample_rate: int = 24000,
+    sample_rate: int | None = None,
     bit_depth: Literal[16, 32] | int = 16,
     dither: bool = False,
 ) -> bytes: ...

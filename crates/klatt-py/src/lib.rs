@@ -31,10 +31,10 @@ use pyo3::PyTraverseError;
 use serde::Deserialize;
 
 use crate::convert::{
-    deserialize_merged_options, deserialize_merged_options_with_vp, extract_f32_pcm,
-    extract_voice_print_setting_fast, extract_voice_slice_fast, py_to_json_value,
-    serialize_to_pydict, serialize_to_pylist, snake_to_camel, LazyCurvesDict, LazyPyDict,
-    LazyPyList,
+    deserialize_merged_options, deserialize_merged_options_with_vp,
+    deserialize_merged_sing_options_with_vp, extract_f32_pcm, extract_voice_print_setting_fast,
+    extract_voice_slice_fast, py_to_json_value, serialize_to_pydict, serialize_to_pylist,
+    snake_to_camel, LazyCurvesDict, LazyPyDict, LazyPyList, OptionalArg,
 };
 
 // ============================================================================
@@ -1196,7 +1196,7 @@ pub fn synthesize_ipa_to_wav(
     vibrato = None,
     vt_scale = None,
     rd_bias = None,
-    noise_floor_db = None,
+    noise_floor_db = OptionalArg::Omitted,
     clear_noise_floor = None,
     seed = None,
     lead_silence_sec = None,
@@ -1226,7 +1226,7 @@ pub fn sing(
     vibrato: Option<&Bound<'_, PyAny>>,
     vt_scale: Option<&Bound<'_, PyAny>>,
     rd_bias: Option<&Bound<'_, PyAny>>,
-    noise_floor_db: Option<&Bound<'_, PyAny>>,
+    noise_floor_db: OptionalArg<'_>,
     clear_noise_floor: Option<&Bound<'_, PyAny>>,
     seed: Option<&Bound<'_, PyAny>>,
     lead_silence_sec: Option<&Bound<'_, PyAny>>,
@@ -1253,7 +1253,6 @@ pub fn sing(
         ("vibrato", vibrato),
         ("vtScale", vt_scale),
         ("rdBias", rd_bias),
-        ("noiseFloorDb", noise_floor_db),
         ("clearNoiseFloor", clear_noise_floor),
         ("seed", seed),
         ("leadSilenceSec", lead_silence_sec),
@@ -1266,8 +1265,12 @@ pub fn sing(
         ("voicePrint", voice_print),
         ("voiceSlice", voice_slice),
     ];
+    let explicit_nf = match &noise_floor_db {
+        OptionalArg::Omitted => None,
+        OptionalArg::Present(v) => Some(v),
+    };
     let (mut opts, vp, vs): (Option<SingOptions>, _, _) =
-        deserialize_merged_options_with_vp(py, options, &explicit, kwargs)?;
+        deserialize_merged_sing_options_with_vp(py, options, &explicit, explicit_nf, kwargs)?;
     if let Some(ref mut o) = opts {
         o.voice_print = vp;
         o.voice_slice = vs;
@@ -1295,7 +1298,7 @@ pub fn sing(
     vibrato = None,
     vt_scale = None,
     rd_bias = None,
-    noise_floor_db = None,
+    noise_floor_db = OptionalArg::Omitted,
     clear_noise_floor = None,
     seed = None,
     lead_silence_sec = None,
@@ -1329,7 +1332,7 @@ pub fn sing_to_wav(
     vibrato: Option<&Bound<'_, PyAny>>,
     vt_scale: Option<&Bound<'_, PyAny>>,
     rd_bias: Option<&Bound<'_, PyAny>>,
-    noise_floor_db: Option<&Bound<'_, PyAny>>,
+    noise_floor_db: OptionalArg<'_>,
     clear_noise_floor: Option<&Bound<'_, PyAny>>,
     seed: Option<&Bound<'_, PyAny>>,
     lead_silence_sec: Option<&Bound<'_, PyAny>>,
@@ -1360,7 +1363,6 @@ pub fn sing_to_wav(
         ("vibrato", vibrato),
         ("vtScale", vt_scale),
         ("rdBias", rd_bias),
-        ("noiseFloorDb", noise_floor_db),
         ("clearNoiseFloor", clear_noise_floor),
         ("seed", seed),
         ("leadSilenceSec", lead_silence_sec),
@@ -1377,8 +1379,12 @@ pub fn sing_to_wav(
         ("voicePrint", voice_print),
         ("voiceSlice", voice_slice),
     ];
+    let explicit_nf = match &noise_floor_db {
+        OptionalArg::Omitted => None,
+        OptionalArg::Present(v) => Some(v),
+    };
     let (mut opts, vp, vs): (Option<SingToWavOptions>, _, _) =
-        deserialize_merged_options_with_vp(py, options, &explicit, kwargs)?;
+        deserialize_merged_sing_options_with_vp(py, options, &explicit, explicit_nf, kwargs)?;
     if let Some(ref mut o) = opts {
         o.sing.voice_print = vp;
         o.sing.voice_slice = vs;
@@ -1405,7 +1411,7 @@ fn run_compile_singing_impl<'py>(
     vibrato: Option<&Bound<'py, PyAny>>,
     vt_scale: Option<&Bound<'py, PyAny>>,
     rd_bias: Option<&Bound<'py, PyAny>>,
-    noise_floor_db: Option<&Bound<'py, PyAny>>,
+    noise_floor_db: OptionalArg<'py>,
     clear_noise_floor: Option<&Bound<'py, PyAny>>,
     seed: Option<&Bound<'py, PyAny>>,
     lead_silence_sec: Option<&Bound<'py, PyAny>>,
@@ -1427,7 +1433,6 @@ fn run_compile_singing_impl<'py>(
         ("vibrato", vibrato),
         ("vtScale", vt_scale),
         ("rdBias", rd_bias),
-        ("noiseFloorDb", noise_floor_db),
         ("clearNoiseFloor", clear_noise_floor),
         ("seed", seed),
         ("leadSilenceSec", lead_silence_sec),
@@ -1435,8 +1440,12 @@ fn run_compile_singing_impl<'py>(
         ("voicePrint", voice_print),
         ("voiceSlice", voice_slice),
     ];
+    let explicit_nf = match &noise_floor_db {
+        OptionalArg::Omitted => None,
+        OptionalArg::Present(v) => Some(v),
+    };
     let (mut opts, vp, vs): (Option<SingOptions>, _, _) =
-        deserialize_merged_options_with_vp(py, options, &explicit, kwargs)?;
+        deserialize_merged_sing_options_with_vp(py, options, &explicit, explicit_nf, kwargs)?;
     if let Some(ref mut o) = opts {
         o.voice_print = vp;
         o.voice_slice = vs;
@@ -1464,7 +1473,7 @@ fn run_compile_singing_impl<'py>(
     vibrato = None,
     vt_scale = None,
     rd_bias = None,
-    noise_floor_db = None,
+    noise_floor_db = OptionalArg::Omitted,
     clear_noise_floor = None,
     seed = None,
     lead_silence_sec = None,
@@ -1489,7 +1498,7 @@ pub fn compile_singing<'py>(
     vibrato: Option<&Bound<'py, PyAny>>,
     vt_scale: Option<&Bound<'py, PyAny>>,
     rd_bias: Option<&Bound<'py, PyAny>>,
-    noise_floor_db: Option<&Bound<'py, PyAny>>,
+    noise_floor_db: OptionalArg<'py>,
     clear_noise_floor: Option<&Bound<'py, PyAny>>,
     seed: Option<&Bound<'py, PyAny>>,
     lead_silence_sec: Option<&Bound<'py, PyAny>>,
@@ -1541,7 +1550,7 @@ pub fn compile_singing<'py>(
     vibrato = None,
     vt_scale = None,
     rd_bias = None,
-    noise_floor_db = None,
+    noise_floor_db = OptionalArg::Omitted,
     clear_noise_floor = None,
     seed = None,
     lead_silence_sec = None,
@@ -1566,7 +1575,7 @@ pub fn compile_singing_score<'py>(
     vibrato: Option<&Bound<'py, PyAny>>,
     vt_scale: Option<&Bound<'py, PyAny>>,
     rd_bias: Option<&Bound<'py, PyAny>>,
-    noise_floor_db: Option<&Bound<'py, PyAny>>,
+    noise_floor_db: OptionalArg<'py>,
     clear_noise_floor: Option<&Bound<'py, PyAny>>,
     seed: Option<&Bound<'py, PyAny>>,
     lead_silence_sec: Option<&Bound<'py, PyAny>>,
@@ -1709,7 +1718,7 @@ fn parse_choir_parts_arg(py: Python<'_>, parts: &Bound<'_, PyAny>) -> PyResult<V
                     .downcast::<PyDict>()
                     .map_err(|_| PyTypeError::new_err("ChoirPart 'options' must be a dict"))?;
                 let (mut opts, vp, vs): (Option<SingOptions>, _, _) =
-                    deserialize_merged_options_with_vp(py, Some(opt_dict), &[], None)?;
+                    deserialize_merged_sing_options_with_vp(py, Some(opt_dict), &[], None, None)?;
                 if let Some(ref mut o) = opts {
                     o.voice_print = vp;
                     o.voice_slice = vs;
@@ -1786,6 +1795,8 @@ pub fn sing_ensemble(
     style = None,
     bpm = None,
     lang = None,
+    noise_floor_db = OptionalArg::Omitted,
+    clear_noise_floor = None,
     sample_rate = None,
     voice_print = None,
     voice_slice = None,
@@ -1808,6 +1819,8 @@ pub fn sing_auto_double_track(
     style: Option<&Bound<'_, PyAny>>,
     bpm: Option<&Bound<'_, PyAny>>,
     lang: Option<&Bound<'_, PyAny>>,
+    noise_floor_db: OptionalArg<'_>,
+    clear_noise_floor: Option<&Bound<'_, PyAny>>,
     sample_rate: Option<&Bound<'_, PyAny>>,
     voice_print: Option<&Bound<'_, PyAny>>,
     voice_slice: Option<&Bound<'_, PyAny>>,
@@ -1819,12 +1832,17 @@ pub fn sing_auto_double_track(
         ("style", style),
         ("bpm", bpm),
         ("lang", lang),
+        ("clearNoiseFloor", clear_noise_floor),
         ("sampleRate", sample_rate),
         ("voicePrint", voice_print),
         ("voiceSlice", voice_slice),
     ];
+    let explicit_nf = match &noise_floor_db {
+        OptionalArg::Omitted => None,
+        OptionalArg::Present(v) => Some(v),
+    };
     let (mut base_opts, vp, vs): (Option<SingOptions>, _, _) =
-        deserialize_merged_options_with_vp(py, options, &base_explicit, kwargs)?;
+        deserialize_merged_sing_options_with_vp(py, options, &base_explicit, explicit_nf, kwargs)?;
     if let Some(ref mut o) = base_opts {
         o.voice_print = vp;
         o.voice_slice = vs;
@@ -2026,18 +2044,20 @@ pub fn xsampa_to_ipa(xsampa: &str) -> String {
 }
 
 /// Encode mono PCM samples (`AudioSamples`, buffer, or float sequence) into RIFF WAVE bytes.
+///
+/// When `sample_rate` is `None` (default), `klatt-core` defaults to 44100 Hz to match speech synthesis.
 #[pyfunction]
-#[pyo3(signature = (pcm, sample_rate = 24000, bit_depth = 16, dither = false))]
+#[pyo3(signature = (pcm, sample_rate = None, bit_depth = 16, dither = false))]
 pub fn encode_wav<'py>(
     py: Python<'py>,
     pcm: &Bound<'py, PyAny>,
-    sample_rate: u32,
+    sample_rate: Option<u32>,
     bit_depth: u16,
     dither: bool,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let pcm_vec = extract_f32_pcm(py, pcm)?;
     let wav_opts = WavEncodeOptions {
-        sample_rate: Some(sample_rate),
+        sample_rate,
         bit_depth: Some(bit_depth),
         dither: Some(dither),
     };
@@ -2116,13 +2136,18 @@ pub fn supported_voices() -> Vec<String> {
 }
 
 /// Return pedagogical speech presets:
-/// - When `lang` is `None` (or `"all"` / `"*"`), returns `{"zh": ..., "ja": ..., "en": ..., "ipa": ...}`.
+/// - When `lang` is `None` (or empty), returns the default `"zh"` `LanguagePresetPack` dict (matching `klatt-core` and WASM `getPresets()`).
+/// - When `lang` is `"all"` or `"*"`, returns `{"zh": ..., "ja": ..., "en": ..., "ipa": ...}`.
 /// - When `lang` is a specific language code (`"zh"`, `"ja"`, `"en"`, `"ipa"`), returns its `LanguagePresetPack` dict.
 #[pyfunction]
 #[pyo3(signature = (lang = None))]
 pub fn presets<'py>(py: Python<'py>, lang: Option<&str>) -> PyResult<Bound<'py, PyDict>> {
     match lang.map(str::trim) {
-        None | Some("") | Some("all") | Some("*") | Some("auto") => {
+        None | Some("") => {
+            let pack = klatt_core::get_language_presets(None);
+            serialize_to_pydict(py, &pack)
+        }
+        Some(s) if s.eq_ignore_ascii_case("all") || s == "*" => {
             let out = PyDict::new(py);
             for code in ALL_PHONETICS_LANGUAGES {
                 let pack = klatt_core::get_language_presets(Some(code.as_str()));
