@@ -1253,14 +1253,14 @@ test('dist/index.js releases WASM_B64 after ensureInit() / init() succeeds and r
 
     syncMod.ensureInit();
     assert.equal(syncMod.__getWasmB64ForTest(), '', 'WASM_B64 must be cleared after ensureInit() succeeds');
-    assert.equal(syncMod.version(), '0.7.2');
+    assert.equal(syncMod.version(), '0.8.0');
 
     // 2) Async init() (__wbg_init): clears WASM_B64 after instantiation succeeds
     const asyncMod = await import(`${pathToFileURL(instrumentedPath).href}?case=async`);
     assert.ok(asyncMod.__getWasmB64ForTest().length > 1000);
     await asyncMod.init();
     assert.equal(asyncMod.__getWasmB64ForTest(), '', 'WASM_B64 must be cleared after init() succeeds');
-    assert.equal(asyncMod.version(), '0.7.2');
+    assert.equal(asyncMod.version(), '0.8.0');
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
