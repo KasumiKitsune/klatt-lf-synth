@@ -146,11 +146,11 @@ def _apply_time_map(plan, map_fn):
     for k in plan["knots"]:
         k["t"] = float(map_fn(k["t"]))
     for c in plan.get("consonants", []):
-        for key in ("tStart", "tEnd", "tPeak", "t"):
+        for key in ("start", "end"):
             if key in c and isinstance(c[key], (int, float)):
                 c[key] = float(map_fn(c[key]))
     for sc in plan.get("stopClosures", []):
-        for key in ("tStart", "tEnd", "t"):
+        for key in ("start", "end"):
             if key in sc and isinstance(sc[key], (int, float)):
                 sc[key] = float(map_fn(sc[key]))
     if "landmarks" in plan and isinstance(plan["landmarks"], list):
@@ -789,11 +789,11 @@ def main():
         elif role == "AB":
             r_a = klatt.speak(
                 text, lang="zh", voice="male_bright", speed=speed, sample_rate=SR,
-                options={"clearNoiseFloor": True, "leadSilenceSec": 0.0, "tailSilenceSec": 0.05, "f0Scale": 1.04},
+                options={"noiseFloorDb": -120.0, "f0Scale": 1.04},
             )
             r_b = klatt.speak(
                 text, lang="zh", voice="male_deep", speed=speed * 0.98, sample_rate=SR,
-                options={"clearNoiseFloor": True, "leadSilenceSec": 0.0, "tailSilenceSec": 0.05, "f0Scale": 0.96},
+                options={"noiseFloorDb": -120.0, "f0Scale": 0.96},
             )
             pa = rms_normalize(polish_stage_voice(trim_silence(np.asarray(r_a.pcm, dtype=np.float32)), SR, False), 0.125) * gain
             pb = rms_normalize(polish_stage_voice(trim_silence(np.asarray(r_b.pcm, dtype=np.float32)), SR, True), 0.125) * gain
@@ -837,7 +837,7 @@ def main():
             res = klatt.speak(
                 text, lang="zh", voice=voice, speed=speed, sample_rate=SR,
                 options={
-                    "clearNoiseFloor": True, "leadSilenceSec": 0.0, "tailSilenceSec": 0.04,
+                    "noiseFloorDb": -120.0,
                     "f0Scale": f0_s, "vtScale": vt_s, "rdBias": rd_b,
                 },
             )

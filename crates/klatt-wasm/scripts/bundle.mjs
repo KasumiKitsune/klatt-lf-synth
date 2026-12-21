@@ -67,6 +67,110 @@ export const VOICE_PRINT_FIR_TAPS = 64;
 export const VOICE_PRINT_GCI_PHASE = 0.6;
 `;
 
+const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/KasumiKitsune/klatt-lf-synth/main';
+const GITHUB_BLOB_BASE = 'https://github.com/KasumiKitsune/klatt-lf-synth/blob/main';
+const GITHUB_TREE_BASE = 'https://github.com/KasumiKitsune/klatt-lf-synth/tree/main';
+const ASSET_EXT_RE = /\.(svg|png|jpe?g|gif|webp|ico|avif|bmp|mp3|wav|ogg)$/i;
+
+function resolveRelativeTarget(rawTarget, repoRoot, { isAsset = false } = {}) {
+  if (!rawTarget.startsWith('./')) {
+    return rawTarget;
+  }
+  const suffixIdx = rawTarget.search(/[?#]/);
+  const pathPart = suffixIdx === -1 ? rawTarget : rawTarget.slice(0, suffixIdx);
+  const suffix = suffixIdx === -1 ? '' : rawTarget.slice(suffixIdx);
+  const relPath = pathPart.slice(2);
+  if (!relPath) {
+    return rawTarget;
+  }
+  if (isAsset || ASSET_EXT_RE.test(relPath)) {
+    return `${GITHUB_RAW_BASE}/${relPath}${suffix}`;
+  }
+  const fsPath = path.resolve(repoRoot, relPath.replace(/\/+$/, ''));
+  if (relPath.endsWith('/') || (existsSync(fsPath) && statSync(fsPath).isDirectory())) {
+    return `${GITHUB_TREE_BASE}/${relPath}${suffix}`;
+  }
+  return `${GITHUB_BLOB_BASE}/${relPath}${suffix}`;
+}
+
+function rewriteNonCodeSegment(segment, repoRoot) {
+  let out = segment.replace(/\b(srcset\s*=\s*)(["'])([^"']+)\2/gi, (match, prefix, quote, value) => {
+    const rewritten = value
+      .split(',')
+      .map((candidate) =>
+        candidate.replace(/^(\s*)(\.\/\S+)/, (_, ws, url) => `${ws}${resolveRelativeTarget(url, repoRoot, { isAsset: true })}`)
+      )
+      .join(',');
+    return `${prefix}${quote}${rewritten}${quote}`;
+  });
+
+  out = out.replace(
+    /\b(src|href)(\s*=\s*)(["'])(\.\/[^"']+)\3/gi,
+    (match, attr, eq, quote, target) =>
+      `${attr}${eq}${quote}${resolveRelativeTarget(target, repoRoot, { isAsset: attr.toLowerCase() === 'src' })}${quote}`
+  );
+
+  out = out.replace(
+    /(!\[[^\]]*\]\(\s*)(\.\/[^)\s]+)([^)]*\))/g,
+    (match, open, target, close) => `${open}${resolveRelativeTarget(target, repoRoot, { isAsset: true })}${close}`
+  );
+
+  out = out.replace(
+    /(\]\(\s*)(\.\/[^)\s]+)([^)]*\))/g,
+    (match, open, target, close) => `${open}${resolveRelativeTarget(target, repoRoot, { isAsset: false })}${close}`
+  );
+
+  return out;
+}
+
+function rewriteLineOutsideInlineCode(line, repoRoot) {
+  const tokens = line.split(/(`+[^`]*`+)/);
+  for (let i = 0; i < tokens.length; i += 2) {
+    tokens[i] = rewriteNonCodeSegment(tokens[i], repoRoot);
+  }
+  return tokens.join('');
+}
+
+export function rewriteReadmeRelativeUrls(markdown, repoRoot = REPO_ROOT) {
+  const parts = markdown.split(/(\r?\n)/);
+  let fenceChar = null;
+  let fenceLen = 0;
+
+  for (let i = 0; i < parts.length; i += 2) {
+    const line = parts[i];
+    if (fenceChar === null) {
+      const btMatch = line.match(/^\s{0,3}(`{3,})[^`]*$/);
+      const tildeMatch = !btMatch ? line.match(/^\s{0,3}(~{3,}).*$/) : null;
+      const openMatch = btMatch || tildeMatch;
+      if (openMatch) {
+        fenceChar = openMatch[1][0];
+        fenceLen = openMatch[1].length;
+        continue;
+      }
+      parts[i] = rewriteLineOutsideInlineCode(line, repoRoot);
+    } else {
+      const closeRe = new RegExp(`^\\s{0,3}${fenceChar}{${fenceLen},}\\s*$`);
+      if (closeRe.test(line)) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+    }
+  }
+
+  return parts.join('');
+}
+
+export function syncNpmReadme(repoRoot = REPO_ROOT, crateDir = CRATE_DIR) {
+  const rootReadme = path.join(repoRoot, 'README.md');
+  if (!existsSync(rootReadme)) {
+    return null;
+  }
+  const readmeText = rewriteReadmeRelativeUrls(readFileSync(rootReadme, 'utf8'), repoRoot);
+  const outPath = path.join(crateDir, 'README.md');
+  writeFileSync(outPath, readmeText, 'utf8');
+  return outPath;
+}
+
 function readPackageVersion() {
   try {
     const pkg = JSON.parse(readFileSync(PKG_JSON_PATH, 'utf8'));
@@ -388,23 +492,8 @@ function main() {
     copyFileSync(SRC_BROWSER_WASM_JS_PATH, browserWasmJsPath);
     copyFileSync(SRC_BROWSER_WASM_DTS_PATH, browserWasmDtsPath);
 
-    const rootReadme = path.join(REPO_ROOT, 'README.md');
     const rootLicense = path.join(REPO_ROOT, 'LICENSE');
-    if (existsSync(rootReadme)) {
-      const npmReadmeRewrites = [
-        ['./assets/logo-dark.svg', 'https://raw.githubusercontent.com/KasumiKitsune/klatt-lf-synth/main/assets/logo-dark.svg'],
-        ['./assets/logo.svg', 'https://raw.githubusercontent.com/KasumiKitsune/klatt-lf-synth/main/assets/logo.svg'],
-        ['./Cargo.toml', 'https://github.com/KasumiKitsune/klatt-lf-synth/blob/main/Cargo.toml'],
-        ['./LICENSE', 'https://github.com/KasumiKitsune/klatt-lf-synth/blob/main/LICENSE'],
-        ['./crates/klatt-py', 'https://github.com/KasumiKitsune/klatt-lf-synth/tree/main/crates/klatt-py'],
-        ['./crates/klatt-wasm', 'https://github.com/KasumiKitsune/klatt-lf-synth/tree/main/crates/klatt-wasm'],
-      ];
-      let readmeText = readFileSync(rootReadme, 'utf8');
-      for (const [from, to] of npmReadmeRewrites) {
-        readmeText = readmeText.replaceAll(from, to);
-      }
-      writeFileSync(path.join(CRATE_DIR, 'README.md'), readmeText, 'utf8');
-    }
+    syncNpmReadme(REPO_ROOT, CRATE_DIR);
     if (existsSync(rootLicense)) {
       copyFileSync(rootLicense, path.join(CRATE_DIR, 'LICENSE'));
     }
@@ -479,4 +568,6 @@ function main() {
   }
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  main();
+}

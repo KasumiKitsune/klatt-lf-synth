@@ -6,7 +6,7 @@ build-backend = "maturin"
 name = "klatt-lf-synth"
 dynamic = ["version"]
 description = "Zero-dependency physical vocal-tract speech & singing synthesizer (Fant LF + Klatt + Universal Tonal IPA + SVS)"
-readme = "../../README.md"
+readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [
