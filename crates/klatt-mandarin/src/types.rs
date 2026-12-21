@@ -385,6 +385,8 @@ pub struct UtteranceResolvedItem {
     pub candidates: Vec<PolyphoneCandidateOption>,
     pub is_polyphone: bool,
     pub overridden: bool,
+    #[serde(default)]
+    pub word_final: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

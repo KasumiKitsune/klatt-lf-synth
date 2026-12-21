@@ -1465,4 +1465,115 @@ mod tests {
             "Deserialized Traditional 一個 must trigger post-T4 clitic sandhi via fallback accessor"
         );
     }
+
+    #[test]
+    fn test_pre_resolved_utterance_word_final_parity_and_serde() {
+        // 1. Parity between compile_mandarin_utterance and compile_mandarin_from_resolution
+        // on multi-character T3 sandhi barrier phrases
+        let jg_direct = compile_mandarin_utterance("结果我想买水果", None);
+        let jg_res = resolve_utterance_input("结果我想买水果", None, None);
+        let jg_from_res = compile_mandarin_from_resolution(&jg_res, None);
+        assert_plan_and_ground_truth_invariants(&jg_from_res, "结果我想买水果-from-resolution");
+
+        let jg_direct_surf: Vec<i32> = jg_direct.tokens.iter().filter_map(|t| t.surface_tone).collect();
+        let jg_res_surf: Vec<i32> = jg_from_res.tokens.iter().filter_map(|t| t.surface_tone).collect();
+        assert_eq!(
+            jg_res_surf[0..2],
+            [2, 30],
+            "Pre-resolved 结果 must keep surface tones [2, 30], got {jg_res_surf:?}"
+        );
+        assert_eq!(
+            jg_res_surf, jg_direct_surf,
+            "Pre-resolved 结果我想买水果 surface tones must match direct compilation"
+        );
+        assert_eq!(
+            classify_mandarin_prosodic_syntax(&jg_from_res.tokens),
+            classify_mandarin_prosodic_syntax(&jg_direct.tokens),
+            "Pre-resolved 结果我想买水果 prosodic boundaries must match direct compilation"
+        );
+
+        let tbd_direct = compile_mandarin_utterance("听不懂也没关系", None);
+        let tbd_res = resolve_utterance_input("听不懂也没关系", None, None);
+        let tbd_from_res = compile_mandarin_from_resolution(&tbd_res, None);
+        assert_plan_and_ground_truth_invariants(&tbd_from_res, "听不懂也没关系-from-resolution");
+
+        let tbd_direct_surf: Vec<i32> = tbd_direct.tokens.iter().filter_map(|t| t.surface_tone).collect();
+        let tbd_res_surf: Vec<i32> = tbd_from_res.tokens.iter().filter_map(|t| t.surface_tone).collect();
+        assert_eq!(
+            tbd_res_surf[2], 30,
+            "Pre-resolved 懂 in 听不懂也没关系 must stay half-T3 (30), got {tbd_res_surf:?}"
+        );
+        assert_eq!(
+            tbd_res_surf, tbd_direct_surf,
+            "Pre-resolved 听不懂也没关系 surface tones must match direct compilation"
+        );
+        assert_eq!(
+            classify_mandarin_prosodic_syntax(&tbd_from_res.tokens),
+            classify_mandarin_prosodic_syntax(&tbd_direct.tokens),
+            "Pre-resolved 听不懂也没关系 prosodic boundaries must match direct compilation"
+        );
+
+        // 2. Polyphone override on 银行行长 preserves both overridden reading and word_final boundaries
+        let direct_yh_tokens = parse_pinyin_sequence("银行行长", true);
+        let direct_yh_word_finals: Vec<bool> = direct_yh_tokens.iter().map(|t| t.word_final).collect();
+        assert!(
+            direct_yh_word_finals.iter().any(|&wf| wf),
+            "银行行长 should carry word_final boundary markers"
+        );
+        let base_yh = resolve_utterance_input("银行行长", None, None);
+        let base_word_finals: Vec<bool> = base_yh.items.iter().map(|it| it.word_final).collect();
+        assert_eq!(
+            base_word_finals, direct_yh_word_finals,
+            "resolve_utterance_input word_final boundaries must match parse_pinyin_sequence"
+        );
+        let mut ov = HashMap::new();
+        ov.insert(1, "xing2".to_string());
+        let ov_yh = resolve_utterance_input("银行行长", Some(&ov), None);
+        assert_eq!(ov_yh.pinyin, "yin2 xing2 hang2 zhang3");
+        assert!(ov_yh.items[1].overridden);
+        let ov_word_finals: Vec<bool> = ov_yh.items.iter().map(|it| it.word_final).collect();
+        assert_eq!(
+            ov_word_finals, direct_yh_word_finals,
+            "Polyphone override must preserve word_final boundaries on UtteranceResolvedItem"
+        );
+        let ov_tokens = parse_tokens_from_resolution(&ov_yh, true);
+        assert_eq!(ov_tokens[1].pinyin.as_deref(), Some("xing2"));
+        assert!(ov_tokens[1].overridden);
+        assert_eq!(
+            ov_tokens.iter().map(|t| t.word_final).collect::<Vec<bool>>(),
+            direct_yh_word_finals,
+            "parse_tokens_from_resolution must preserve word_final boundaries with polyphone overrides"
+        );
+        let comp_ov = compile_mandarin_from_resolution(&ov_yh, None);
+        assert_plan_and_ground_truth_invariants(&comp_ov, "银行行长-overridden-word-final");
+        assert_eq!(comp_ov.tokens[1].pinyin.as_deref(), Some("xing2"));
+
+        // 3. Serde backward compatibility: legacy JSON without wordFinal defaults to false
+        let legacy_json = r#"{
+            "index": 0,
+            "kind": "hanzi",
+            "char": "结",
+            "pinyinNum": "jie2",
+            "pinyinMarked": "jié",
+            "defaultNum": "jie2",
+            "candidates": [{"num": "jie2", "marked": "jié"}],
+            "isPolyphone": false,
+            "overridden": false
+        }"#;
+        let legacy_item: UtteranceResolvedItem =
+            serde_json::from_str(legacy_json).expect("deserialize legacy UtteranceResolvedItem without wordFinal");
+        assert!(!legacy_item.word_final);
+
+        // Round-trip serialization preserves wordFinal: true
+        let mut roundtrip_item = legacy_item;
+        roundtrip_item.word_final = true;
+        let serialized = serde_json::to_string(&roundtrip_item).expect("serialize UtteranceResolvedItem");
+        assert!(
+            serialized.contains("\"wordFinal\":true"),
+            "Serialized UtteranceResolvedItem must contain camelCase wordFinal: {serialized}"
+        );
+        let deserialized: UtteranceResolvedItem =
+            serde_json::from_str(&serialized).expect("deserialize UtteranceResolvedItem with wordFinal");
+        assert!(deserialized.word_final);
+    }
 }
