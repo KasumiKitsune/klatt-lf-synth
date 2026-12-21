@@ -73,6 +73,78 @@ impl Default for AssExportOptions {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WavHeaderLayout {
+    block_align: u16,
+    byte_rate: u32,
+    data_size: u32,
+    riff_chunk_size: u32,
+    total_len: usize,
+}
+
+fn compute_wav_header_layout(
+    num_frames: usize,
+    num_channels: u16,
+    bytes_per_sample: u16,
+    sample_rate: u32,
+) -> Result<WavHeaderLayout, String> {
+    let block_align = num_channels
+        .checked_mul(bytes_per_sample)
+        .ok_or_else(|| "WAV blockAlign overflow".to_string())?;
+    let data_size_usize = num_frames
+        .checked_mul(block_align as usize)
+        .ok_or_else(|| "WAV PCM data size overflow".to_string())?;
+    let data_size = u32::try_from(data_size_usize)
+        .map_err(|_| format!("WAV data chunk exceeds 4 GiB RIFF limit ({data_size_usize} bytes)"))?;
+    let riff_chunk_size = 36u32
+        .checked_add(data_size)
+        .ok_or_else(|| format!("WAV RIFF chunk size overflow (data_size={data_size})"))?;
+    let total_len = 44usize
+        .checked_add(data_size as usize)
+        .ok_or_else(|| "WAV output buffer length overflow".to_string())?;
+    let byte_rate = sample_rate
+        .checked_mul(block_align as u32)
+        .ok_or_else(|| {
+            format!(
+                "WAV byteRate overflow for sampleRate={sample_rate}, blockAlign={block_align}"
+            )
+        })?;
+
+    Ok(WavHeaderLayout {
+        block_align,
+        byte_rate,
+        data_size,
+        riff_chunk_size,
+        total_len,
+    })
+}
+
+fn max_stereo_16bit_riff_frames() -> usize {
+    const BLOCK_ALIGN: usize = 4;
+    let max_riff_data = (u32::MAX - 36) as usize;
+    let max_buf_data = usize::MAX - 44;
+    max_riff_data.min(max_buf_data) / BLOCK_ALIGN
+}
+
+#[inline]
+fn quantize_pcm_i16(raw: f32, prng: &mut Option<MulberryPrng>) -> i16 {
+    let clamped = if !raw.is_finite() {
+        0.0
+    } else {
+        (raw as f64).clamp(-1.0, 1.0)
+    };
+    let mut scaled = clamped * 32767.0;
+    if let Some(ref mut r) = prng {
+        scaled += r.next_f64() - r.next_f64();
+    }
+    let q_f = if scaled >= 0.0 {
+        scaled.round()
+    } else {
+        -((-scaled).round())
+    };
+    (q_f as i32).clamp(-32768, 32767) as i16
+}
+
 pub fn encode_wav(pcm: &[f32], options: WavEncodeOptions) -> Result<Vec<u8>, String> {
     let sample_rate = options.sample_rate.unwrap_or(44100);
     if sample_rate == 0 {
@@ -90,44 +162,24 @@ pub fn encode_wav(pcm: &[f32], options: WavEncodeOptions) -> Result<Vec<u8>, Str
     let bytes_per_sample: u16 = if bit_depth == 32 { 4 } else { 2 };
     let audio_format: u16 = if bit_depth == 32 { 3 } else { 1 };
     let num_samples = pcm.len();
-    let data_size_usize = num_samples
-        .checked_mul(bytes_per_sample as usize)
-        .ok_or_else(|| "WAV PCM data size overflow".to_string())?;
-    let data_size = u32::try_from(data_size_usize)
-        .map_err(|_| format!("WAV data chunk exceeds 4 GiB RIFF limit ({data_size_usize} bytes)"))?;
-    let riff_chunk_size = 36u32
-        .checked_add(data_size)
-        .ok_or_else(|| format!("WAV RIFF chunk size overflow (data_size={data_size})"))?;
-    let total_len = 44usize
-        .checked_add(data_size as usize)
-        .ok_or_else(|| "WAV output buffer length overflow".to_string())?;
-    let block_align = num_channels
-        .checked_mul(bytes_per_sample)
-        .ok_or_else(|| "WAV blockAlign overflow".to_string())?;
-    let byte_rate = sample_rate
-        .checked_mul(block_align as u32)
-        .ok_or_else(|| {
-            format!(
-                "WAV byteRate overflow for sampleRate={sample_rate}, blockAlign={block_align}"
-            )
-        })?;
+    let layout = compute_wav_header_layout(num_samples, num_channels, bytes_per_sample, sample_rate)?;
 
     let mut buf = Vec::new();
-    buf.try_reserve_exact(total_len)
-        .map_err(|e| format!("Failed to allocate WAV buffer ({total_len} bytes): {e}"))?;
+    buf.try_reserve_exact(layout.total_len)
+        .map_err(|e| format!("Failed to allocate WAV buffer ({} bytes): {e}", layout.total_len))?;
     buf.extend_from_slice(b"RIFF");
-    buf.extend_from_slice(&riff_chunk_size.to_le_bytes());
+    buf.extend_from_slice(&layout.riff_chunk_size.to_le_bytes());
     buf.extend_from_slice(b"WAVE");
     buf.extend_from_slice(b"fmt ");
     buf.extend_from_slice(&16u32.to_le_bytes());
     buf.extend_from_slice(&audio_format.to_le_bytes());
     buf.extend_from_slice(&num_channels.to_le_bytes());
     buf.extend_from_slice(&sample_rate.to_le_bytes());
-    buf.extend_from_slice(&byte_rate.to_le_bytes());
-    buf.extend_from_slice(&block_align.to_le_bytes());
+    buf.extend_from_slice(&layout.byte_rate.to_le_bytes());
+    buf.extend_from_slice(&layout.block_align.to_le_bytes());
     buf.extend_from_slice(&bit_depth.to_le_bytes());
     buf.extend_from_slice(b"data");
-    buf.extend_from_slice(&data_size.to_le_bytes());
+    buf.extend_from_slice(&layout.data_size.to_le_bytes());
 
     if bit_depth == 32 {
         for &s in pcm {
@@ -141,23 +193,59 @@ pub fn encode_wav(pcm: &[f32], options: WavEncodeOptions) -> Result<Vec<u8>, Str
             None
         };
         for &raw in pcm {
-            let clamped = if raw.is_nan() {
-                0.0
-            } else {
-                (raw as f64).clamp(-1.0, 1.0)
-            };
-            let mut scaled = clamped * 32767.0;
-            if let Some(ref mut r) = rand {
-                scaled += (r.next_f64() - r.next_f64()) * 0.5;
-            }
-            let q_f = if scaled >= 0.0 {
-                scaled.round()
-            } else {
-                -((-scaled).round())
-            };
-            let q = (q_f as i32).clamp(-32768, 32767) as i16;
+            let q = quantize_pcm_i16(raw, &mut rand);
             buf.extend_from_slice(&q.to_le_bytes());
         }
+    }
+
+    Ok(buf)
+}
+
+/// Checked stereo 16-bit WAV encoder returning `Err` on invalid sample rate or 32-bit RIFF overflow.
+pub fn try_encode_wav_stereo(
+    left: &[f32],
+    right: &[f32],
+    sample_rate: u32,
+    dither: bool,
+) -> Result<Vec<u8>, String> {
+    if sample_rate == 0 {
+        return Err("Invalid WAV sampleRate: 0".to_string());
+    }
+    let num_channels: u16 = 2;
+    let bit_depth: u16 = 16;
+    let bytes_per_sample: u16 = 2;
+    let audio_format: u16 = 1;
+    let num_frames = left.len().max(right.len());
+    let layout = compute_wav_header_layout(num_frames, num_channels, bytes_per_sample, sample_rate)?;
+
+    let mut buf = Vec::new();
+    buf.try_reserve_exact(layout.total_len)
+        .map_err(|e| format!("Failed to allocate WAV buffer ({} bytes): {e}", layout.total_len))?;
+    buf.extend_from_slice(b"RIFF");
+    buf.extend_from_slice(&layout.riff_chunk_size.to_le_bytes());
+    buf.extend_from_slice(b"WAVE");
+    buf.extend_from_slice(b"fmt ");
+    buf.extend_from_slice(&16u32.to_le_bytes());
+    buf.extend_from_slice(&audio_format.to_le_bytes());
+    buf.extend_from_slice(&num_channels.to_le_bytes());
+    buf.extend_from_slice(&sample_rate.to_le_bytes());
+    buf.extend_from_slice(&layout.byte_rate.to_le_bytes());
+    buf.extend_from_slice(&layout.block_align.to_le_bytes());
+    buf.extend_from_slice(&bit_depth.to_le_bytes());
+    buf.extend_from_slice(b"data");
+    buf.extend_from_slice(&layout.data_size.to_le_bytes());
+
+    let mut rand = if dither {
+        Some(MulberryPrng::new(0x243f6a88 ^ (num_frames as u32)))
+    } else {
+        None
+    };
+
+    for i in 0..num_frames {
+        let l = left.get(i).copied().unwrap_or(0.0);
+        let r = right.get(i).copied().unwrap_or(0.0);
+        buf.extend_from_slice(&quantize_pcm_i16(l, &mut rand).to_le_bytes());
+        buf.extend_from_slice(&quantize_pcm_i16(r, &mut rand).to_le_bytes());
     }
 
     Ok(buf)
@@ -171,14 +259,19 @@ pub fn encode_wav_stereo(left: &[f32], right: &[f32], sample_rate: u32, dither: 
     let bit_depth: u16 = 16;
     let bytes_per_sample: u16 = 2;
     let audio_format: u16 = 1;
-    let num_frames = left.len().max(right.len());
     let block_align = num_channels * bytes_per_sample;
-    let data_size = (num_frames.saturating_mul(block_align as usize)) as u32;
+    let num_frames = left.len().max(right.len()).min(max_stereo_16bit_riff_frames());
+    let data_size = (num_frames as u32)
+        .checked_mul(block_align as u32)
+        .expect("capped stereo frame count fits in RIFF data chunk");
+    let riff_chunk_size = 36u32
+        .checked_add(data_size)
+        .expect("capped stereo data size fits in RIFF chunk");
     let byte_rate = sr.saturating_mul(block_align as u32);
 
     let mut buf = Vec::with_capacity(44 + data_size as usize);
     buf.extend_from_slice(b"RIFF");
-    buf.extend_from_slice(&(36u32.saturating_add(data_size)).to_le_bytes());
+    buf.extend_from_slice(&riff_chunk_size.to_le_bytes());
     buf.extend_from_slice(b"WAVE");
     buf.extend_from_slice(b"fmt ");
     buf.extend_from_slice(&16u32.to_le_bytes());
@@ -197,30 +290,11 @@ pub fn encode_wav_stereo(left: &[f32], right: &[f32], sample_rate: u32, dither: 
         None
     };
 
-    let mut push_sample = |raw: f32, prng: &mut Option<MulberryPrng>| {
-        let clamped = if raw.is_nan() {
-            0.0
-        } else {
-            (raw as f64).clamp(-1.0, 1.0)
-        };
-        let mut scaled = clamped * 32767.0;
-        if let Some(ref mut r) = prng {
-            scaled += (r.next_f64() - r.next_f64()) * 0.5;
-        }
-        let q_f = if scaled >= 0.0 {
-            scaled.round()
-        } else {
-            -((-scaled).round())
-        };
-        let q = (q_f as i32).clamp(-32768, 32767) as i16;
-        buf.extend_from_slice(&q.to_le_bytes());
-    };
-
     for i in 0..num_frames {
         let l = left.get(i).copied().unwrap_or(0.0);
         let r = right.get(i).copied().unwrap_or(0.0);
-        push_sample(l, &mut rand);
-        push_sample(r, &mut rand);
+        buf.extend_from_slice(&quantize_pcm_i16(l, &mut rand).to_le_bytes());
+        buf.extend_from_slice(&quantize_pcm_i16(r, &mut rand).to_le_bytes());
     }
 
     buf
@@ -1313,6 +1387,199 @@ mod tests {
         .expect("max non-overflowing 16-bit sample_rate should succeed");
         let byte_rate = u32::from_le_bytes([ok_wav[28], ok_wav[29], ok_wav[30], ok_wav[31]]);
         assert_eq!(byte_rate, max_valid_16 * 2);
+    }
+
+    #[test]
+    fn test_wav_16bit_tpdf_dither_full_2lsb_amplitude_and_clamping() {
+        let silence = vec![0.0f32; 4096];
+
+        // Mono 16-bit dithered silence must cross rounding thresholds to +1 and -1 LSB
+        let mono_wav = encode_wav(
+            &silence,
+            WavEncodeOptions {
+                sample_rate: Some(44100),
+                bit_depth: Some(16),
+                dither: Some(true),
+            },
+        )
+        .expect("mono dithered silence should encode");
+        assert_eq!(mono_wav.len(), 44 + silence.len() * 2);
+        let mono_samples: Vec<i16> = mono_wav[44..]
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        let pos_count = mono_samples.iter().filter(|&&v| v == 1).count();
+        let neg_count = mono_samples.iter().filter(|&&v| v == -1).count();
+        assert!(pos_count > 100, "expected substantial +1 LSB samples, got {pos_count}");
+        assert!(neg_count > 100, "expected substantial -1 LSB samples, got {neg_count}");
+        assert!(
+            mono_samples.iter().all(|&v| (-1..=1).contains(&v)),
+            "dithered silence samples must remain in [-1, 1]"
+        );
+
+        // Deterministic seeding produces identical bytes
+        let mono_wav_repeat = encode_wav(
+            &silence,
+            WavEncodeOptions {
+                sample_rate: Some(44100),
+                bit_depth: Some(16),
+                dither: Some(true),
+            },
+        )
+        .expect("mono dithered silence repeat should encode");
+        assert_eq!(mono_wav, mono_wav_repeat);
+
+        // Stereo 16-bit dithered silence must also produce +1 and -1 LSB samples
+        let stereo_wav = encode_wav_stereo(&silence, &silence, 44100, true);
+        let try_stereo_wav =
+            try_encode_wav_stereo(&silence, &silence, 44100, true).expect("stereo should encode");
+        assert_eq!(stereo_wav, try_stereo_wav);
+        assert_eq!(stereo_wav.len(), 44 + silence.len() * 4);
+        let stereo_samples: Vec<i16> = stereo_wav[44..]
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        let stereo_pos = stereo_samples.iter().filter(|&&v| v == 1).count();
+        let stereo_neg = stereo_samples.iter().filter(|&&v| v == -1).count();
+        assert!(stereo_pos > 200, "expected substantial stereo +1 LSB samples, got {stereo_pos}");
+        assert!(stereo_neg > 200, "expected substantial stereo -1 LSB samples, got {stereo_neg}");
+        assert!(
+            stereo_samples.iter().all(|&v| (-1..=1).contains(&v)),
+            "stereo dithered silence samples must remain in [-1, 1]"
+        );
+
+        // Full-scale +/-1.0 with full 2 LSB dither must stay clamped to [-32768, 32767] without wrap
+        let full_scale: Vec<f32> = (0..1024)
+            .map(|i| if i % 2 == 0 { 1.0 } else { -1.0 })
+            .collect();
+        let fs_wav = encode_wav(
+            &full_scale,
+            WavEncodeOptions {
+                sample_rate: Some(44100),
+                bit_depth: Some(16),
+                dither: Some(true),
+            },
+        )
+        .expect("full-scale dithered WAV should encode");
+        for (i, chunk) in fs_wav[44..].chunks_exact(2).enumerate() {
+            let v = i16::from_le_bytes([chunk[0], chunk[1]]);
+            if i % 2 == 0 {
+                assert!(v >= 32766, "positive full-scale sample wrapped or drifted: {v}");
+            } else {
+                assert!(v <= -32766, "negative full-scale sample wrapped or drifted: {v}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_wav_non_finite_pcm_sanitized_consistently() {
+        let pcm = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.5, -0.5];
+
+        // 16-bit mono (undithered)
+        let wav16 = encode_wav(
+            &pcm,
+            WavEncodeOptions {
+                sample_rate: Some(24000),
+                bit_depth: Some(16),
+                dither: Some(false),
+            },
+        )
+        .expect("16-bit mono WAV with non-finite samples should encode");
+        let s16: Vec<i16> = wav16[44..]
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        assert_eq!(s16[0], 0, "NaN must map to 0 in 16-bit mono");
+        assert_eq!(s16[1], 0, "+Inf must map to 0 in 16-bit mono");
+        assert_eq!(s16[2], 0, "-Inf must map to 0 in 16-bit mono");
+        assert_eq!(s16[3], 16384);
+        assert_eq!(s16[4], -16384);
+
+        // 32-bit float mono
+        let wav32 = encode_wav(
+            &pcm,
+            WavEncodeOptions {
+                sample_rate: Some(24000),
+                bit_depth: Some(32),
+                dither: Some(false),
+            },
+        )
+        .expect("32-bit float mono WAV with non-finite samples should encode");
+        let s32: Vec<f32> = wav32[44..]
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        assert_eq!(s32, vec![0.0, 0.0, 0.0, 0.5, -0.5]);
+
+        // 16-bit stereo (undithered)
+        let left = [f32::INFINITY, f32::NAN, 0.5];
+        let right = [f32::NEG_INFINITY, -0.5, f32::INFINITY];
+        let stereo = encode_wav_stereo(&left, &right, 24000, false);
+        let stereo_s: Vec<i16> = stereo[44..]
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        assert_eq!(stereo_s, vec![0, 0, 0, -16384, 16384, 0]);
+    }
+
+    #[test]
+    fn test_wav_riff_chunk_sizes_and_overflow_guards() {
+        // Matching RIFF and data chunk sizes for mono and stereo
+        let mono = encode_wav(
+            &[0.0, 0.25, -0.25, 0.5],
+            WavEncodeOptions {
+                sample_rate: Some(48000),
+                bit_depth: Some(16),
+                dither: Some(false),
+            },
+        )
+        .expect("mono WAV should encode");
+        let mono_riff = u32::from_le_bytes([mono[4], mono[5], mono[6], mono[7]]);
+        let mono_data = u32::from_le_bytes([mono[40], mono[41], mono[42], mono[43]]);
+        assert_eq!(mono_data as usize, mono.len() - 44);
+        assert_eq!(mono_riff as usize, mono.len() - 8);
+        assert_eq!(mono_riff, 36 + mono_data);
+
+        let stereo = encode_wav_stereo(&[0.0, 0.5, -0.5], &[0.25, -0.25], 48000, false);
+        let stereo_riff = u32::from_le_bytes([stereo[4], stereo[5], stereo[6], stereo[7]]);
+        let stereo_data = u32::from_le_bytes([stereo[40], stereo[41], stereo[42], stereo[43]]);
+        assert_eq!(stereo_data as usize, stereo.len() - 44);
+        assert_eq!(stereo_riff as usize, stereo.len() - 8);
+        assert_eq!(stereo_riff, 36 + stereo_data);
+
+        // Checked stereo helper rejects sample_rate == 0 and byteRate overflow
+        let err_zero = try_encode_wav_stereo(&[0.0], &[0.0], 0, false)
+            .expect_err("sample_rate == 0 must fail");
+        assert!(err_zero.contains("sampleRate: 0"));
+
+        let err_sr = try_encode_wav_stereo(&[0.0], &[0.0], (u32::MAX / 4) + 1, false)
+            .expect_err("stereo byteRate overflow must fail");
+        assert!(err_sr.contains("byteRate overflow"));
+
+        // Oversized payload overflow checks via compute_wav_header_layout
+        let max_stereo_frames = max_stereo_16bit_riff_frames();
+        let ok_max = compute_wav_header_layout(max_stereo_frames, 2, 2, 44100)
+            .expect("max stereo RIFF frame count must fit in 32-bit RIFF header");
+        assert_eq!(ok_max.riff_chunk_size, 36 + ok_max.data_size);
+        assert_eq!(ok_max.total_len, 44 + ok_max.data_size as usize);
+
+        let err_riff = compute_wav_header_layout(max_stereo_frames + 1, 2, 2, 44100)
+            .expect_err("frame count past RIFF limit must error");
+        assert!(
+            err_riff.contains("RIFF chunk size overflow") || err_riff.contains("4 GiB RIFF limit"),
+            "unexpected error: {err_riff}"
+        );
+
+        let err_4gib = compute_wav_header_layout((u32::MAX as usize / 2) + 1, 1, 2, 44100)
+            .expect_err("mono payload > 4 GiB must error");
+        assert!(
+            err_4gib.contains("4 GiB RIFF limit") || err_4gib.contains("data size overflow"),
+            "unexpected error: {err_4gib}"
+        );
+
+        let err_mul = compute_wav_header_layout(usize::MAX, 1, 2, 44100)
+            .expect_err("usize::MAX frames must overflow data size");
+        assert!(err_mul.contains("data size overflow"));
     }
 
     #[test]
