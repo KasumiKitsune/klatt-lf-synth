@@ -329,6 +329,10 @@ pub fn tune_singing_formants(opts: &TuneSingingFormantsOptions) -> [f64; 4] {
     [f1_out, f2_out, f3_out, f4_out]
 }
 
+/// Safe F5 upper bound strictly below Nyquist (8000 Hz) and klatt-dsp's `0.442 * sr` cap (7072 Hz)
+/// at the lowest supported sample rate (16 kHz).
+const F5_NYQUIST_CEIL_HZ: f64 = 6800.0;
+
 /// Optional 3rd-member Singer's Formant Cluster (`F5`, `BW5`) override for Classical/Opera/RockBelt.
 pub fn compute_singing_f5_cluster(
     gender: VoiceGender,
@@ -337,6 +341,11 @@ pub fn compute_singing_f5_cluster(
     f4_hz: f64,
 ) -> Option<(f64, f64)> {
     let scale = clamp(inv_vt, 0.78, 1.25);
+    let f4_safe = if f4_hz.is_finite() {
+        f4_hz.max(2000.0)
+    } else {
+        3500.0
+    };
     match style {
         SingingStyle::Classical => {
             let base = (if gender == VoiceGender::Male {
@@ -344,7 +353,9 @@ pub fn compute_singing_f5_cluster(
             } else {
                 3880.0
             }) * scale;
-            let f5 = clamp(base.max(f4_hz + 310.0), 3350.0, 5200.0);
+            let min_gap = 310.0;
+            let max_f5 = 5200.0_f64.max(f4_safe + min_gap).min(F5_NYQUIST_CEIL_HZ);
+            let f5 = clamp(base.max(f4_safe + min_gap), 3350.0, max_f5);
             let bw5 = if gender == VoiceGender::Male {
                 250.0
             } else {
@@ -358,7 +369,9 @@ pub fn compute_singing_f5_cluster(
             } else {
                 3780.0
             }) * scale;
-            let f5 = clamp(base.max(f4_hz + 280.0), 3280.0, 5050.0);
+            let min_gap = 280.0;
+            let max_f5 = 5050.0_f64.max(f4_safe + min_gap).min(F5_NYQUIST_CEIL_HZ);
+            let f5 = clamp(base.max(f4_safe + min_gap), 3280.0, max_f5);
             let bw5 = if gender == VoiceGender::Male {
                 235.0
             } else {
@@ -372,7 +385,9 @@ pub fn compute_singing_f5_cluster(
             } else {
                 4160.0
             }) * scale;
-            let f5 = clamp(base.max(f4_hz + 340.0), 3550.0, 5400.0);
+            let min_gap = 340.0;
+            let max_f5 = 5400.0_f64.max(f4_safe + min_gap).min(F5_NYQUIST_CEIL_HZ);
+            let f5 = clamp(base.max(f4_safe + min_gap), 3550.0, max_f5);
             let bw5 = if gender == VoiceGender::Male {
                 285.0
             } else {
@@ -403,8 +418,31 @@ pub fn compute_singing_bandwidths_for_style(
     style: SingingStyle,
     f1_tracking: bool,
 ) -> [f64; 4] {
+    const BW_MIN: [f64; 4] = [25.0, 35.0, 50.0, 60.0];
+    const BW_MAX: [f64; 4] = [1000.0, 1200.0, 1500.0, 2000.0];
+    const BW_FALLBACK_MALE: [f64; 4] = [66.0, 90.0, 132.0, 195.0];
+    const BW_FALLBACK_FEMALE: [f64; 4] = [72.0, 100.0, 148.0, 220.0];
+
     let f0 = clamp(f0_hz, 36.0, 1480.0);
-    let mut bws = bw_base;
+    let fallback = if gender == VoiceGender::Male {
+        BW_FALLBACK_MALE
+    } else {
+        BW_FALLBACK_FEMALE
+    };
+    let mut bws = [0.0_f64; 4];
+    for i in 0..4 {
+        let raw = bw_base[i];
+        let v = if raw.is_finite() {
+            raw
+        } else if raw.is_infinite() && raw.is_sign_positive() {
+            BW_MAX[i]
+        } else if raw.is_infinite() && raw.is_sign_negative() {
+            BW_MIN[i]
+        } else {
+            fallback[i]
+        };
+        bws[i] = clamp(v, BW_MIN[i], BW_MAX[i]);
+    }
 
     // Gentle B3/B4 widening when Classical/Opera clusters F3+F4+F5 tightly so vibrato harmonics
     // do not ring brassily across a steep double-pole cliff.
@@ -415,21 +453,26 @@ pub fn compute_singing_bandwidths_for_style(
         SingingStyle::BreathyBallad => (1.08, 1.05),
         _ => (1.0, 1.0),
     };
-    bws[2] *= sf_b3_mul;
-    bws[3] *= sf_b4_mul;
+    bws[2] = (bws[2] * sf_b3_mul).max(BW_MIN[2]);
+    bws[3] = (bws[3] * sf_b4_mul).max(BW_MIN[3]);
 
     if !f1_tracking || f0 <= 215.0 {
-        return bws;
+        return [
+            bws[0].max(BW_MIN[0]),
+            bws[1].max(BW_MIN[1]),
+            bws[2].max(BW_MIN[2]),
+            bws[3].max(BW_MIN[3]),
+        ];
     }
 
     if gender == VoiceGender::Male {
-        let bw1_floor = 0.235 * f0 + 4.0;
-        let bw2_floor = 0.305 * f0 + 18.0;
-        let bw3_floor = 0.120 * f0 + 108.0;
+        let bw1_floor = (0.235 * f0 + 4.0).max(BW_MIN[0]);
+        let bw2_floor = (0.305 * f0 + 18.0).max(BW_MIN[1]);
+        let bw3_floor = (0.120 * f0 + 108.0).max(BW_MIN[2]);
         let bw4_floor = if f0 > 330.0 {
             0.10 * (f0 - 330.0) + 195.0
         } else {
-            0.0
+            BW_MIN[3]
         };
         return [
             bws[0].max(bw1_floor),
@@ -441,19 +484,24 @@ pub fn compute_singing_bandwidths_for_style(
 
     // Female branch (applies identically to Female, FemaleWarm, and FemaleBright!)
     if f0 <= 235.0 {
-        return bws;
+        return [
+            bws[0].max(BW_MIN[0]),
+            bws[1].max(BW_MIN[1]),
+            bws[2].max(BW_MIN[2]),
+            bws[3].max(BW_MIN[3]),
+        ];
     }
-    let bw1_floor = 0.185 * f0 - 14.0;
-    let bw2_floor = 0.130 * f0 - 6.0;
+    let bw1_floor = (0.185 * f0 - 14.0).max(BW_MIN[0]);
+    let bw2_floor = (0.130 * f0 - 6.0).max(BW_MIN[1]);
     let bw3_floor = if f0 > 460.0 {
         0.095 * (f0 - 460.0) + 152.0
     } else {
-        0.0
+        BW_MIN[2]
     };
     let bw4_floor = if f0 > 520.0 {
         0.105 * (f0 - 520.0) + 215.0
     } else {
-        0.0
+        BW_MIN[3]
     };
     [
         bws[0].max(bw1_floor),
@@ -744,3 +792,91 @@ pub fn compute_singing_expression(p: &SingingExpressionParams) -> SingingExpress
         oq_override,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn f5_cluster_stays_above_f4_and_below_nyquist_under_high_inv_vt() {
+        let styles = [
+            (SingingStyle::Classical, 310.0),
+            (SingingStyle::Opera, 280.0),
+            (SingingStyle::RockBelt, 340.0),
+        ];
+        for (style, min_gap) in styles {
+            for gender in [VoiceGender::Male, VoiceGender::Female] {
+                for &f4_hz in &[3600.0, 4800.0, 5200.0, 5600.0] {
+                    let (f5, bw5) = compute_singing_f5_cluster(gender, style, 1.0 / 0.78, f4_hz)
+                        .expect("style should produce F5 cluster");
+                    assert!(
+                        f5 >= f4_hz + min_gap - 1e-9,
+                        "style={style:?} gender={gender:?} f4={f4_hz}: f5={f5} < f4+min_gap"
+                    );
+                    assert!(
+                        f5 < 7072.0 && f5 < 8000.0,
+                        "style={style:?} gender={gender:?} f4={f4_hz}: f5={f5} exceeds 16 kHz Nyquist margin"
+                    );
+                    assert!(bw5.is_finite() && bw5 > 0.0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn singing_bandwidths_sanitize_invalid_bw_base_for_all_modes() {
+        let malformed_cases = [
+            [-50.0, 0.0, f64::NAN, 120.0],
+            [f64::NEG_INFINITY, f64::INFINITY, -1.0, f64::NAN],
+        ];
+        for bw_base in malformed_cases {
+            for gender in [VoiceGender::Male, VoiceGender::Female] {
+                for style in [
+                    SingingStyle::Pop,
+                    SingingStyle::Classical,
+                    SingingStyle::Opera,
+                    SingingStyle::RockBelt,
+                ] {
+                    for f1_tracking in [false, true] {
+                        for &f0 in &[80.0, 200.0, 225.0, 440.0, 880.0] {
+                            let out = compute_singing_bandwidths_for_style(
+                                bw_base,
+                                f0,
+                                gender,
+                                style,
+                                f1_tracking,
+                            );
+                            for (idx, bw) in out.iter().enumerate() {
+                                assert!(
+                                    bw.is_finite() && *bw > 0.0,
+                                    "bw[{idx}]={bw} invalid for bw_base={bw_base:?}, gender={gender:?}, style={style:?}, f1_tracking={f1_tracking}, f0={f0}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Also verify public wrapper `compute_singing_bandwidths`
+        let wrapped = compute_singing_bandwidths(
+            [-50.0, 0.0, f64::NAN, 120.0],
+            140.0,
+            VoiceGender::Female,
+            false,
+        );
+        assert!(wrapped.iter().all(|v| v.is_finite() && *v > 0.0));
+
+        // Valid positive bandwidths remain unchanged when f1_tracking is disabled
+        let valid = [68.4, 95.0, 140.0, 210.0];
+        let unchanged = compute_singing_bandwidths_for_style(
+            valid,
+            180.0,
+            VoiceGender::Female,
+            SingingStyle::Pop,
+            false,
+        );
+        assert_eq!(unchanged, valid);
+    }
+}
+

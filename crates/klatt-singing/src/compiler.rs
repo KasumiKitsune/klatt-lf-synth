@@ -1284,10 +1284,12 @@ impl<'a> SingingPlanBuilder<'a> {
         let t = raw_t.max(min_t);
 
         // Dynamic `vt_scale` automation scales formants smoothly across time
+        let mut eff_inv_vt = self.inv_vt;
         if let Some(vt_lane) = self.automation.and_then(|a| a.vt_scale.as_ref()) {
             let beat = self.beat_at_sec(t);
             if let Some(vt_auto) = eval_automation_lane(vt_lane, beat, t) {
                 let vt_clamped = clamp(vt_auto, 0.78, 1.25);
+                eff_inv_vt = 1.0 / vt_clamped;
                 let ratio = self.vt_scale / vt_clamped;
                 if (ratio - 1.0).abs() > 1e-5 {
                     let mut f = [
@@ -1307,7 +1309,7 @@ impl<'a> SingingPlanBuilder<'a> {
                     }
                     props.formants = f;
                     if let Some(f5) = props.f5 {
-                        props.f5 = Some(clamp(f5 * ratio, f[3] + 220.0, 5600.0));
+                        props.f5 = Some(clamp(f5 * ratio, f[3] + 220.0, 6800.0));
                     }
                 }
             }
@@ -1337,7 +1339,7 @@ impl<'a> SingingPlanBuilder<'a> {
         let f5_pair = match (props.f5, props.bw5) {
             (Some(f5), Some(bw5)) => Some((f5, bw5)),
             _ if props.av > 0.08 => {
-                compute_singing_f5_cluster(self.gender, self.style, self.inv_vt, props.formants[3])
+                compute_singing_f5_cluster(self.gender, self.style, eff_inv_vt, props.formants[3])
             }
             _ => None,
         };
@@ -3149,16 +3151,19 @@ pub fn compile_singing(
     let mut items: Vec<ScheduledSingingItem> = Vec::with_capacity(score.notes.len());
     let mut active_lyric_spec: Option<SubSyllableSpec> = None;
 
+    const MIN_NOTE_DUR_SEC: f64 = 0.05;
+
     for (i, raw_note) in score.notes.iter().enumerate() {
         let beat_start_i = beat_accum;
         note_beat_starts.push(beat_start_i);
         let (t_beat, t_nom_end, note_beats) = match raw_note.duration_sec {
             Some(ds) if ds.is_finite() && ds > 0.0 => {
+                let eff_ds = ds.max(MIN_NOTE_DUR_SEC);
                 let tb = beat_cursor;
-                let te = tb + ds;
+                let te = tb + eff_ds;
                 let next_beat = tempo_resolver.sec_to_beat((te - lead_sil).max(0.0));
-                let nb = (next_beat - beat_start_i).max(ds / sec_per_beat.max(1e-4));
-                beat_accum = next_beat;
+                let nb = (next_beat - beat_start_i).max(eff_ds / sec_per_beat.max(1e-4));
+                beat_accum = next_beat.max(beat_start_i);
                 beat_cursor = te;
                 (tb, te, nb)
             }
@@ -3167,23 +3172,31 @@ pub fn compile_singing(
                     .beats
                     .filter(|v| v.is_finite() && *v > 0.0)
                     .unwrap_or(1.0);
-                let tb = if tempo_resolver.is_constant() {
+                let raw_tb = if tempo_resolver.is_constant() {
                     beat_cursor
                 } else {
                     lead_sil + tempo_resolver.beat_to_sec(beat_start_i)
                 };
+                let tb = raw_tb.max(beat_cursor);
                 let raw_te = if tempo_resolver.is_constant() {
                     tb + b_len * sec_per_beat
                 } else {
-                    lead_sil + tempo_resolver.beat_to_sec(beat_start_i + b_len)
+                    let map_te = lead_sil + tempo_resolver.beat_to_sec(beat_start_i + b_len);
+                    tb + (map_te - raw_tb).max(0.0)
                 };
-                let te = raw_te.max(tb + 0.05);
-                beat_accum = beat_start_i + b_len;
+                let te = raw_te.max(tb + MIN_NOTE_DUR_SEC);
+                beat_accum = if !tempo_resolver.is_constant() && te > raw_te + 1e-9 {
+                    tempo_resolver
+                        .sec_to_beat((te - lead_sil).max(0.0))
+                        .max(beat_start_i + b_len)
+                } else {
+                    beat_start_i + b_len
+                };
                 beat_cursor = te;
                 (tb, te, b_len)
             }
         };
-        let dur_sec = (t_nom_end - t_beat).max(0.05);
+        let dur_sec = (t_nom_end - t_beat).max(MIN_NOTE_DUR_SEC);
         let midi = parsed_midis[i];
         let raw_lyric = raw_note.lyric.as_deref().unwrap_or("").trim();
         let raw_lower = raw_lyric.to_ascii_lowercase();
@@ -3541,21 +3554,26 @@ pub fn compile_singing(
             Some(&tempo_resolver),
         );
         let n_items = items.len();
-        let orig_starts: Vec<f64> = items.iter().map(|it| it.beat_time).collect();
         for i in 0..n_items {
             let Some(d) = deltas.get(i) else { continue };
             if d.timing_shift_sec.is_finite() && d.timing_shift_sec.abs() > 1e-6 {
-                let min_start = if i == 0 {
-                    0.02
+                let cur_start = items[i].beat_time;
+                let cur_end = if i + 1 < n_items {
+                    items[i].nominal_end.min(items[i + 1].beat_time)
                 } else {
-                    items[i - 1].beat_time + 0.045
+                    items[i].nominal_end
+                };
+                let min_start = if i == 0 {
+                    0.02_f64.min(cur_start)
+                } else {
+                    (items[i - 1].beat_time + 0.045).min(cur_start)
                 };
                 let max_start = if i + 1 < n_items {
-                    (orig_starts[i + 1] - 0.045).max(min_start)
+                    (cur_end - 0.045).max(cur_start)
                 } else {
-                    (items[i].nominal_end - 0.05).max(min_start)
+                    (cur_end - 0.05).max(cur_start)
                 };
-                let shifted = clamp(items[i].beat_time + d.timing_shift_sec, min_start, max_start);
+                let shifted = clamp(cur_start + d.timing_shift_sec, min_start, max_start);
                 items[i].beat_time = shifted;
                 if i > 0 {
                     items[i - 1].nominal_end = shifted;
@@ -9097,3 +9115,242 @@ pub fn compile_singing(
         meta,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{
+        AutomationLane, AutomationPoint, HumanizeConfig, NotePitchInput, SingingNote, TempoCurve,
+        TempoEvent, VocalAutomation,
+    };
+
+    fn make_note(
+        pitch: Option<&str>,
+        lyric: &str,
+        beats: Option<f64>,
+        duration_sec: Option<f64>,
+    ) -> SingingNote {
+        SingingNote {
+            pitch: match pitch {
+                Some(p) => NotePitchInput::Text(p.to_string()),
+                None => NotePitchInput::None,
+            },
+            lyric: Some(lyric.to_string()),
+            beats,
+            duration_sec,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn vt_scale_automation_keeps_f5_above_f4_in_opera_classical_rockbelt() {
+        let styles = [
+            (SingingStyle::Opera, 280.0),
+            (SingingStyle::Classical, 310.0),
+            (SingingStyle::RockBelt, 340.0),
+        ];
+        for (style, min_gap) in styles {
+            for voice in [PhoneticsVoice::Female, PhoneticsVoice::Male] {
+                let score = VocalScore {
+                    bpm: Some(100.0),
+                    lang: Some("en".to_string()),
+                    voice: Some(voice),
+                    style: Some(style),
+                    vt_scale: Some(1.0),
+                    automation: Some(VocalAutomation {
+                        vt_scale: Some(AutomationLane {
+                            points: vec![
+                                AutomationPoint {
+                                    beat: Some(0.0),
+                                    sec: None,
+                                    value: 1.15,
+                                    interp: None,
+                                },
+                                AutomationPoint {
+                                    beat: Some(1.0),
+                                    sec: None,
+                                    value: 0.78,
+                                    interp: None,
+                                },
+                                AutomationPoint {
+                                    beat: Some(2.0),
+                                    sec: None,
+                                    value: 0.78,
+                                    interp: None,
+                                },
+                            ],
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                    notes: vec![
+                        make_note(Some("A5"), "la", Some(1.0), None),
+                        make_note(Some("C6"), "ah", Some(1.0), None),
+                    ],
+                    ..Default::default()
+                };
+
+                let res = compile_singing_score(&SingingScoreInput::Score(score), None)
+                    .expect("compile should succeed");
+                let mut f5_count = 0usize;
+                for k in &res.plan.knots {
+                    if let (Some(f4), Some(f5)) = (k.f4, k.f5) {
+                        f5_count += 1;
+                        assert!(
+                            f5 >= f4 + min_gap - 1e-6,
+                            "style={style:?} voice={voice:?} t={}: F5 ({f5}) < F4 ({f4}) + {min_gap}",
+                            k.t
+                        );
+                        assert!(
+                            f5 < 7072.0 && f5 < 8000.0,
+                            "style={style:?} voice={voice:?} t={}: F5 ({f5}) exceeds Nyquist safety ceiling",
+                            k.t
+                        );
+                    }
+                }
+                assert!(
+                    f5_count > 0,
+                    "style={style:?} voice={voice:?} should emit F5 cluster knots"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn variable_tempo_map_and_short_duration_sec_stay_non_overlapping_and_monotonic() {
+        let score = VocalScore {
+            bpm: Some(240.0),
+            lang: Some("en".to_string()),
+            voice: Some(PhoneticsVoice::Female),
+            tempo_map: Some(vec![
+                TempoEvent {
+                    beat: 0.0,
+                    bpm: 240.0,
+                    curve: TempoCurve::Step,
+                },
+                TempoEvent {
+                    beat: 0.5,
+                    bpm: 360.0,
+                    curve: TempoCurve::Linear,
+                },
+                TempoEvent {
+                    beat: 1.5,
+                    bpm: 180.0,
+                    curve: TempoCurve::Step,
+                },
+            ]),
+            notes: vec![
+                make_note(Some("C5"), "la", Some(0.05), None),
+                make_note(Some("D5"), "la", Some(0.05), None),
+                make_note(Some("E5"), "la", None, Some(0.015)),
+                make_note(Some("F5"), "la", Some(0.08), None),
+                make_note(Some("G5"), "la", None, Some(0.02)),
+                make_note(Some("A5"), "la", Some(0.5), None),
+            ],
+            ..Default::default()
+        };
+
+        let expected_len = score.notes.len();
+        let res = compile_singing_score(&SingingScoreInput::Score(score), None)
+            .expect("compile should succeed");
+        let syls = &res.ground_truth.syllables;
+        assert_eq!(syls.len(), expected_len);
+        for (i, s) in syls.iter().enumerate() {
+            assert!(
+                s.beat_time < s.xmax,
+                "note {i}: beat_time ({}) >= xmax ({})",
+                s.beat_time,
+                s.xmax
+            );
+            if i + 1 < syls.len() {
+                assert!(
+                    syls[i + 1].beat_time - s.beat_time >= 0.05 - 1e-9,
+                    "note {i}: nominal beat span ({}) below minimum 50ms",
+                    syls[i + 1].beat_time - s.beat_time
+                );
+                assert!(
+                    s.beat_time <= syls[i + 1].beat_time,
+                    "note {i}->{}: beat_time inverted ({} > {})",
+                    i + 1,
+                    s.beat_time,
+                    syls[i + 1].beat_time
+                );
+                assert!(
+                    s.xmax <= syls[i + 1].beat_time + 1e-9,
+                    "note {i}->{}: intervals overlap (xmax={} > next.beat_time={})",
+                    i + 1,
+                    s.xmax,
+                    syls[i + 1].beat_time
+                );
+            } else {
+                assert!(
+                    s.xmax - s.beat_time >= 0.05 - 1e-9,
+                    "last note {i}: duration ({}) below minimum 50ms",
+                    s.xmax - s.beat_time
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn humanize_short_notes_before_rests_preserves_positive_duration_and_monotonicity() {
+        for seed in [1u32, 7, 42, 1337, 9999] {
+            let score = VocalScore {
+                bpm: Some(240.0),
+                lang: Some("en".to_string()),
+                voice: Some(PhoneticsVoice::Female),
+                seed: Some(seed),
+                humanize: Some(HumanizeConfig {
+                    swing_ratio: Some(0.66),
+                    swing_grid_beats: Some(0.5),
+                    timing_jitter_ms: Some(35.0),
+                    pitch_drift_cents: Some(8.0),
+                    dynamics_jitter: Some(0.1),
+                    onset_breath_prob: Some(0.5),
+                }),
+                notes: vec![
+                    make_note(Some("C5"), "da", None, Some(0.02)),
+                    make_note(Some("D5"), "ba", None, Some(0.025)),
+                    make_note(Some("E5"), "da", None, Some(0.02)),
+                    make_note(None, "rest", Some(0.5), None),
+                    make_note(Some("F5"), "la", Some(0.1), None),
+                    make_note(Some("G5"), "la", Some(0.1), None),
+                    make_note(None, "rest", Some(0.25), None),
+                    make_note(Some("A5"), "ah", None, Some(0.03)),
+                ],
+                ..Default::default()
+            };
+
+            let expected_len = score.notes.len();
+            let res = compile_singing_score(&SingingScoreInput::Score(score), None)
+                .expect("compile should succeed");
+            let syls = &res.ground_truth.syllables;
+            assert_eq!(syls.len(), expected_len);
+            for (i, s) in syls.iter().enumerate() {
+                assert!(
+                    s.beat_time < s.xmax,
+                    "seed={seed} note {i}: beat_time ({}) >= xmax ({})",
+                    s.beat_time,
+                    s.xmax
+                );
+                if i + 1 < syls.len() {
+                    assert!(
+                        s.beat_time <= syls[i + 1].beat_time,
+                        "seed={seed} note {i}->{}: beat_time inverted ({} > {})",
+                        i + 1,
+                        s.beat_time,
+                        syls[i + 1].beat_time
+                    );
+                    assert!(
+                        s.xmax <= syls[i + 1].beat_time + 1e-9,
+                        "seed={seed} note {i}->{}: overlap (xmax={} > next.beat_time={})",
+                        i + 1,
+                        s.xmax,
+                        syls[i + 1].beat_time
+                    );
+                }
+            }
+        }
+    }
+}
+
