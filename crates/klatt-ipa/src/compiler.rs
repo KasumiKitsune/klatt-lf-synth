@@ -10,6 +10,7 @@ use klatt_types::{
 use crate::acoustic_map::{
     blend_ipa_formants, is_known_ipa_vowel_base, resolve_ipa_consonant_spec_for_voice,
     resolve_ipa_vowel_target_for_voice, resolve_syllabic_sonorant_target,
+    try_normalize_consonant_base,
 };
 use crate::prosody::{build_ipa_prosody_plan, chao_level_to_semitones};
 use crate::tokenizer::{parse_ipa_sequence, try_parse_ipa_sequence};
@@ -883,6 +884,34 @@ pub fn try_compile_ipa_from_tokens(
         .collect();
     if tokens.is_empty() || active_syl_tokens.is_empty() {
         return Err("Cannot compile IPA utterance: no valid syllable tokens provided.".to_string());
+    }
+
+    for syl in &active_syl_tokens {
+        for seg in syl
+            .onset
+            .iter()
+            .chain(syl.medial.iter())
+            .chain(syl.offglide.iter())
+            .chain(syl.coda.iter())
+        {
+            if seg.category != IpaSegmentCategory::Vowel
+                && try_normalize_consonant_base(&seg.base).is_none()
+            {
+                return Err(format!(
+                    "Unknown IPA consonant base '{}' in syllable \"{}\".",
+                    seg.base, syl.raw
+                ));
+            }
+        }
+        if syl.nucleus.category != IpaSegmentCategory::Vowel
+            && !is_known_ipa_vowel_base(&syl.nucleus.base)
+            && try_normalize_consonant_base(&syl.nucleus.base).is_none()
+        {
+            return Err(format!(
+                "Unknown IPA consonant base '{}' in syllable \"{}\".",
+                syl.nucleus.base, syl.raw
+            ));
+        }
     }
 
     let voice = ov.voice.unwrap_or(PhoneticsVoice::Female);

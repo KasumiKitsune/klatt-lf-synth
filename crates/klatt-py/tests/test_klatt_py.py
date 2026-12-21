@@ -228,7 +228,7 @@ def test_gate3_ipa_xsampa_and_helper_utilities() -> None:
     assert "pʰ" in ipa_str
     ipa_res = klatt.synthesize_ipa("tɕʰi˥˥ pʰa˥˩", voice="female_warm", sample_rate=24000)
     assert ipa_res.duration > 0.2
-    ipa_wav = klatt.synthesize_ipa_to_wav("p_h a_55", format="xsampa", sample_rate=24000)
+    ipa_wav = klatt.synthesize_ipa_to_wav("p_h a_T_T", format="xsampa", sample_rate=24000)
     assert ipa_wav.wav[:4] == b"RIFF"
 
     assert klatt.detect_language("你好世界") == "zh"
@@ -520,7 +520,7 @@ def test_ipa_format_auto_and_snake_case_voice_print_keys() -> None:
     assert ipa_auto.duration > 0.1
     assert len(ipa_auto.pcm) > 0
 
-    ipa_wav_auto = klatt.synthesize_ipa_to_wav("p_h a_55", format="auto", sample_rate=24000)
+    ipa_wav_auto = klatt.synthesize_ipa_to_wav("/pʰa55/", format="auto", sample_rate=24000)
     assert ipa_wav_auto.wav[:4] == b"RIFF"
 
     compiled_auto = klatt.compile_ipa_utterance("/sɪk5 fɐn55/", format="auto")

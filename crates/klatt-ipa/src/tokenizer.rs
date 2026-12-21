@@ -1023,7 +1023,7 @@ enum WordAtom {
 fn resolve_base_info(
     raw_base: &str,
     mods: &mut MutableModifiers,
-) -> (String, IpaSegmentCategory, bool) {
+) -> Option<(String, IpaSegmentCategory, bool)> {
     let mut base = raw_base.to_string();
     if base == "ɫ" {
         base = "l".to_string();
@@ -1054,7 +1054,7 @@ fn resolve_base_info(
 
     if is_vowel_base(&base) {
         let voiced = !mods.voiceless;
-        return (base, IpaSegmentCategory::Vowel, voiced);
+        return Some((base, IpaSegmentCategory::Vowel, voiced));
     }
 
     if let Some((cat, info_voiced)) = lookup_consonant_info(&base) {
@@ -1065,10 +1065,10 @@ fn resolve_base_info(
         } else {
             info_voiced
         };
-        return (base, cat, voiced);
+        return Some((base, cat, voiced));
     }
 
-    (base, IpaSegmentCategory::Stop, false)
+    None
 }
 
 fn to_parsed_segment(atom: &ScannedSegmentAtom) -> ParsedIpaSegment {
@@ -1088,7 +1088,7 @@ fn to_parsed_segment(atom: &ScannedSegmentAtom) -> ParsedIpaSegment {
     }
 }
 
-fn scan_word_atoms(word: &str) -> Vec<WordAtom> {
+fn scan_word_atoms(word: &str) -> Result<Vec<WordAtom>, String> {
     let cps: Vec<char> = word.chars().collect();
     let mut raw_atoms: Vec<WordAtom> = Vec::new();
     let mut i = 0usize;
@@ -1260,7 +1260,19 @@ fn scan_word_atoms(word: &str) -> Vec<WordAtom> {
             continue;
         }
 
-        let (res_base, res_cat, res_voiced) = resolve_base_info(&base_str, &mut mods);
+        let Some((res_base, res_cat, res_voiced)) = resolve_base_info(&base_str, &mut mods) else {
+            let is_ascii_upper = base_str.len() == 1
+                && base_str.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+            let err_msg = if is_ascii_upper {
+                format!(
+                    "Unknown IPA symbol '{}' in \"{}\". If this is X-SAMPA input, set format: \"xsampa\".",
+                    base_str, word
+                )
+            } else {
+                format!("Unknown IPA symbol '{}' in \"{}\".", base_str, word)
+            };
+            return Err(err_msg);
+        };
         raw_atoms.push(WordAtom::Seg(ScannedSegmentAtom {
             raw: raw_str,
             base: res_base,
@@ -1438,7 +1450,7 @@ fn scan_word_atoms(word: &str) -> Vec<WordAtom> {
         j += 1;
     }
 
-    out
+    Ok(out)
 }
 
 fn is_valid_complex_onset(cluster: &[ScannedSegmentAtom]) -> bool {
@@ -2535,7 +2547,7 @@ fn split_top_level_pieces(normalized: &str) -> Vec<TopPiece> {
     pieces
 }
 
-/// Fallible IPA/X-SAMPA sequence parser returning `Err` on empty input.
+/// Fallible IPA/X-SAMPA sequence parser returning `Err` on empty input or unknown IPA symbols.
 pub fn try_parse_ipa_sequence(
     input: &str,
     options: Option<&IpaParseOptions>,
@@ -2577,7 +2589,7 @@ pub fn try_parse_ipa_sequence(
                 }));
             }
             TopPiece::Word(word_raw) => {
-                let atoms = scan_word_atoms(&word_raw);
+                let atoms = scan_word_atoms(&word_raw)?;
                 let mut syl_chunks = syllabify_word_atoms(&atoms);
 
                 // Cross-word leading downstep (e.g. "/ma˥ ꜜma˥/")

@@ -681,3 +681,114 @@ fn test_p2_audio_critic_fixes_and_sussman_coarticulation() {
         "Pharyngealized /tˤa/ must spread emphatic F2 lowering across the vowel"
     );
 }
+
+#[test]
+fn test_reject_unknown_ipa_symbols_in_tokenizer_and_compiler() {
+    // 1. Digits '6'..='9' are not valid Chao tone digits and must be rejected instead of becoming phantom [t]
+    for bad in ["/ma6/", "/ma7/", "/ma8/", "/ma9/"] {
+        let err = try_parse_ipa_sequence(bad, None)
+            .expect_err(&format!("Expected Err for invalid digit in {bad}"));
+        assert!(
+            err.contains("Unknown IPA symbol"),
+            "Unexpected error message for {bad}: {err}"
+        );
+        assert!(
+            try_compile_ipa_utterance(bad, None).is_err(),
+            "Expected try_compile_ipa_utterance Err for {bad}"
+        );
+        // Infallible wrappers stay panic-free
+        assert!(parse_ipa_sequence(bad, None).is_empty());
+        let fallback = compile_ipa_utterance(bad, None);
+        assert!(fallback.tokens.is_empty());
+    }
+
+    // 2. Optional-segment parentheses '(' and ')' must be rejected
+    for bad in ["/p(h)a/", "/(t)a/", "/ma)/"] {
+        let err = try_parse_ipa_sequence(bad, None)
+            .expect_err(&format!("Expected Err for parentheses in {bad}"));
+        assert!(
+            err.contains('(') || err.contains(')'),
+            "Error should name the offending parenthesis for {bad}: {err}"
+        );
+        assert!(try_compile_ipa_utterance(bad, None).is_err());
+    }
+
+    // 3. Stray punctuation/symbols must be rejected
+    for (bad, sym) in [("/ma@/", "@"), ("/ma#/", "#"), ("/ma$/", "$"), ("/ma%/", "%")] {
+        let err = try_parse_ipa_sequence(bad, None)
+            .expect_err(&format!("Expected Err for stray symbol in {bad}"));
+        assert!(
+            err.contains(sym),
+            "Error should name offending symbol '{sym}' for {bad}: {err}"
+        );
+        assert!(try_compile_ipa_utterance(bad, None).is_err());
+    }
+
+    // 4. Uppercase X-SAMPA letters under default Auto format must be rejected with an X-SAMPA hint,
+    //    while explicit IpaInputFormat::Xsampa must continue to parse and compile normally.
+    let err_xsampa_auto = try_parse_ipa_sequence("bO~ZuR", None)
+        .expect_err("Expected Err for uppercase X-SAMPA under Auto format");
+    assert!(
+        err_xsampa_auto.contains("'O'"),
+        "Error should name offending uppercase letter 'O': {err_xsampa_auto}"
+    );
+    assert!(
+        err_xsampa_auto.contains("xsampa"),
+        "Error should suggest format: \"xsampa\": {err_xsampa_auto}"
+    );
+    assert!(try_compile_ipa_utterance("bO~ZuR", None).is_err());
+
+    let xsampa_opts = IpaParseOptions {
+        format: Some(IpaInputFormat::Xsampa),
+        ..IpaParseOptions::default()
+    };
+    let xsampa_toks = try_parse_ipa_sequence("bO~ZuR", Some(&xsampa_opts))
+        .expect("Explicit IpaInputFormat::Xsampa should parse bO~ZuR");
+    assert!(!xsampa_toks.is_empty());
+    let xsampa_ov = IpaCompileOverrides {
+        format: Some(IpaInputFormat::Xsampa),
+        ..IpaCompileOverrides::default()
+    };
+    assert!(try_compile_ipa_utterance("bO~ZuR", Some(&xsampa_ov)).is_ok());
+
+    // 5. Tie-bar fusion (e.g. t͡s, ŋ͡ǃ) must remain valid
+    for valid in ["/t͡sa/", "/ŋ͡ǃa/"] {
+        let toks = try_parse_ipa_sequence(valid, None)
+            .unwrap_or_else(|e| panic!("Expected {valid} to parse cleanly, got Err: {e}"));
+        assert_eq!(toks.len(), 1);
+        assert!(try_compile_ipa_utterance(valid, None).is_ok());
+    }
+
+    // 6. Pre-built tokens with unknown consonant bases must be rejected by try_compile_ipa_from_tokens,
+    //    while compile_ipa_from_tokens remains panic-free.
+    assert!(acoustic_map::try_normalize_consonant_base("6").is_none());
+    assert!(acoustic_map::try_normalize_consonant_base("(").is_none());
+    assert!(acoustic_map::try_normalize_consonant_base("X").is_none());
+    assert_eq!(
+        acoustic_map::try_normalize_consonant_base("t").as_deref(),
+        Some("t")
+    );
+    assert_eq!(
+        acoustic_map::try_normalize_consonant_base("t͡s").as_deref(),
+        Some("ts")
+    );
+    assert_eq!(
+        acoustic_map::try_normalize_consonant_base("ŋ͡ǃ").as_deref(),
+        Some("ǃ")
+    );
+
+    let mut bad_tokens = try_parse_ipa_sequence("/pa/", None).expect("valid /pa/");
+    if let ParsedIpaToken::Syllable(ref mut syl) = bad_tokens[0] {
+        syl.onset[0].base = "6".to_string();
+        syl.onset[0].raw = "6".to_string();
+    }
+    let err_prebuilt = try_compile_ipa_from_tokens(&bad_tokens, None)
+        .expect_err("Expected Err for pre-built token with unknown consonant base '6'");
+    assert!(
+        err_prebuilt.contains("'6'"),
+        "Error should name unknown consonant base '6': {err_prebuilt}"
+    );
+    // Infallible wrapper stays panic-free
+    let _silent = compile_ipa_from_tokens(&bad_tokens, None);
+}
+

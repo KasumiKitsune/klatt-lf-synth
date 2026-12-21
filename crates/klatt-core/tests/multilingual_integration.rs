@@ -134,7 +134,7 @@ fn test_synthesize_to_wav_and_ipa_to_wav_exports() {
     assert_eq!(decoded_pcm.len(), out.pcm.len());
 
     let ipa_wav = synthesize_ipa_to_wav(
-        "p_h a_55",
+        "p_h a_T_T",
         Some(&SynthesizeIpaToWavOptions {
             format: Some(IpaInputFormat::Xsampa),
             bit_depth: Some(32),
