@@ -565,6 +565,131 @@ struct ScheduledSingingItem {
 }
 
 #[inline]
+fn min_effective_duration_sec(kind: SubNoteKind, prev_dur: f64) -> f64 {
+    let base_floor: f64 = match kind {
+        SubNoteKind::Rest | SubNoteKind::GeminateBeat => 0.015,
+        SubNoteKind::Lyric | SubNoteKind::Melisma => 0.032,
+    };
+    base_floor.min(prev_dur.max(0.0))
+}
+
+fn verify_scheduled_items_invariants(items: &[ScheduledSingingItem]) -> Result<(), String> {
+    const EPS: f64 = 1e-9;
+    for (i, it) in items.iter().enumerate() {
+        let xmin = it.beat_time - it.pre_utterance_sec;
+        if !it.beat_time.is_finite()
+            || !it.effective_end.is_finite()
+            || !it.pre_utterance_sec.is_finite()
+        {
+            return Err(format!(
+                "scheduled item {i} has non-finite timing (beat_time={}, effective_end={}, pre={})",
+                it.beat_time, it.effective_end, it.pre_utterance_sec
+            ));
+        }
+        if it.pre_utterance_sec < -EPS {
+            return Err(format!(
+                "scheduled item {i} has negative pre_utterance_sec ({})",
+                it.pre_utterance_sec
+            ));
+        }
+        if xmin < -EPS {
+            return Err(format!(
+                "scheduled item {i} starts before t=0 (xmin={xmin})"
+            ));
+        }
+        if it.effective_end + EPS < it.beat_time {
+            return Err(format!(
+                "scheduled item {i} has effective_end ({}) < beat_time ({})",
+                it.effective_end, it.beat_time
+            ));
+        }
+        if let Some(next) = items.get(i + 1) {
+            let next_xmin = next.beat_time - next.pre_utterance_sec;
+            if it.beat_time > next.beat_time + EPS {
+                return Err(format!(
+                    "scheduled items {i}->{}: beat_time inverted ({} > {})",
+                    i + 1,
+                    it.beat_time,
+                    next.beat_time
+                ));
+            }
+            if it.effective_end > next_xmin + EPS {
+                return Err(format!(
+                    "scheduled items {i}->{}: effective_end ({}) overlaps next xmin ({next_xmin})",
+                    i + 1,
+                    it.effective_end
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn verify_ground_truth_invariants(
+    syllables: &[SingingNoteGroundTruth],
+    phones: &[GroundTruthPhone],
+) -> Result<(), String> {
+    const EPS: f64 = 1e-9;
+    for (i, s) in syllables.iter().enumerate() {
+        if !s.xmin.is_finite() || !s.beat_time.is_finite() || !s.xmax.is_finite() {
+            return Err(format!(
+                "ground truth syllable {i} has non-finite timing (xmin={}, beat_time={}, xmax={})",
+                s.xmin, s.beat_time, s.xmax
+            ));
+        }
+        if s.xmin > s.beat_time + EPS || s.beat_time > s.xmax + EPS {
+            return Err(format!(
+                "ground truth syllable {i} has inverted boundaries (xmin={}, beat_time={}, xmax={})",
+                s.xmin, s.beat_time, s.xmax
+            ));
+        }
+        if let Some(next) = syllables.get(i + 1) {
+            if s.beat_time > next.beat_time + EPS {
+                return Err(format!(
+                    "ground truth syllables {i}->{}: beat_time inverted ({} > {})",
+                    i + 1,
+                    s.beat_time,
+                    next.beat_time
+                ));
+            }
+            if s.xmax > next.xmin + EPS {
+                return Err(format!(
+                    "ground truth syllables {i}->{}: intervals overlap (xmax={} > next.xmin={})",
+                    i + 1,
+                    s.xmax,
+                    next.xmin
+                ));
+            }
+        }
+    }
+    for (i, p) in phones.iter().enumerate() {
+        if !p.xmin.is_finite() || !p.xmax.is_finite() {
+            return Err(format!(
+                "ground truth phone {i} has non-finite timing (xmin={}, xmax={})",
+                p.xmin, p.xmax
+            ));
+        }
+        if p.xmin > p.xmax + EPS {
+            return Err(format!(
+                "ground truth phone {i} has inverted boundaries (xmin={} > xmax={})",
+                p.xmin, p.xmax
+            ));
+        }
+        if let Some(next) = phones.get(i + 1) {
+            if p.xmax > next.xmin + EPS {
+                return Err(format!(
+                    "ground truth phones {i}->{}: intervals overlap (xmax={} > next.xmin={})",
+                    i + 1,
+                    p.xmax,
+                    next.xmin
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[inline]
 fn apply_safe_pre_utterance_scale(base_sec: f64, combined_scale: f64, floor_sec: f64) -> f64 {
     if base_sec <= 0.0 {
         return 0.0;
@@ -2230,7 +2355,7 @@ impl<'a> SingingPlanBuilder<'a> {
     }
 
     fn emit_zh_or_ja_rime_span(&mut self, cfg: ZhOrJaRimeSpanConfig<'_>) {
-        let span_dur = (cfg.t_span_end - cfg.t_span_start).max(0.020);
+        let span_dur = (cfg.t_span_end - cfg.t_span_start).max(1e-4);
         let has_nasal_coda = cfg.has_zh_nasal_coda || cfg.has_ja_trailing_nasal;
         let has_compound_ja_nasal_and_sokuon =
             cfg.has_ja_trailing_nasal && cfg.has_ja_trailing_sokuon;
@@ -2281,7 +2406,7 @@ impl<'a> SingingPlanBuilder<'a> {
         let t_nasal_end = (cfg.t_span_start + 0.026).max(cfg.t_span_end - sokuon_tail_dur).min(cfg.t_span_end);
         let t_vowel_end = (cfg.t_span_start + 0.020).max(t_nasal_end - coda_dur).min(t_nasal_end);
         let coda_dur = (t_nasal_end - t_vowel_end).max(0.0);
-        let vowel_dur = (t_vowel_end - cfg.t_span_start).max(0.018);
+        let vowel_dur = (t_vowel_end - cfg.t_span_start).max(1e-4);
 
         let has_ja_offglide = cfg.ja_offglide_vowel.is_some() && cfg.ja_offglide_kind.is_some();
         let mut offglide_dur = 0.0_f64;
@@ -3172,31 +3297,28 @@ pub fn compile_singing(
                     .beats
                     .filter(|v| v.is_finite() && *v > 0.0)
                     .unwrap_or(1.0);
-                let raw_tb = if tempo_resolver.is_constant() {
-                    beat_cursor
+                if tempo_resolver.is_constant() {
+                    let tb = beat_cursor;
+                    let te = (tb + b_len * sec_per_beat).max(tb + MIN_NOTE_DUR_SEC);
+                    beat_accum = beat_start_i + b_len;
+                    beat_cursor = te;
+                    (tb, te, b_len)
                 } else {
-                    lead_sil + tempo_resolver.beat_to_sec(beat_start_i)
-                };
-                let tb = raw_tb.max(beat_cursor);
-                let raw_te = if tempo_resolver.is_constant() {
-                    tb + b_len * sec_per_beat
-                } else {
-                    let map_te = lead_sil + tempo_resolver.beat_to_sec(beat_start_i + b_len);
-                    tb + (map_te - raw_tb).max(0.0)
-                };
-                let te = raw_te.max(tb + MIN_NOTE_DUR_SEC);
-                beat_accum = if !tempo_resolver.is_constant() && te > raw_te + 1e-9 {
-                    tempo_resolver
-                        .sec_to_beat((te - lead_sil).max(0.0))
-                        .max(beat_start_i + b_len)
-                } else {
-                    beat_start_i + b_len
-                };
-                beat_cursor = te;
-                (tb, te, b_len)
+                    let raw_tb = lead_sil + tempo_resolver.beat_to_sec(beat_start_i);
+                    let tb = raw_tb.max(beat_cursor);
+                    let raw_te = lead_sil + tempo_resolver.beat_to_sec(beat_start_i + b_len);
+                    let te = if raw_te > tb {
+                        raw_te
+                    } else {
+                        tb + (raw_te - raw_tb).max(1e-4)
+                    };
+                    beat_accum = beat_start_i + b_len;
+                    beat_cursor = te;
+                    (tb, te, b_len)
+                }
             }
         };
-        let dur_sec = (t_nom_end - t_beat).max(MIN_NOTE_DUR_SEC);
+        let dur_sec = (t_nom_end - t_beat).max(1e-4);
         let midi = parsed_midis[i];
         let raw_lyric = raw_note.lyric.as_deref().unwrap_or("").trim();
         let raw_lower = raw_lyric.to_ascii_lowercase();
@@ -3671,6 +3793,13 @@ pub fn compile_singing(
         );
         items[i].onset_category = pre_est.category;
 
+        let prev_min_dur = if has_prev {
+            min_effective_duration_sec(items[i - 1].spec.kind, prev_dur)
+        } else {
+            0.0
+        };
+        let prev_max_borrow = (prev_dur - prev_min_dur).max(0.0);
+
         let mut computed_pre_sec = 0.0_f64;
         if pre_est.raw_pre_sec > 0.001 {
             let cur_vel_scale = clamp(1.0 / clamp(items[i].consonant_velocity, 0.5, 3.2), 0.35, 1.65);
@@ -3693,18 +3822,19 @@ pub fn compile_singing(
             } else if prev_is_breath {
                 // Preserve >= 95 ms of inhalation space before borrowing consonant pre-utterance
                 let breath_headroom = (prev_dur - 0.095).max(0.018_f64.min(prev_dur * 0.35));
-                0.135_f64.min(cur_short_cap).min(breath_headroom)
-            } else if prev_is_rest_or_gem {
                 0.135_f64
                     .min(cur_short_cap)
-                    .min(0.018_f64.max(prev_dur - 0.015))
+                    .min(breath_headroom)
+                    .min(prev_max_borrow)
+            } else if prev_is_rest_or_gem {
+                0.135_f64.min(cur_short_cap).min(prev_max_borrow)
             } else if prev_has_trailing_sokuon {
                 let sokuon_frac = if prev_ja_trailing_nasal { 0.21 } else { 0.30 };
                 let sokuon_window = clamp(prev_dur * sokuon_frac, 0.022, 0.080);
                 0.065_f64
                     .min(cur_short_cap)
                     .min(0.018_f64.max(sokuon_window * 0.58))
-                    .min((prev_dur - 0.032).max(0.0))
+                    .min(prev_max_borrow)
             } else {
                 let prev_short_u = clamp((prev_dur - 0.090) / (0.22 - 0.090), 0.0, 1.0);
                 let base_borrow_frac = if prev_has_en_coda { 0.38 } else { 0.42 };
@@ -3716,7 +3846,7 @@ pub fn compile_singing(
                 0.118_f64
                     .min(cur_short_cap)
                     .min(0.019_f64.max(prev_dur * borrow_frac))
-                    .min((prev_dur - 0.032).max(0.0))
+                    .min(prev_max_borrow)
             };
             computed_pre_sec = pre_est.raw_pre_sec.min(max_headroom).max(0.0);
             items[i].pre_utterance_sec = computed_pre_sec;
@@ -3727,11 +3857,11 @@ pub fn compile_singing(
             let cur_detached = !items[i].legato && items[i].midi.is_some();
             let prev = &mut items[i - 1];
             if computed_pre_sec > 0.0 {
-                prev.effective_end = (prev.beat_time + 0.032).max(cur_beat - computed_pre_sec);
+                prev.effective_end = (prev.beat_time + prev_min_dur).max(cur_beat - computed_pre_sec);
             }
             // True acoustic detachment gap when `legato: false` on a pitched note following a pitched note
             if cur_detached && prev.midi.is_some() {
-                let avail = (prev.effective_end - (prev.beat_time + 0.032)).max(0.0);
+                let avail = (prev.effective_end - (prev.beat_time + prev_min_dur)).max(0.0);
                 let detach_gap = (prev_dur * 0.18).min(0.030).min(avail);
                 prev.effective_end -= detach_gap;
             }
@@ -3750,6 +3880,8 @@ pub fn compile_singing(
             cur.same_pitch_vowel_reonset = true;
         }
     }
+
+    verify_scheduled_items_invariants(&items)?;
 
     let total_duration = (beat_cursor + tail_sil).max(0.05);
 
@@ -4199,7 +4331,7 @@ pub fn compile_singing(
             } else {
                 let prev_f = b.prev_formants;
                 b.push_knot(
-                    t_start + 0.010,
+                    (t_start + 0.010).min(t_end),
                     KnotProps {
                         bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
                         ..KnotProps::simple(p_mid.f0_hz, 0.0, base_rd + 0.16, prev_f)
@@ -4239,14 +4371,14 @@ pub fn compile_singing(
                 ..Default::default()
             });
             b.push_knot(
-                t_start + 0.004,
+                (t_start + 0.004).min(t_end),
                 KnotProps {
                     bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
                     ..KnotProps::simple(p_at.f0_hz, 0.0, base_rd + 0.14, prev_f)
                 },
             );
             b.push_knot(
-                (t_start + 0.010).max(t_end - 0.004),
+                (t_start + 0.010).max(t_end - 0.004).min(t_end),
                 KnotProps {
                     bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
                     ..KnotProps::simple(p_at.f0_hz, 0.0, base_rd + 0.14, prev_f)
@@ -4277,8 +4409,8 @@ pub fn compile_singing(
         let is_melisma = it.spec.kind == SubNoteKind::Melisma;
         let t_beat = it.beat_time;
         let t_cons_start = t_beat - it.pre_utterance_sec;
-        let t_rime_end = (t_beat + 0.032).max(it.effective_end);
-        let rime_dur = t_rime_end - t_beat;
+        let t_rime_end = it.effective_end.max(t_beat);
+        let rime_dur = (t_rime_end - t_beat).max(0.0);
 
         let p_beat = pitch_contour.sample_at(t_beat);
         let first_speech_vowel = b.get_primary_speech_formants(Some(active_sub), is_melisma);
@@ -5436,7 +5568,7 @@ pub fn compile_singing(
                 son_coda_dur *= s;
                 obs_coda_dur *= s;
             }
-            let vowel_dur = (t_vowel_end - t_beat).max(0.018);
+            let vowel_dur = (t_vowel_end - t_beat).max(1e-4);
 
             let medial_dur = if !is_melisma && ipa_syl.medial_vowel_target.is_some() {
                 0.028_f64.min(vowel_dur * 0.065)
@@ -7236,7 +7368,7 @@ pub fn compile_singing(
                 son_coda_dur *= s;
                 obs_coda_dur *= s;
             }
-            let vowel_dur = (t_vowel_end - t_beat).max(0.018);
+            let vowel_dur = (t_vowel_end - t_beat).max(1e-4);
 
             let has_diphthong_offglide = !it.defers_tail_to_melisma
                 && en_syl.is_diphthong
@@ -8625,8 +8757,8 @@ pub fn compile_singing(
             } else {
                 0.0
             };
-            let t_n_end = (t_beat + 0.024).max(t_rime_end - n_sokuon_dur);
-            let n_dur = t_n_end - t_beat;
+            let t_n_end = (t_beat + 0.024).max(t_rime_end - n_sokuon_dur).min(t_rime_end);
+            let n_dur = (t_n_end - t_beat).max(1e-4);
             let next_ja_syl = next_it
                 .and_then(|nxt| nxt.sustained_spec.as_ref())
                 .filter(|ss| ss.lang == SingingLanguage::Ja)
@@ -8701,7 +8833,7 @@ pub fn compile_singing(
             }
 
             b.add_phone(t_beat, t_n_end, nas_allo.phone_label, "moraic_nasal");
-            if has_n_sokuon && n_sokuon_dur > 0.005 {
+            if has_n_sokuon && t_rime_end - t_n_end > 0.005 {
                 b.stop_closures.push(StopClosureInterval {
                     start: t_n_end,
                     end: t_rime_end,
@@ -8710,7 +8842,7 @@ pub fn compile_singing(
                 b.landmarks.extend_from_slice(&[t_n_end, t_rime_end]);
                 let prev_f = b.prev_formants;
                 b.push_knot(
-                    t_n_end + 0.002,
+                    (t_n_end + 0.002).min(t_rime_end),
                     KnotProps {
                         bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
                         ..KnotProps::simple(
@@ -8722,7 +8854,7 @@ pub fn compile_singing(
                     },
                 );
                 b.push_knot(
-                    (t_n_end + 0.006).max(t_rime_end - 0.002),
+                    (t_n_end + 0.006).max(t_rime_end - 0.002).min(t_rime_end),
                     KnotProps {
                         bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
                         ..KnotProps::simple(
@@ -8771,8 +8903,8 @@ pub fn compile_singing(
             } else {
                 0.0
             };
-            let t_c2_start = (t_beat + 0.022).max(t_mid_beat - c2_dur);
-            let m2_same_vowel_reonset = c2_dur <= 0.001;
+            let t_c2_start = (t_beat + 0.022).max(t_mid_beat - c2_dur).min(t_mid_beat);
+            let m2_same_vowel_reonset = t_mid_beat - t_c2_start <= 0.001;
 
             // Mora 1 rime
             b.emit_zh_or_ja_rime_span(ZhOrJaRimeSpanConfig {
@@ -8838,7 +8970,7 @@ pub fn compile_singing(
             let mut m2_is_nasal_onset = false;
             let mut m2_ini_nas_zero = nas_zero_n;
 
-            if c2_dur > 0.002 && m2.cons != "zero" {
+            if t_mid_beat - t_c2_start > 0.002 && m2.cons != "zero" {
                 let c2_fast_gain = compute_fast_voiceless_clarity_gain(style, bpm, half_dur);
                 let c2_res = b.emit_japanese_consonant_span(JaConsonantSpanParams {
                     cons: m2.cons.clone(),
@@ -9073,6 +9205,8 @@ pub fn compile_singing(
         is_singing: Some(true),
     };
 
+    verify_ground_truth_invariants(&notes_gt, &b.phones_gt)?;
+
     let ground_truth = SingingGroundTruth {
         duration: total_duration,
         syllables: notes_gt,
@@ -9251,44 +9385,72 @@ mod tests {
         };
 
         let expected_len = score.notes.len();
+        let tempo_map = score.tempo_map.clone();
         let res = compile_singing_score(&SingingScoreInput::Score(score), None)
             .expect("compile should succeed");
+        let resolver = TempoMapResolver::new(240.0, tempo_map.as_deref());
         let syls = &res.ground_truth.syllables;
         assert_eq!(syls.len(), expected_len);
+
+        // Variable-tempo `beats` notes 0 and 1 stay on the exact analytic beat grid (no 50ms drift)
+        let lead_sil = syls[0].beat_time;
+        assert!(
+            (syls[1].beat_time - (lead_sil + resolver.beat_to_sec(0.05))).abs() < 1e-9,
+            "note 1 drifted from analytic beat grid: got {}, expected {}",
+            syls[1].beat_time,
+            lead_sil + resolver.beat_to_sec(0.05)
+        );
+        assert!(
+            (syls[2].beat_time - (lead_sil + resolver.beat_to_sec(0.10))).abs() < 1e-9,
+            "note 2 start drifted from analytic beat grid: got {}, expected {}",
+            syls[2].beat_time,
+            lead_sil + resolver.beat_to_sec(0.10)
+        );
+        // Explicit `duration_sec` notes 2 and 4 still observe the 50ms duration floor
+        assert!(
+            syls[3].beat_time - syls[2].beat_time >= 0.05 - 1e-9,
+            "note 2 (duration_sec): span ({}) below 50ms floor",
+            syls[3].beat_time - syls[2].beat_time
+        );
+        assert!(
+            syls[5].beat_time - syls[4].beat_time >= 0.05 - 1e-9,
+            "note 4 (duration_sec): span ({}) below 50ms floor",
+            syls[5].beat_time - syls[4].beat_time
+        );
+
         for (i, s) in syls.iter().enumerate() {
             assert!(
-                s.beat_time < s.xmax,
-                "note {i}: beat_time ({}) >= xmax ({})",
+                s.xmin <= s.beat_time + 1e-9 && s.beat_time < s.xmax,
+                "note {i}: invalid bounds xmin={}, beat_time={}, xmax={}",
+                s.xmin,
                 s.beat_time,
                 s.xmax
             );
             if i + 1 < syls.len() {
                 assert!(
-                    syls[i + 1].beat_time - s.beat_time >= 0.05 - 1e-9,
-                    "note {i}: nominal beat span ({}) below minimum 50ms",
-                    syls[i + 1].beat_time - s.beat_time
-                );
-                assert!(
-                    s.beat_time <= syls[i + 1].beat_time,
+                    s.beat_time <= syls[i + 1].beat_time + 1e-9,
                     "note {i}->{}: beat_time inverted ({} > {})",
                     i + 1,
                     s.beat_time,
                     syls[i + 1].beat_time
                 );
                 assert!(
-                    s.xmax <= syls[i + 1].beat_time + 1e-9,
-                    "note {i}->{}: intervals overlap (xmax={} > next.beat_time={})",
+                    s.xmax <= syls[i + 1].xmin + 1e-9,
+                    "note {i}->{}: intervals overlap (xmax={} > next.xmin={})",
                     i + 1,
                     s.xmax,
-                    syls[i + 1].beat_time
-                );
-            } else {
-                assert!(
-                    s.xmax - s.beat_time >= 0.05 - 1e-9,
-                    "last note {i}: duration ({}) below minimum 50ms",
-                    s.xmax - s.beat_time
+                    syls[i + 1].xmin
                 );
             }
+        }
+        for (i, pair) in res.ground_truth.phones.windows(2).enumerate() {
+            assert!(
+                pair[0].xmax <= pair[1].xmin + 1e-9,
+                "phone {i}->{}: overlap ({} > {})",
+                i + 1,
+                pair[0].xmax,
+                pair[1].xmin
+            );
         }
     }
 

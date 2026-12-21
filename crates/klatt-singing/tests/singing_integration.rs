@@ -1869,3 +1869,365 @@ fn test_mandarin_singing_phrase_sandhi_label_sync_and_t3_chains() {
     assert!(t3_res.text_grid.contains("我"));
     assert!(t3_res.tsv.contains('\t'));
 }
+
+fn assert_textgrid_intervals_monotonic(tg: &str, label: &str) {
+    let mut current_tier = String::new();
+    let mut in_interval = false;
+    let mut prev_xmax: Option<f64> = None;
+    let mut cur_xmin: Option<f64> = None;
+    let mut interval_count = 0usize;
+
+    for raw_line in tg.lines() {
+        let line = raw_line.trim();
+        if let Some(rest) = line.strip_prefix("name = \"") {
+            current_tier = rest.trim_end_matches('"').to_string();
+            in_interval = false;
+            prev_xmax = None;
+            cur_xmin = None;
+        } else if line.starts_with("intervals [") {
+            in_interval = true;
+            cur_xmin = None;
+        } else if in_interval {
+            if let Some(rest) = line.strip_prefix("xmin = ") {
+                if let Ok(v) = rest.parse::<f64>() {
+                    cur_xmin = Some(v);
+                }
+            } else if let Some(rest) = line.strip_prefix("xmax = ") {
+                if let (Some(xmin), Ok(xmax)) = (cur_xmin.take(), rest.parse::<f64>()) {
+                    assert!(
+                        xmin.is_finite() && xmax.is_finite() && xmin < xmax + 1e-6,
+                        "{label} tier '{current_tier}': inverted interval xmin={xmin} xmax={xmax}"
+                    );
+                    if let Some(px) = prev_xmax {
+                        assert!(
+                            px <= xmin + 1e-6,
+                            "{label} tier '{current_tier}': overlapping intervals prev_xmax={px} > xmin={xmin}"
+                        );
+                    }
+                    prev_xmax = Some(xmax);
+                    interval_count += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        interval_count >= 2,
+        "{label}: expected parsed TextGrid intervals, got {interval_count}"
+    );
+}
+
+fn assert_tsv_rows_monotonic(tsv: &str, label: &str) {
+    let mut prev_end: Option<f64> = None;
+    let mut row_count = 0usize;
+
+    for (line_idx, raw_line) in tsv.lines().enumerate() {
+        if raw_line.trim().is_empty() {
+            continue;
+        }
+        let cols: Vec<&str> = raw_line.split('\t').collect();
+        // Skip optional header row if column 0 is non-numeric
+        let Ok(start) = cols[0].parse::<f64>() else {
+            continue;
+        };
+        assert!(
+            cols.len() >= 3,
+            "{label}: unexpected TSV row format at line {line_idx}: {raw_line}"
+        );
+        let end: f64 = cols[1]
+            .parse()
+            .unwrap_or_else(|e| panic!("{label}: invalid end '{}': {e}", cols[1]));
+        assert!(
+            start.is_finite() && end.is_finite() && start < end + 1e-6,
+            "{label}: inverted TSV row at line {line_idx} start={start} end={end}"
+        );
+        if let Some(pe) = prev_end {
+            assert!(
+                pe <= start + 1e-6,
+                "{label}: overlapping TSV rows at line {line_idx} prev_end={pe} > start={start}"
+            );
+        }
+        prev_end = Some(end);
+        row_count += 1;
+    }
+    assert!(row_count >= 2, "{label}: expected TSV rows, got {row_count}");
+}
+
+#[test]
+fn test_variable_tempo_map_short_notes_preserve_analytic_grid_and_monotonic_exports() {
+    use klatt_singing::{TempoCurve, TempoEvent, TempoMapResolver};
+    use klatt_types::{
+        singing_ground_truth_to_textgrid, singing_ground_truth_to_tsv, TextGridExportOptions,
+        TsvExportOptions,
+    };
+
+    // 1. `@accel 120->360 /2` with sub-50ms notes (0.125b at 360 BPM ≈ 20.8ms)
+    let accel_dsl = "@bpm 120 @lang en @accel 120->360 /2\n\
+        C4/0.5 la D4/0.5 ta E4/0.25 ka F4/0.25 pa G4/0.125 sa A4/0.125 ta B4/0.125 ka C5/0.125 la";
+    let accel_comp =
+        compile_singing(&SingingScoreInput::from(accel_dsl), None).expect("compile @accel short");
+    let resolver = TempoMapResolver::new(
+        accel_comp.score.bpm.unwrap_or(120.0),
+        accel_comp.score.tempo_map.as_deref(),
+    );
+    let syls = &accel_comp.ground_truth.syllables;
+    assert_eq!(syls.len(), 8);
+
+    let lead_sil = syls[0].beat_time;
+    let beats_seq = [0.5, 0.5, 0.25, 0.25, 0.125, 0.125, 0.125, 0.125];
+    let mut beat_acc = 0.0;
+    for (i, (&b_len, s)) in beats_seq.iter().zip(syls.iter()).enumerate() {
+        let expected_beat = lead_sil + resolver.beat_to_sec(beat_acc);
+        assert!(
+            (s.beat_time - expected_beat).abs() < 1e-9,
+            "@accel note {i} drifted from TempoMapResolver::beat_to_sec: got {}, expected {}",
+            s.beat_time,
+            expected_beat
+        );
+        assert!(
+            s.xmin <= s.beat_time + 1e-9 && s.beat_time < s.xmax,
+            "@accel note {i} invalid bounds: xmin={} beat={} xmax={}",
+            s.xmin,
+            s.beat_time,
+            s.xmax
+        );
+        if i + 1 < syls.len() {
+            assert!(
+                s.xmax <= syls[i + 1].xmin + 1e-9,
+                "@accel note {i}->{}: overlap xmax={} > next.xmin={}",
+                i + 1,
+                s.xmax,
+                syls[i + 1].xmin
+            );
+        }
+        beat_acc += b_len;
+    }
+    let last_expected_end = lead_sil + resolver.beat_to_sec(beat_acc);
+    assert!(
+        (syls.last().unwrap().xmax - last_expected_end).abs() < 1e-9,
+        "@accel final note xmax drifted: got {}, expected {}",
+        syls.last().unwrap().xmax,
+        last_expected_end
+    );
+    for (i, pair) in accel_comp.ground_truth.phones.windows(2).enumerate() {
+        assert!(
+            pair[0].xmax <= pair[1].xmin + 1e-9,
+            "@accel phone {i}->{}: overlap {} > {}",
+            i + 1,
+            pair[0].xmax,
+            pair[1].xmin
+        );
+    }
+
+    let tg = singing_ground_truth_to_textgrid(
+        &accel_comp.ground_truth,
+        TextGridExportOptions::default(),
+    );
+    let tsv = singing_ground_truth_to_tsv(&accel_comp.ground_truth, TsvExportOptions::default());
+    assert_textgrid_intervals_monotonic(&tg, "accel_short");
+    assert_tsv_rows_monotonic(&tsv, "accel_short");
+
+    // Verify full synthesis succeeds with clean PCM (no NaNs/Infs/panics) on sub-32ms notes
+    let accel_sung =
+        sing(&SingingScoreInput::from(accel_dsl), None).expect("sing @accel sub-32ms");
+    assert_pcm_clean(&accel_sung.pcm, "accel_sub_32ms_en");
+
+    // 2. Mid-song high `@bpm` step change with sub-32ms notes across Japanese, Mandarin, and IPA
+    for (lang, lyrics) in [
+        ("ja", ["か", "た", "ん", "さ", "きょ", "ら"]),
+        ("zh", ["ba", "ma", "tian", "hua", "shui", "la"]),
+        ("ipa", ["/pa/", "/ta/", "/sa/", "/ma/", "/ka/", "/la/"]),
+    ] {
+        let score = VocalScore {
+            bpm: Some(120.0),
+            lang: Some(lang.to_string()),
+            voice: Some(PhoneticsVoice::Female),
+            tempo_map: Some(vec![
+                TempoEvent {
+                    beat: 0.0,
+                    bpm: 120.0,
+                    curve: TempoCurve::Step,
+                },
+                TempoEvent {
+                    beat: 0.5,
+                    bpm: 360.0,
+                    curve: TempoCurve::Step,
+                },
+            ]),
+            notes: vec![
+                SingingNote::new("C4", 0.5, lyrics[0]),
+                SingingNote::new("D4", 0.125, lyrics[1]), // 20.8ms at 360 BPM
+                SingingNote::new("E4", 0.1, lyrics[2]),   // 16.7ms at 360 BPM
+                SingingNote::new("F4", 0.1, lyrics[3]),   // 16.7ms at 360 BPM
+                SingingNote::new("G4", 0.125, lyrics[4]), // 20.8ms at 360 BPM
+                SingingNote::new("A4", 0.5, lyrics[5]),
+            ],
+            ..VocalScore::default()
+        };
+        let res = sing(&SingingScoreInput::Score(score), None)
+            .unwrap_or_else(|e| panic!("sing {lang} high-bpm short notes failed: {e}"));
+        assert_pcm_clean(&res.pcm, &format!("high_bpm_short_{lang}"));
+        for (i, pair) in res.ground_truth.syllables.windows(2).enumerate() {
+            assert!(
+                pair[0].xmax <= pair[1].xmin + 1e-9,
+                "{lang} syllable {i}->{}: overlap {} > {}",
+                i + 1,
+                pair[0].xmax,
+                pair[1].xmin
+            );
+        }
+        for (i, pair) in res.ground_truth.phones.windows(2).enumerate() {
+            assert!(
+                pair[0].xmax <= pair[1].xmin + 1e-9,
+                "{lang} phone {i}->{}: overlap {} > {}",
+                i + 1,
+                pair[0].xmax,
+                pair[1].xmin
+            );
+        }
+    }
+}
+
+#[test]
+fn test_short_rest_and_geminate_beat_unified_floor_and_export_monotonicity() {
+    use klatt_types::{
+        singing_ground_truth_to_textgrid, singing_ground_truth_to_tsv, TextGridExportOptions,
+        TsvExportOptions,
+    };
+
+    // 1. 50 ms rest (`duration_sec = 0.05`) before consonant-initial syllable `"star"` / `"ka"`
+    let mut rest_50ms = SingingNote::rest(0.25);
+    rest_50ms.duration_sec = Some(0.05);
+    let en_score = VocalScore {
+        bpm: Some(120.0),
+        lang: Some("en".to_string()),
+        voice: Some(PhoneticsVoice::Female),
+        notes: vec![
+            SingingNote::new("C4", 0.5, "la"),
+            rest_50ms,
+            SingingNote::new("E4", 0.5, "star"),
+            SingingNote::new("G4", 0.5, "bright"),
+        ],
+        ..VocalScore::default()
+    };
+    let en_comp =
+        compile_singing(&SingingScoreInput::Score(en_score), None).expect("compile 50ms rest en");
+    let en_syls = &en_comp.ground_truth.syllables;
+    assert_eq!(en_syls.len(), 4);
+    let rest_syl = &en_syls[1];
+    let star_syl = &en_syls[2];
+    assert!(rest_syl.is_rest);
+    assert!(
+        star_syl.pre_utterance_sec > 0.018 && star_syl.pre_utterance_sec <= 0.035 + 1e-4,
+        "Expected up to 35ms headroom on 50ms rest before 'star', got pre_utterance_sec={}",
+        star_syl.pre_utterance_sec
+    );
+    assert!(
+        (rest_syl.xmax - star_syl.xmin).abs() < 1e-9,
+        "50ms rest effective_end ({}) must equal next consonant onset ({})",
+        rest_syl.xmax,
+        star_syl.xmin
+    );
+    assert!(
+        rest_syl.xmax - rest_syl.xmin >= 0.015 - 1e-9,
+        "50ms rest must preserve >= 15ms floor, got {}",
+        rest_syl.xmax - rest_syl.xmin
+    );
+    for (i, pair) in en_syls.windows(2).enumerate() {
+        assert!(
+            pair[0].xmax <= pair[1].xmin + 1e-9,
+            "en 50ms rest syllable {i}->{}: overlap {} > {}",
+            i + 1,
+            pair[0].xmax,
+            pair[1].xmin
+        );
+    }
+    for (i, pair) in en_comp.ground_truth.phones.windows(2).enumerate() {
+        assert!(
+            pair[0].xmax <= pair[1].xmin + 1e-9,
+            "en 50ms rest phone {i}->{}: overlap {} > {}",
+            i + 1,
+            pair[0].xmax,
+            pair[1].xmin
+        );
+    }
+    // Verify the consonant onset phone for 'star' starts at `star_syl.xmin` with no truncation
+    let star_first_phone = en_comp
+        .ground_truth
+        .phones
+        .iter()
+        .find(|p| !p.text.is_empty() && p.xmax > star_syl.xmin + 1e-4 && p.xmin < star_syl.beat_time - 1e-4)
+        .expect("expected onset consonant phone before 'star' beat");
+    assert!(
+        (star_first_phone.xmin - star_syl.xmin).abs() < 1e-4,
+        "Consonant onset phone for 'star' was truncated: phone.xmin={}, expected {}",
+        star_first_phone.xmin,
+        star_syl.xmin
+    );
+
+    let en_tg = singing_ground_truth_to_textgrid(
+        &en_comp.ground_truth,
+        TextGridExportOptions::default(),
+    );
+    let en_tsv = singing_ground_truth_to_tsv(&en_comp.ground_truth, TsvExportOptions::default());
+    assert_textgrid_intervals_monotonic(&en_tg, "en_50ms_rest");
+    assert_tsv_rows_monotonic(&en_tsv, "en_50ms_rest");
+
+    // 2. 50 ms Japanese geminate beat (`っ`) before consonant-initial syllable `さ`
+    let mut gem_50ms = SingingNote::new("C4", 0.25, "っ");
+    gem_50ms.duration_sec = Some(0.05);
+    let ja_score = VocalScore {
+        bpm: Some(120.0),
+        lang: Some("ja".to_string()),
+        voice: Some(PhoneticsVoice::Female),
+        notes: vec![
+            SingingNote::new("C4", 0.5, "き"),
+            gem_50ms,
+            SingingNote::new("E4", 0.5, "さ"),
+            SingingNote::new("G4", 0.5, "か"),
+        ],
+        ..VocalScore::default()
+    };
+    let ja_comp = compile_singing(&SingingScoreInput::Score(ja_score), None)
+        .expect("compile 50ms geminate ja");
+    let ja_syls = &ja_comp.ground_truth.syllables;
+    assert_eq!(ja_syls.len(), 4);
+    let gem_syl = &ja_syls[1];
+    let sa_syl = &ja_syls[2];
+    assert_eq!(gem_syl.phonetic, "Q", "Expected GeminateBeat phonetic 'Q'");
+    assert!(
+        sa_syl.pre_utterance_sec > 0.015 && sa_syl.pre_utterance_sec <= 0.035 + 1e-4,
+        "Expected up to 35ms headroom on 50ms geminate beat before 'さ', got pre={}",
+        sa_syl.pre_utterance_sec
+    );
+    assert!(
+        (gem_syl.xmax - sa_syl.xmin).abs() < 1e-9,
+        "50ms geminate beat effective_end ({}) must equal next onset ({})",
+        gem_syl.xmax,
+        sa_syl.xmin
+    );
+    assert!(
+        gem_syl.xmax - gem_syl.xmin >= 0.015 - 1e-9,
+        "50ms geminate beat must preserve >= 15ms floor, got {}",
+        gem_syl.xmax - gem_syl.xmin
+    );
+    let sa_onset_phone = ja_comp
+        .ground_truth
+        .phones
+        .iter()
+        .find(|p| !p.text.is_empty() && p.text != "Q" && p.xmax > sa_syl.xmin + 1e-4 && p.xmin < sa_syl.beat_time - 1e-4)
+        .expect("expected onset consonant phone before 'さ' beat");
+    assert!(
+        (sa_onset_phone.xmin - sa_syl.xmin).abs() < 1e-4,
+        "Consonant onset phone for 'さ' was truncated: phone.xmin={}, expected {}",
+        sa_onset_phone.xmin,
+        sa_syl.xmin
+    );
+
+    let ja_tg = singing_ground_truth_to_textgrid(
+        &ja_comp.ground_truth,
+        TextGridExportOptions::default(),
+    );
+    let ja_tsv = singing_ground_truth_to_tsv(&ja_comp.ground_truth, TsvExportOptions::default());
+    assert_textgrid_intervals_monotonic(&ja_tg, "ja_50ms_geminate");
+    assert_tsv_rows_monotonic(&ja_tsv, "ja_50ms_geminate");
+}
