@@ -1735,3 +1735,137 @@ fn test_p2_lrc_and_ass_karaoke_export() {
     assert!(ass.contains("Dialogue:"), "ASS must emit Dialogue events: {ass}");
     assert!(ass.contains("{\\k"), "ASS must emit {{\\k<cs>}} karaoke tags: {ass}");
 }
+
+#[test]
+fn test_mandarin_singing_phrase_sandhi_label_sync_and_t3_chains() {
+    let make_zh_score = |lyrics: &[&str]| VocalScore {
+        bpm: Some(120.0),
+        lang: Some("zh".to_string()),
+        voice: Some(PhoneticsVoice::Female),
+        vibrato: Some(VibratoOverride::Enabled(false)),
+        notes: lyrics
+            .iter()
+            .map(|&l| {
+                if l == "r" {
+                    SingingNote::rest(0.25)
+                } else {
+                    SingingNote::new("G4", 0.25, l)
+                }
+            })
+            .collect(),
+        ..VocalScore::default()
+    };
+
+    // 1. Built-in phrase sandhi + GroundTruth / TextGrid / TSV export verification
+    let phrases_score = make_zh_score(&[
+        "一", "只", "r",
+        "一", "行", "泪", "r",
+        "一", "目", "了", "然", "r",
+        "只", "好", "r",
+        "只", "有", "r",
+        "少", "许",
+    ]);
+    let res = sing_to_wav(&SingingScoreInput::Score(phrases_score), None)
+        .expect("sing_to_wav phrase sandhi");
+    let phonetics: Vec<&str> = res
+        .ground_truth
+        .syllables
+        .iter()
+        .filter(|s| !s.phonetic.is_empty())
+        .map(|s| s.phonetic.as_str())
+        .collect();
+    assert_eq!(
+        phonetics,
+        vec![
+            "yì", "zhī",
+            "yì", "háng", "lèi",
+            "yí", "mù", "liǎo", "rán",
+            "zhí", "hǎo",
+            "zhí", "yǒu",
+            "sháo", "xǔ",
+        ]
+    );
+    assert!(res.text_grid.contains("ooTextFile"));
+    assert!(res.text_grid.contains("IntervalTier"));
+    for expected_hanzi in ["一", "只", "行", "泪", "目", "了", "然", "好", "有", "少", "许"] {
+        assert!(
+            res.text_grid.contains(expected_hanzi),
+            "TextGrid should contain lyric `{expected_hanzi}`"
+        );
+    }
+    assert!(res.tsv.contains('\t'));
+
+    // When syllable display text is empty, TextGrid and syllable-tier TSV fall back to `phonetic`
+    let mut phonetic_only_gt = res.ground_truth.clone();
+    for syl in &mut phonetic_only_gt.syllables {
+        syl.text.clear();
+    }
+    let phonetic_tg = klatt_types::singing_ground_truth_to_textgrid(
+        &phonetic_only_gt,
+        klatt_types::TextGridExportOptions::default(),
+    );
+    let phonetic_tsv = klatt_types::singing_ground_truth_to_tsv(
+        &phonetic_only_gt,
+        klatt_types::TsvExportOptions {
+            tier: Some("syllables".to_string()),
+            include_empty: Some(false),
+        },
+    );
+    for expected in ["yì", "háng", "yí", "liǎo", "zhí", "sháo"] {
+        assert!(
+            phonetic_tg.contains(expected),
+            "Phonetic TextGrid should contain post-sandhi label `{expected}`"
+        );
+        assert!(
+            phonetic_tsv.contains(expected),
+            "Phonetic TSV should contain post-sandhi label `{expected}`"
+        );
+    }
+
+    // 2. Explicit user pinyin overrides stay immune to sandhi in GroundTruth
+    let override_score = make_zh_score(&["一(yi1)", "只", "r", "好(hao3)", "好"]);
+    let override_res = sing_to_wav(&SingingScoreInput::Score(override_score), None)
+        .expect("sing_to_wav user overrides");
+    let override_phonetics: Vec<&str> = override_res
+        .ground_truth
+        .syllables
+        .iter()
+        .filter(|s| !s.phonetic.is_empty())
+        .map(|s| s.phonetic.as_str())
+        .collect();
+    assert_eq!(override_phonetics, vec!["yī", "zhī", "hǎo", "hǎo"]);
+    assert!(override_res.text_grid.contains("ooTextFile"));
+    assert!(override_res.tsv.contains('\t'));
+
+    // 3. Erhua sandhi preserves `r` suffix and syncs GroundTruth phonetic labels
+    let erhua_score = make_zh_score(&["点儿", "好"]);
+    let erhua_res = sing_to_wav(&SingingScoreInput::Score(erhua_score), None)
+        .expect("sing_to_wav erhua sandhi");
+    let erhua_phonetics: Vec<&str> = erhua_res
+        .ground_truth
+        .syllables
+        .iter()
+        .map(|s| s.phonetic.as_str())
+        .collect();
+    assert_eq!(erhua_phonetics, vec!["diánr", "hǎo"]);
+    assert!(erhua_res.text_grid.contains("点儿"));
+    assert!(erhua_res.tsv.contains('\t'));
+
+    // 4. Right-to-left T3 chains: 3-syllable (`我很好` -> 3-2-3) and 4-syllable (`我也很好` -> 2-3-2-3)
+    let t3_score = make_zh_score(&["我", "很", "好", "r", "我", "也", "很", "好"]);
+    let t3_res = sing_to_wav(&SingingScoreInput::Score(t3_score), None)
+        .expect("sing_to_wav T3 chains");
+    let t3_phonetics: Vec<&str> = t3_res
+        .ground_truth
+        .syllables
+        .iter()
+        .filter(|s| !s.phonetic.is_empty())
+        .map(|s| s.phonetic.as_str())
+        .collect();
+    assert_eq!(
+        t3_phonetics,
+        vec!["wǒ", "hén", "hǎo", "wó", "yě", "hén", "hǎo"]
+    );
+    assert!(t3_res.text_grid.contains("我"));
+    assert!(t3_res.tsv.contains('\t'));
+}
