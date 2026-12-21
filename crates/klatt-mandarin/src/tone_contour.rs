@@ -1,4 +1,4 @@
-use crate::builtin_hanzi::{lookup_neutral_tone_word, trad_to_simp_char};
+use crate::builtin_hanzi::lookup_neutral_tone_word;
 use crate::hanzi::is_potential_bu_complement;
 use crate::types::{ParsedPinyinToken, PinyinTokenKind, ToneContourSample};
 use klatt_types::SpanProsodyContext;
@@ -243,14 +243,15 @@ fn decode_prosody_state(raw_downstep: f64, surface_tone: i32) -> DecodedProsodyS
 fn is_three_syl_one_plus_two(grp: &[&ParsedPinyinToken]) -> bool {
     let hz_str: String = grp
         .iter()
-        .map(|t| t.hanzi.as_deref().unwrap_or(""))
+        .map(|t| t.simplified_hanzi())
         .collect();
     let py_str: String = grp
         .iter()
         .map(|t| t.pinyin.as_deref().unwrap_or(""))
         .collect::<Vec<_>>()
         .join(" ");
-    let lead_hz = grp.first().and_then(|t| t.hanzi.as_deref()).unwrap_or("");
+    let lead_hz = grp.first().map(|t| t.simplified_hanzi());
+    let lead_hz = lead_hz.as_deref().unwrap_or("");
     let lead_py = grp.first().and_then(|t| t.pinyin.as_deref()).unwrap_or("");
 
     if hz_str.chars().count() == 3 {
@@ -312,23 +313,6 @@ pub fn apply_tone_sandhi(
     apply_tone_sandhi_with_context(tokens, enabled, lexical_neutral_tone, None);
 }
 
-#[inline]
-fn simp_single_char(s: &str) -> Option<char> {
-    s.chars().next().map(trad_to_simp_char)
-}
-
-#[inline]
-fn simp_pair(a: &str, b: &str) -> String {
-    let mut s = String::with_capacity(6);
-    if let Some(ca) = simp_single_char(a) {
-        s.push(ca);
-    }
-    if let Some(cb) = simp_single_char(b) {
-        s.push(cb);
-    }
-    s
-}
-
 pub fn apply_tone_sandhi_with_context(
     tokens: &mut [ParsedPinyinToken],
     enabled: bool,
@@ -375,16 +359,12 @@ pub fn apply_tone_sandhi_with_context(
             for i in 0..len.saturating_sub(1) {
                 let a = &tokens[grp[i]];
                 let b = &tokens[grp[i + 1]];
-                let hz_a = a.hanzi.as_deref().unwrap_or("");
-                let hz_b = b.hanzi.as_deref().unwrap_or("");
-                let pair_hz = simp_pair(hz_a, hz_b);
+                let hz_a = a.simplified_hanzi();
+                let hz_b = b.simplified_hanzi();
+                let pair_hz = format!("{hz_a}{hz_b}");
                 let is_zhi_lao_hu = pair_hz == "老虎"
                     && i > 0
-                    && tokens[grp[i - 1]]
-                        .hanzi
-                        .as_deref()
-                        .and_then(simp_single_char)
-                        == Some('纸');
+                    && tokens[grp[i - 1]].simplified_hanzi().chars().next() == Some('纸');
                 let pair_py = format!(
                     "{} {}",
                     a.pinyin.as_deref().unwrap_or(""),
@@ -401,11 +381,10 @@ pub fn apply_tone_sandhi_with_context(
                 }
             }
             for &ti in &grp {
+                let hz = tokens[ti].simplified_hanzi();
                 if tokens[ti].tone == Some(5)
-                    && tokens[ti]
-                        .hanzi
-                        .as_deref()
-                        .map_or(false, |hz| GRAMMATICAL_PARTICLE_HANZI.contains(&hz))
+                    && !hz.is_empty()
+                    && GRAMMATICAL_PARTICLE_HANZI.contains(&hz.as_ref())
                 {
                     tokens[ti].surface_tone = Some(5);
                 }
@@ -471,15 +450,17 @@ pub fn apply_tone_sandhi_with_context(
                 }
 
                 let run_len = count_contiguous_full_toned(tokens, &grp, k);
-                let hz = tokens[grp[k]].hanzi.as_deref().unwrap_or("");
-                let aligns_odd_run =
-                    run_len >= 3 && run_len % 2 == 1 && !hz.is_empty() && MONO_FUNC_HANZI.contains(&hz);
+                let hz = tokens[grp[k]].simplified_hanzi();
+                let aligns_odd_run = run_len >= 3
+                    && run_len % 2 == 1
+                    && !hz.is_empty()
+                    && MONO_FUNC_HANZI.contains(&hz.as_ref());
                 let aligns_lead_pronoun_before_clitic = k == 0
                     && run_len == 4
                     && k + 4 < len
                     && is_clitic_at(tokens, k + 4)
                     && !hz.is_empty()
-                    && SINGULAR_PRONOUN_HANZI.contains(&hz);
+                    && SINGULAR_PRONOUN_HANZI.contains(&hz.as_ref());
 
                 if aligns_odd_run || aligns_lead_pronoun_before_clitic {
                     tokens[grp[k]].foot_role = Some("foot_mono".to_string());
@@ -510,16 +491,12 @@ pub fn apply_tone_sandhi_with_context(
         if enabled {
             if lexical_neutral_tone {
                 for i in 0..len.saturating_sub(1) {
-                    let hz_a = tokens[grp[i]].hanzi.as_deref().unwrap_or("");
-                    let hz_b = tokens[grp[i + 1]].hanzi.as_deref().unwrap_or("");
-                    let pair_hz = simp_pair(hz_a, hz_b);
+                    let hz_a = tokens[grp[i]].simplified_hanzi();
+                    let hz_b = tokens[grp[i + 1]].simplified_hanzi();
+                    let pair_hz = format!("{hz_a}{hz_b}");
                     let is_zhi_lao_hu = pair_hz == "老虎"
                         && i > 0
-                        && tokens[grp[i - 1]]
-                            .hanzi
-                            .as_deref()
-                            .and_then(simp_single_char)
-                            == Some('纸');
+                        && tokens[grp[i - 1]].simplified_hanzi().chars().next() == Some('纸');
                     let pair_py = format!(
                         "{} {}",
                         tokens[grp[i]].pinyin.as_deref().unwrap_or(""),
@@ -542,7 +519,7 @@ pub fn apply_tone_sandhi_with_context(
             for i in 0..len {
                 let ti = grp[i];
                 let py = tokens[ti].pinyin.as_deref().unwrap_or("");
-                let hz = tokens[ti].hanzi.as_deref().unwrap_or("");
+                let hz = tokens[ti].simplified_hanzi();
                 let is_bu = (py == "bu4" || py == "bu5") && (hz.is_empty() || hz == "不");
                 if !is_bu {
                     continue;
@@ -552,8 +529,8 @@ pub fn apply_tone_sandhi_with_context(
                     let next_py = tokens[grp[i + 1]].pinyin.as_deref().unwrap_or("");
                     let tri_py = format!("{prev_py} {py} {next_py}");
                     let hz_potential = match (
-                        tokens[grp[i - 1]].hanzi.as_deref().and_then(simp_single_char),
-                        tokens[grp[i + 1]].hanzi.as_deref().and_then(simp_single_char),
+                        tokens[grp[i - 1]].simplified_hanzi().chars().next(),
+                        tokens[grp[i + 1]].simplified_hanzi().chars().next(),
                     ) {
                         (Some(pv), Some(nx)) => is_potential_bu_complement(pv, nx),
                         _ => false,
@@ -579,20 +556,15 @@ pub fn apply_tone_sandhi_with_context(
             // 一 sandhi: guard ordinals, dates, weekdays, serial digits (十一点/一月/周一/一二三/初一/第一)
             for i in 0..len.saturating_sub(1) {
                 let ti = grp[i];
+                let yi_hz = tokens[ti].simplified_hanzi();
                 let is_yi = tokens[ti].pinyin.as_deref() == Some("yi1")
                     && tokens[ti].tone == Some(1)
-                    && tokens[ti]
-                        .hanzi
-                        .as_deref()
-                        .map_or(true, |hz| hz == "一");
+                    && (yi_hz.is_empty() || yi_hz == "一");
                 if !is_yi {
                     continue;
                 }
                 let prev_ch = if i > 0 {
-                    tokens[grp[i - 1]]
-                        .hanzi
-                        .as_deref()
-                        .and_then(simp_single_char)
+                    tokens[grp[i - 1]].simplified_hanzi().chars().next()
                 } else {
                     None
                 };
@@ -601,10 +573,7 @@ pub fn apply_tone_sandhi_with_context(
                 } else {
                     ""
                 };
-                let next_ch = tokens[grp[i + 1]]
-                    .hanzi
-                    .as_deref()
-                    .and_then(simp_single_char);
+                let next_ch = tokens[grp[i + 1]].simplified_hanzi().chars().next();
                 let next_py = tokens[grp[i + 1]].pinyin.as_deref().unwrap_or("");
 
                 // Ordinal / date / weekday / compound-number / serial guards -> preserve yi1
@@ -625,9 +594,10 @@ pub fn apply_tone_sandhi_with_context(
                     Some('零' | '一' | '二' | '三' | '四' | '五' | '六' | '七' | '八' | '九')
                 ) || next_py == "er4";
                 if next_is_digit_char {
-                    let next2_is_digit = grp.get(i + 2).and_then(|&idx| {
-                        tokens[idx].hanzi.as_deref().and_then(simp_single_char)
-                    }).map_or(false, |c| "零一二三四五六七八九".contains(c));
+                    let next2_is_digit = grp
+                        .get(i + 2)
+                        .and_then(|&idx| tokens[idx].simplified_hanzi().chars().next())
+                        .map_or(false, |c| "零一二三四五六七八九".contains(c));
                     if next_ch == Some('二') || next_py == "er4" || next2_is_digit {
                         continue;
                     }
@@ -642,11 +612,11 @@ pub fn apply_tone_sandhi_with_context(
                 } else {
                     let next = &tokens[grp[i + 1]];
                     let next_surf = next.surface_tone.unwrap_or(5);
-                    let next_hz = next.hanzi.as_deref().unwrap_or("");
+                    let next_hz = next.simplified_hanzi();
                     let is_post_t4_clitic = next_surf == 5
                         && (next.tone == Some(4)
                             || (!next_hz.is_empty()
-                                && "个下样块次会面半步件句岁阵辈串片".contains(next_hz))
+                                && "个下样块次会面半步件句岁阵辈串片".contains(next_hz.as_ref()))
                             || matches!(
                                 next_py,
                                 "ge5" | "xia5" | "yang5" | "kuai5" | "kuair5" | "huir5"
@@ -664,11 +634,11 @@ pub fn apply_tone_sandhi_with_context(
                 if tokens[grp[i]].surface_tone == Some(3)
                     && tokens[grp[i + 1]].surface_tone == Some(5)
                 {
-                    let hz_a = tokens[grp[i]].hanzi.as_deref().unwrap_or("");
-                    let hz_b = tokens[grp[i + 1]].hanzi.as_deref().unwrap_or("");
-                    let pair_hz = simp_pair(hz_a, hz_b);
+                    let hz_a = tokens[grp[i]].simplified_hanzi();
+                    let hz_b = tokens[grp[i + 1]].simplified_hanzi();
+                    let pair_hz = format!("{hz_a}{hz_b}");
                     let is_t3_aa_redup = !hz_a.is_empty()
-                        && simp_single_char(hz_a) == simp_single_char(hz_b);
+                        && hz_a.chars().next() == hz_b.chars().next();
                     if is_t3_aa_redup || T3_BEFORE_T3_DERIVED_T0_WORDS.contains(&pair_hz.as_str())
                     {
                         tokens[grp[i]].surface_tone = Some(2);
@@ -681,24 +651,17 @@ pub fn apply_tone_sandhi_with_context(
             // (e.g. "结果 | 我想买水果" -> jié guǒ wǒ..., NOT "杰国"; "听不懂 | 也" -> dǒng yě, NOT dóng yě).
             let mut sandhi_barrier = vec![false; len];
             for i in 0..len.saturating_sub(1) {
-                let nxt_ch = tokens[grp[i + 1]]
-                    .hanzi
-                    .as_deref()
-                    .and_then(simp_single_char);
+                let nxt_ch = tokens[grp[i + 1]].simplified_hanzi().chars().next();
                 let nxt_starts_new_constituent = nxt_ch.map_or(false, |c| {
                     "我你他她它这那也都还就总只却又再才很真太更最".contains(c)
                 });
                 let is_potential_vc_end = i >= 1
-                    && tokens[grp[i - 1]]
-                        .hanzi
-                        .as_deref()
-                        .and_then(simp_single_char)
-                        == Some('不')
+                    && tokens[grp[i - 1]].simplified_hanzi().chars().next() == Some('不')
                     && tokens[grp[i - 1]].surface_tone == Some(5);
                 let is_discourse_topic_end = i >= 1 && {
-                    let prev_hz = tokens[grp[i - 1]].hanzi.as_deref().unwrap_or("");
-                    let cur_hz = tokens[grp[i]].hanzi.as_deref().unwrap_or("");
-                    let w2 = simp_pair(prev_hz, cur_hz);
+                    let prev_hz = tokens[grp[i - 1]].simplified_hanzi();
+                    let cur_hz = tokens[grp[i]].simplified_hanzi();
+                    let w2 = format!("{prev_hz}{cur_hz}");
                     matches!(
                         w2.as_str(),
                         "结果"
@@ -805,9 +768,9 @@ pub fn apply_tone_sandhi_with_context(
             let mut weak_flags = vec![false; len];
             if len >= 3 && !is_tone_drill {
                 for i in 0..len.saturating_sub(1) {
-                    let hz_a = tokens[grp[i]].hanzi.as_deref().unwrap_or("");
-                    let hz_b = tokens[grp[i + 1]].hanzi.as_deref().unwrap_or("");
-                    let pair_hz = simp_pair(hz_a, hz_b);
+                    let hz_a = tokens[grp[i]].simplified_hanzi();
+                    let hz_b = tokens[grp[i + 1]].simplified_hanzi();
+                    let pair_hz = format!("{hz_a}{hz_b}");
                     let pair_py = format!(
                         "{} {}",
                         tokens[grp[i]].pinyin.as_deref().unwrap_or(""),
@@ -826,11 +789,11 @@ pub fn apply_tone_sandhi_with_context(
                     }
                 }
                 for i in 0..len.saturating_sub(1) {
-                    let hz = tokens[grp[i]].hanzi.as_deref().unwrap_or("");
+                    let hz = tokens[grp[i]].simplified_hanzi();
                     if last_full_toned_idx != Some(i)
                         && !hz.is_empty()
-                        && (MONO_FUNC_HANZI.contains(&hz)
-                            || (SINGULAR_PRONOUN_HANZI.contains(&hz)
+                        && (MONO_FUNC_HANZI.contains(&hz.as_ref())
+                            || (SINGULAR_PRONOUN_HANZI.contains(&hz.as_ref())
                                 && tokens[grp[i]].foot_role.as_deref() == Some("foot_mono")))
                     {
                         weak_flags[i] = true;
@@ -839,11 +802,12 @@ pub fn apply_tone_sandhi_with_context(
             }
 
             let last_tok = &tokens[grp[len - 1]];
+            let last_hz = last_tok.simplified_hanzi();
             let end_punct = last_tok.text.as_deref().unwrap_or("");
             let has_question_mark = end_punct.contains('?') || end_punct.contains('？');
-            let ends_with_ma = last_tok.hanzi.as_deref() == Some("吗")
+            let ends_with_ma = last_hz == "吗"
                 && last_tok.surface_tone == Some(5);
-            let ends_with_ne = last_tok.hanzi.as_deref() == Some("呢")
+            let ends_with_ne = last_hz == "呢"
                 && last_tok.surface_tone == Some(5)
                 && (has_question_mark || end_punct.is_empty());
             let ctx_in_question = is_last_group
@@ -858,16 +822,13 @@ pub fn apply_tone_sandhi_with_context(
             let mut has_wh_word = ctx_is_wh;
             let mut has_ana = false;
             for i in 0..len {
-                let ch = tokens[grp[i]]
-                    .hanzi
-                    .as_deref()
-                    .and_then(simp_single_char);
+                let ch = tokens[grp[i]].simplified_hanzi().chars().next();
                 let nxt_ch = grp
                     .get(i + 1)
-                    .and_then(|&idx| tokens[idx].hanzi.as_deref().and_then(simp_single_char));
+                    .and_then(|&idx| tokens[idx].simplified_hanzi().chars().next());
                 let nxt2_ch = grp
                     .get(i + 2)
-                    .and_then(|&idx| tokens[idx].hanzi.as_deref().and_then(simp_single_char));
+                    .and_then(|&idx| tokens[idx].simplified_hanzi().chars().next());
                 if matches!(ch, Some('谁' | '哪' | '咋')) {
                     has_wh_word = true;
                     focus_flags[i] = true;

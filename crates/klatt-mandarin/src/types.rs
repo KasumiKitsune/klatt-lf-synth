@@ -1,5 +1,6 @@
 use klatt_types::{GroundTruth, PhoneticsVoice, SpanProsodyContext, SynthesisPlan, VowelFormantShift};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 pub type FormantTuple = [f64; 4];
 
@@ -185,6 +186,8 @@ pub struct ParsedPinyinToken {
     pub overridden: bool,
     #[serde(default, skip_serializing)]
     pub word_final: bool,
+    #[serde(default, skip_serializing)]
+    pub hanzi_simplified: Option<String>,
 }
 
 impl ParsedPinyinToken {
@@ -209,6 +212,28 @@ impl ParsedPinyinToken {
             downstep_level: None,
             overridden: false,
             word_final: false,
+            hanzi_simplified: None,
+        }
+    }
+
+    pub fn set_hanzi(&mut self, hanzi: impl Into<String>) {
+        let raw = hanzi.into();
+        let simp = crate::builtin_hanzi::trad_to_simp_str(&raw);
+        self.hanzi = Some(raw);
+        self.hanzi_simplified = Some(simp);
+    }
+
+    pub fn simplified_hanzi(&self) -> Cow<'_, str> {
+        if let Some(simp) = self.hanzi_simplified.as_deref() {
+            Cow::Borrowed(simp)
+        } else if let Some(raw) = self.hanzi.as_deref() {
+            if raw.is_empty() {
+                Cow::Borrowed("")
+            } else {
+                Cow::Owned(crate::builtin_hanzi::trad_to_simp_str(raw))
+            }
+        } else {
+            Cow::Borrowed("")
         }
     }
 }
