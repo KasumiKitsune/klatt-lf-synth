@@ -1,4 +1,6 @@
-use klatt_types::{GroundTruth, PhoneticsVoice, SpanProsodyContext, SynthesisPlan, VowelFormantShift};
+use klatt_types::{
+    GroundTruth, PhoneticsVoice, SpanProsodyContext, SynthesisPlan, VowelFormantShift,
+};
 use serde::{Deserialize, Serialize};
 
 pub type FormantQuad = [f64; 4];

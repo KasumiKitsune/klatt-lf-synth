@@ -31,10 +31,7 @@ pub fn clear_english_g2p() {
 }
 
 pub fn has_english_g2p() -> bool {
-    g2p_slot()
-        .read()
-        .map(|g| g.is_some())
-        .unwrap_or(false)
+    g2p_slot().read().map(|g| g.is_some()).unwrap_or(false)
 }
 
 fn is_non_empty_g2p_result(res: &Option<EnglishG2PResult>) -> bool {
@@ -70,8 +67,8 @@ pub fn resolve_external_english_g2p(raw_word: &str) -> Option<EnglishG2PResult> 
 }
 
 #[inline]
-pub(crate) fn map_lookup<'a>(
-    table: &'a [(&'static str, &'static str)],
+pub(crate) fn map_lookup(
+    table: &[(&'static str, &'static str)],
     key: &str,
 ) -> Option<&'static str> {
     table
@@ -191,8 +188,25 @@ fn is_stem_single_cons(b: u8) -> bool {
 
 pub(crate) fn english_cardinal_to_words(n: u64) -> Vec<(&'static str, &'static str)> {
     const ONES_WORDS: &[&str] = &[
-        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-        "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
         "nineteen",
     ];
     const TENS_WORDS: &[&str] = &[
@@ -208,13 +222,19 @@ pub(crate) fn english_cardinal_to_words(n: u64) -> Vec<(&'static str, &'static s
         return if o == 0 {
             vec![(TENS_WORDS[t], EN_NUM_TENS[t])]
         } else {
-            vec![(TENS_WORDS[t], EN_NUM_TENS[t]), (ONES_WORDS[o], EN_NUM_ONES[o])]
+            vec![
+                (TENS_WORDS[t], EN_NUM_TENS[t]),
+                (ONES_WORDS[o], EN_NUM_ONES[o]),
+            ]
         };
     }
     if n < 1000 {
         let h = (n / 100) as usize;
         let rem = n % 100;
-        let mut out = vec![(ONES_WORDS[h], EN_NUM_ONES[h]), ("hundred", "HH AH1 N D R AX0 D")];
+        let mut out = vec![
+            (ONES_WORDS[h], EN_NUM_ONES[h]),
+            ("hundred", "HH AH1 N D R AX0 D"),
+        ];
         if rem > 0 {
             out.extend(english_cardinal_to_words(rem));
         }
@@ -471,7 +491,7 @@ pub(crate) fn english_ordinal_to_arpabet(n: u64) -> String {
             )
         };
     }
-    if n % 1000 == 0 {
+    if n.is_multiple_of(1000) {
         format!("{} TH", english_cardinal_to_arpabet(n))
     } else {
         let hi = (n / 1000) * 1000;
@@ -537,7 +557,10 @@ pub fn english_number_to_arpabet(num_str: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    let (is_neg, body) = if let Some(rest) = trimmed.strip_prefix('-').or_else(|| trimmed.strip_prefix('\u{2212}')) {
+    let (is_neg, body) = if let Some(rest) = trimmed
+        .strip_prefix('-')
+        .or_else(|| trimmed.strip_prefix('\u{2212}'))
+    {
         (true, rest.trim())
     } else {
         (false, trimmed)
@@ -569,7 +592,10 @@ pub fn english_number_to_arpabet(num_str: &str) -> String {
         }
     }
 
-    let digits: String = body_no_commas.chars().filter(|c| c.is_ascii_digit()).collect();
+    let digits: String = body_no_commas
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect();
     if digits.is_empty() {
         return String::new();
     }
@@ -615,7 +641,7 @@ pub fn english_number_to_arpabet(num_str: &str) -> String {
 }
 
 fn strip_stress_digit(phone: &str) -> &str {
-    phone.trim_end_matches(|c: char| matches!(c, '0' | '1' | '2'))
+    phone.trim_end_matches(['0', '1', '2'])
 }
 
 fn append_plural_or_possessive_allomorph(stem_arpa: &str) -> String {
@@ -693,9 +719,30 @@ fn spell_letters_to_arpabet(letters: &str) -> String {
 }
 
 const MONOMORPHEMIC_ER: &[&str] = &[
-    "anger", "beer", "career", "cheer", "deer", "engineer", "finger", "flower", "here", "hunger",
-    "mere", "peer", "pioneer", "power", "sheer", "shower", "steer", "there", "tower", "volunteer",
-    "wander", "were", "where", "wonder",
+    "anger",
+    "beer",
+    "career",
+    "cheer",
+    "deer",
+    "engineer",
+    "finger",
+    "flower",
+    "here",
+    "hunger",
+    "mere",
+    "peer",
+    "pioneer",
+    "power",
+    "sheer",
+    "shower",
+    "steer",
+    "there",
+    "tower",
+    "volunteer",
+    "wander",
+    "were",
+    "where",
+    "wonder",
 ];
 
 const MONOMORPHEMIC_EST: &[&str] = &[
@@ -749,21 +796,153 @@ fn is_bad_compound_left(w: &str) -> bool {
         || lookup_weak_form(w).is_some()
         || matches!(
             w,
-            "not" | "for" | "but" | "off" | "red" | "par" | "tar" | "dam" | "man" | "car"
-                | "bar" | "far" | "war" | "mar" | "pan" | "ban" | "fan" | "van" | "tan" | "ran"
-                | "can" | "cat" | "hat" | "mat" | "pat" | "rat" | "sat" | "bat" | "fat" | "bit"
-                | "fit" | "hit" | "kit" | "lit" | "pit" | "sit" | "wit" | "dot" | "got" | "hot"
-                | "lot" | "pot" | "rot" | "cut" | "gut" | "hut" | "nut" | "put" | "rut" | "bet"
-                | "get" | "jet" | "let" | "met" | "net" | "pet" | "set" | "vet" | "wet" | "yet"
-                | "per" | "pre" | "pro" | "sub" | "dis" | "mis" | "non" | "con" | "com" | "int"
-                | "imp" | "inc" | "ind" | "inf" | "ins" | "inv" | "rec" | "ref" | "reg" | "rel"
-                | "rem" | "rep" | "res" | "ret" | "rev" | "dec" | "def" | "del" | "dem" | "dep"
-                | "der" | "des" | "det" | "dev" | "exp" | "ext" | "abs" | "acc" | "add" | "all"
-                | "any" | "one" | "two" | "now" | "how" | "who" | "why" | "too" | "own" | "was"
-                | "are" | "has" | "had" | "his" | "her" | "our" | "its" | "the" | "and" | "this"
-                | "that" | "some" | "from" | "with" | "into" | "onto" | "upon" | "then" | "than"
-                | "them" | "they" | "were" | "been" | "have" | "will" | "what" | "when" | "also"
-                | "just" | "only" | "very" | "much" | "more" | "most" | "even" | "ever" | "here"
+            "not"
+                | "for"
+                | "but"
+                | "off"
+                | "red"
+                | "par"
+                | "tar"
+                | "dam"
+                | "man"
+                | "car"
+                | "bar"
+                | "far"
+                | "war"
+                | "mar"
+                | "pan"
+                | "ban"
+                | "fan"
+                | "van"
+                | "tan"
+                | "ran"
+                | "can"
+                | "cat"
+                | "hat"
+                | "mat"
+                | "pat"
+                | "rat"
+                | "sat"
+                | "bat"
+                | "fat"
+                | "bit"
+                | "fit"
+                | "hit"
+                | "kit"
+                | "lit"
+                | "pit"
+                | "sit"
+                | "wit"
+                | "dot"
+                | "got"
+                | "hot"
+                | "lot"
+                | "pot"
+                | "rot"
+                | "cut"
+                | "gut"
+                | "hut"
+                | "nut"
+                | "put"
+                | "rut"
+                | "bet"
+                | "get"
+                | "jet"
+                | "let"
+                | "met"
+                | "net"
+                | "pet"
+                | "set"
+                | "vet"
+                | "wet"
+                | "yet"
+                | "per"
+                | "pre"
+                | "pro"
+                | "sub"
+                | "dis"
+                | "mis"
+                | "non"
+                | "con"
+                | "com"
+                | "int"
+                | "imp"
+                | "inc"
+                | "ind"
+                | "inf"
+                | "ins"
+                | "inv"
+                | "rec"
+                | "ref"
+                | "reg"
+                | "rel"
+                | "rem"
+                | "rep"
+                | "res"
+                | "ret"
+                | "rev"
+                | "dec"
+                | "def"
+                | "del"
+                | "dem"
+                | "dep"
+                | "der"
+                | "des"
+                | "det"
+                | "dev"
+                | "exp"
+                | "ext"
+                | "abs"
+                | "acc"
+                | "add"
+                | "all"
+                | "any"
+                | "one"
+                | "two"
+                | "now"
+                | "how"
+                | "who"
+                | "why"
+                | "too"
+                | "own"
+                | "was"
+                | "are"
+                | "has"
+                | "had"
+                | "his"
+                | "her"
+                | "our"
+                | "its"
+                | "the"
+                | "and"
+                | "this"
+                | "that"
+                | "some"
+                | "from"
+                | "with"
+                | "into"
+                | "onto"
+                | "upon"
+                | "then"
+                | "than"
+                | "them"
+                | "they"
+                | "were"
+                | "been"
+                | "have"
+                | "will"
+                | "what"
+                | "when"
+                | "also"
+                | "just"
+                | "only"
+                | "very"
+                | "much"
+                | "more"
+                | "most"
+                | "even"
+                | "ever"
+                | "here"
         )
 }
 
@@ -772,15 +951,94 @@ fn is_bad_compound_right(w: &str) -> bool {
         || lookup_weak_form(w).is_some()
         || matches!(
             w,
-            "age" | "ice" | "ate" | "ite" | "ent" | "ant" | "ion" | "est" | "ern" | "ing"
-                | "ure" | "uce" | "use" | "able" | "ible" | "ment" | "ness" | "less" | "ful"
-                | "ous" | "ive" | "get" | "got" | "let" | "met" | "net" | "pet" | "set" | "vet"
-                | "wet" | "yet" | "mat" | "pat" | "rat" | "sat" | "bat" | "cat" | "fat" | "hat"
-                | "bit" | "fit" | "hit" | "kit" | "lit" | "pit" | "sit" | "wit" | "cut" | "gut"
-                | "hut" | "nut" | "put" | "rut" | "son" | "ton" | "den" | "men" | "pen" | "ten"
-                | "end" | "and" | "ear" | "eat" | "art" | "act" | "add" | "aid" | "aim" | "air"
-                | "ale" | "all" | "amp" | "any" | "ape" | "apt" | "arc" | "are" | "arm"
-                | "ash" | "ask" | "ore" | "our" | "out" | "own" | "red" | "one" | "two" | "not"
+            "age"
+                | "ice"
+                | "ate"
+                | "ite"
+                | "ent"
+                | "ant"
+                | "ion"
+                | "est"
+                | "ern"
+                | "ing"
+                | "ure"
+                | "uce"
+                | "use"
+                | "able"
+                | "ible"
+                | "ment"
+                | "ness"
+                | "less"
+                | "ful"
+                | "ous"
+                | "ive"
+                | "get"
+                | "got"
+                | "let"
+                | "met"
+                | "net"
+                | "pet"
+                | "set"
+                | "vet"
+                | "wet"
+                | "yet"
+                | "mat"
+                | "pat"
+                | "rat"
+                | "sat"
+                | "bat"
+                | "cat"
+                | "fat"
+                | "hat"
+                | "bit"
+                | "fit"
+                | "hit"
+                | "kit"
+                | "lit"
+                | "pit"
+                | "sit"
+                | "wit"
+                | "cut"
+                | "gut"
+                | "hut"
+                | "nut"
+                | "put"
+                | "rut"
+                | "son"
+                | "ton"
+                | "den"
+                | "men"
+                | "pen"
+                | "ten"
+                | "end"
+                | "and"
+                | "ear"
+                | "eat"
+                | "art"
+                | "act"
+                | "add"
+                | "aid"
+                | "aim"
+                | "air"
+                | "ale"
+                | "all"
+                | "amp"
+                | "any"
+                | "ape"
+                | "apt"
+                | "arc"
+                | "are"
+                | "arm"
+                | "ash"
+                | "ask"
+                | "ore"
+                | "our"
+                | "out"
+                | "own"
+                | "red"
+                | "one"
+                | "two"
+                | "not"
         )
 }
 
@@ -876,11 +1134,12 @@ pub fn lookup_english_lexicon_owned(word: &str) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    let normalized = if trimmed.contains('\u{2019}') || trimmed.bytes().any(|b| b.is_ascii_uppercase()) {
-        trimmed.replace('\u{2019}', "'").to_ascii_lowercase()
-    } else {
-        trimmed.to_string()
-    };
+    let normalized =
+        if trimmed.contains('\u{2019}') || trimmed.bytes().any(|b| b.is_ascii_uppercase()) {
+            trimmed.replace('\u{2019}', "'").to_ascii_lowercase()
+        } else {
+            trimmed.to_string()
+        };
     if let Some(hit) = lookup_english_lexicon_exact(&normalized) {
         return Some(hit.to_string());
     }
@@ -898,8 +1157,7 @@ pub fn is_known_english_word(word: &str) -> bool {
             || crate::compact_dict::contains_compact(trimmed);
     }
     let lower = trimmed.replace('\u{2019}', "'").to_ascii_lowercase();
-    lookup_english_lexicon_exact(&lower).is_some()
-        || crate::compact_dict::contains_compact(&lower)
+    lookup_english_lexicon_exact(&lower).is_some() || crate::compact_dict::contains_compact(&lower)
 }
 
 fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> String {
@@ -1009,9 +1267,7 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
     // Recursive stem-first morphophonemic inflections & productive derivations
     if depth < 3 {
         // 1. -ies plural / 3sg (`lilies -> lily + Z`, `flies -> fly + Z`)
-        if clean_w.len() >= 4
-            && clean_w.ends_with("ies")
-            && !is_aeiou(cw_bytes[clean_w.len() - 4])
+        if clean_w.len() >= 4 && clean_w.ends_with("ies") && !is_aeiou(cw_bytes[clean_w.len() - 4])
         {
             let stem_y = format!("{}y", &clean_w[..clean_w.len() - 3]);
             let stem_arpa = if let Some(hit) = lookup_english_lexicon_owned(&stem_y) {
@@ -1025,9 +1281,7 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         }
 
         // 2. -ied past (`studied -> study + D`, `tried -> try + D`)
-        if clean_w.len() >= 4
-            && clean_w.ends_with("ied")
-            && !is_aeiou(cw_bytes[clean_w.len() - 4])
+        if clean_w.len() >= 4 && clean_w.ends_with("ied") && !is_aeiou(cw_bytes[clean_w.len() - 4])
         {
             let stem_y = format!("{}y", &clean_w[..clean_w.len() - 3]);
             let stem_arpa = if let Some(hit) = lookup_english_lexicon_owned(&stem_y) {
@@ -1121,9 +1375,11 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
                     && !is_aeiou(sb[sb.len() - 3])
                     && is_aeiou(sb[sb.len() - 2])
                     && is_stem_single_cons(sb[sb.len() - 1])
-                    && !["er", "or", "ar", "ur", "ir", "en", "el", "on", "in", "it", "et"]
-                        .iter()
-                        .any(|s| stem.ends_with(s));
+                    && ![
+                        "er", "or", "ar", "ur", "ir", "en", "el", "on", "in", "it", "et",
+                    ]
+                    .iter()
+                    .any(|s| stem.ends_with(s));
                 let prefer_stem_e = ends_special || ends_cvc;
                 let chosen_stem: &str = if !stem_single.is_empty() {
                     stem_single
@@ -1142,9 +1398,7 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         }
 
         // 5. -es plural/3sg (`watches -> watch + IH0 Z`, `changes -> change + IH0 Z`)
-        if clean_w.len() >= 4
-            && clean_w.ends_with("es")
-            && !set_contains(MONOMORPHEMIC_S, &clean_w)
+        if clean_w.len() >= 4 && clean_w.ends_with("es") && !set_contains(MONOMORPHEMIC_S, &clean_w)
         {
             let stem1 = &clean_w[..clean_w.len() - 2];
             let stem2 = &clean_w[..clean_w.len() - 1];
@@ -1159,7 +1413,10 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
             if let Some(arpa2) = lookup_english_lexicon_owned(stem2) {
                 return append_plural_or_possessive_allomorph(&arpa2);
             }
-            if ["sh", "ch", "x", "z", "ss"].iter().any(|s| stem1.ends_with(s)) {
+            if ["sh", "ch", "x", "z", "ss"]
+                .iter()
+                .any(|s| stem1.ends_with(s))
+            {
                 let s_arpa = fallback_english_word_to_arpabet_inner(stem1, depth + 1);
                 if !s_arpa.is_empty() {
                     return format!("{s_arpa} IH0 Z");
@@ -1242,18 +1499,14 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         }
 
         // 9. Lexicon-backed comparative & superlative suffixes (-ier, -iest, -er, -est)
-        if clean_w.len() >= 5
-            && clean_w.ends_with("ier")
-            && !is_aeiou(cw_bytes[clean_w.len() - 4])
+        if clean_w.len() >= 5 && clean_w.ends_with("ier") && !is_aeiou(cw_bytes[clean_w.len() - 4])
         {
             let stem_y = format!("{}y", &clean_w[..clean_w.len() - 3]);
             if let Some(stem_arpa) = lookup_english_lexicon_owned(&stem_y) {
                 return format!("{stem_arpa} AXR0");
             }
         }
-        if clean_w.len() >= 6
-            && clean_w.ends_with("iest")
-            && !is_aeiou(cw_bytes[clean_w.len() - 5])
+        if clean_w.len() >= 6 && clean_w.ends_with("iest") && !is_aeiou(cw_bytes[clean_w.len() - 5])
         {
             let stem_y = format!("{}y", &clean_w[..clean_w.len() - 4]);
             if let Some(stem_arpa) = lookup_english_lexicon_owned(&stem_y) {
@@ -1581,10 +1834,7 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         let rem = &clean_w[i..];
 
         // 'sc' before front vowel -> /s/
-        if b[i] == b's'
-            && i + 2 < len
-            && b[i + 1] == b'c'
-            && matches!(b[i + 2], b'e' | b'i' | b'y')
+        if b[i] == b's' && i + 2 < len && b[i + 1] == b'c' && matches!(b[i + 2], b'e' | b'i' | b'y')
         {
             phones.push("S".to_string());
             i += 2;
@@ -1655,9 +1905,7 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
             && i + 1 < scan_len
             && matches!(b[i + 1], b'a' | b'e' | b'o')
             && !(i > 0 && matches!(b[i - 1], b't' | b'c' | b's') && rem.starts_with("ion"))
-            && !(i > 0
-                && matches!(b[i - 1], b't' | b'c' | b's' | b'x')
-                && rem.starts_with("ious"))
+            && !(i > 0 && matches!(b[i - 1], b't' | b'c' | b's' | b'x') && rem.starts_with("ious"))
         {
             phones.push("AY1".to_string());
             i += 1;
@@ -1723,11 +1971,8 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
         let is_open_before_ture_sure = i + 4 < len
             && (clean_w[i + 1..].starts_with("ture") || clean_w[i + 1..].starts_with("sure"))
             && (i == 0 || !is_aeiouy(b[i - 1]));
-        let is_open_igy_or_iny = ch == b'i'
-            && i + 3 == len
-            && !is_aeiouy(b[i + 1])
-            && b[len - 1] == b'y'
-            && len <= 5;
+        let is_open_igy_or_iny =
+            ch == b'i' && i + 3 == len && !is_aeiouy(b[i + 1]) && b[len - 1] == b'y' && len <= 5;
         let is_last_vowel_before_magic_e = (has_magic_e && i + 2 == scan_len)
             || is_open_before_syllabic_le
             || is_open_before_ture_sure
@@ -1814,7 +2059,14 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
             b'g' => {
                 let is_geminate_g = i > 0 && b[i - 1] == b'g';
                 let next_front = i + 1 < len && matches!(b[i + 1], b'e' | b'i' | b'y');
-                phones.push(if !is_geminate_g && next_front { "JH" } else { "G" }.to_string());
+                phones.push(
+                    if !is_geminate_g && next_front {
+                        "JH"
+                    } else {
+                        "G"
+                    }
+                    .to_string(),
+                );
             }
             b'h' => phones.push("HH".to_string()),
             b'j' => phones.push("JH".to_string()),
@@ -1827,7 +2079,14 @@ fn fallback_english_word_to_arpabet_inner(raw_word: &str, depth: usize) -> Strin
             b's' => {
                 let prev_is_v = i > 0 && is_aeiouy(b[i - 1]);
                 let next_is_final_y = i + 2 == len && b[i + 1] == b'y';
-                phones.push(if prev_is_v && next_is_final_y { "Z" } else { "S" }.to_string());
+                phones.push(
+                    if prev_is_v && next_is_final_y {
+                        "Z"
+                    } else {
+                        "S"
+                    }
+                    .to_string(),
+                );
             }
             b't' => phones.push("T".to_string()),
             b'v' => phones.push("V".to_string()),

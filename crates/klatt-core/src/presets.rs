@@ -61,7 +61,9 @@ pub struct LanguagePresetPack {
 
 #[inline]
 fn non_empty_trimmed(opt: Option<&String>) -> Option<&str> {
-    opt.map(String::as_str).map(str::trim).filter(|s| !s.is_empty())
+    opt.map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
 fn convert_groups_via_json<T: Serialize>(raw_groups: &[T]) -> Vec<NormalizedPresetGroup> {
@@ -123,8 +125,8 @@ pub fn extract_preset_input(item: &PresetLikeObject, lang: Option<&str>) -> Stri
         return inp.to_string();
     }
 
-    let code =
-        normalize_language_code_opt(lang).or_else(|| normalize_language_code_opt(item.lang.as_deref()));
+    let code = normalize_language_code_opt(lang)
+        .or_else(|| normalize_language_code_opt(item.lang.as_deref()));
 
     match code {
         Some(PhoneticsLanguage::Zh) => non_empty_trimmed(item.pinyin.as_ref())

@@ -25,11 +25,15 @@ mod tests {
         let r0 = prng.next_f64();
         assert!(r0 > 0.0 && r0 < 1.0);
 
-        let wav = encode_wav(&[0.0, 0.5, -0.5], WavEncodeOptions {
-            sample_rate: Some(24000),
-            bit_depth: Some(16),
-            dither: Some(false),
-        }).unwrap();
+        let wav = encode_wav(
+            &[0.0, 0.5, -0.5],
+            WavEncodeOptions {
+                sample_rate: Some(24000),
+                bit_depth: Some(16),
+                dither: Some(false),
+            },
+        )
+        .unwrap();
         assert_eq!(&wav[0..4], b"RIFF");
         assert_eq!(wav.len(), 44 + 6);
     }

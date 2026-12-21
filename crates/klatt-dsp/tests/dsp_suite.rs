@@ -4,13 +4,13 @@
 use std::time::Instant;
 
 use klatt_dsp::{
-    adapt_cavity_fir_to_sample_rate, adapt_voice_print_compile_overrides,
-    apply_frame_rms_leveling, biquad_coeffs_allpass, biquad_coeffs_bpf, biquad_coeffs_low_shelf,
-    biquad_coeffs_notch, extract_voice_print, generate_glottal_source, get_studio_voice_print,
-    resolve_voice_print, run_biquad, run_klatt_tilt_filter, run_normal_form_resonator,
-    run_pole_zero_branch, studio_voice_prints, synthesize_from_plan, GlottalSourceParams,
-    ParamTrack, DEFAULT_PRINCIPLES, MAX_SYNTH_DURATION_SEC, VOICE_PRINT_BASE_SR,
-    VOICE_PRINT_FIR_TAPS, VOICE_PRINT_GCI_PHASE, VOICE_PRINT_RESIDUAL_LEN,
+    adapt_cavity_fir_to_sample_rate, adapt_voice_print_compile_overrides, apply_frame_rms_leveling,
+    biquad_coeffs_allpass, biquad_coeffs_bpf, biquad_coeffs_low_shelf, biquad_coeffs_notch,
+    extract_voice_print, generate_glottal_source, get_studio_voice_print, resolve_voice_print,
+    run_biquad, run_klatt_tilt_filter, run_normal_form_resonator, run_pole_zero_branch,
+    studio_voice_prints, synthesize_from_plan, GlottalSourceParams, ParamTrack, DEFAULT_PRINCIPLES,
+    MAX_SYNTH_DURATION_SEC, VOICE_PRINT_BASE_SR, VOICE_PRINT_FIR_TAPS, VOICE_PRINT_GCI_PHASE,
+    VOICE_PRINT_RESIDUAL_LEN,
 };
 use klatt_types::{
     resolve_voice_profile, ConsonantDescriptor, ExtractVoicePrintOptions, PhoneticsPrinciplesPatch,
@@ -251,7 +251,7 @@ fn measure_vowel_core_hnr(pcm: &[f32], t_start: f64, t_end: f64, sr: u32) -> (f6
     let median = |mut v: Vec<f64>| -> f64 {
         v.sort_by(|a, b| a.total_cmp(b));
         let mid = v.len() >> 1;
-        if v.len() % 2 != 0 {
+        if !v.len().is_multiple_of(2) {
             v[mid]
         } else {
             0.5 * (v[mid - 1] + v[mid])
@@ -352,8 +352,8 @@ fn make_synthetic_speech_slice(sr: u32, dur_sec: f64, f0_base: f64) -> VoiceSlic
         };
         let mut glot = 0.0;
         for h in 1..=24 {
-            glot -= (h as f64).powf(-1.25)
-                * (std::f64::consts::TAU * (h as f64) * (phase - 0.6)).cos();
+            glot -=
+                (h as f64).powf(-1.25) * (std::f64::consts::TAU * (h as f64) * (phase - 0.6)).cos();
         }
         *slot = env * 0.18 * glot;
         phase += f0 / sr_f;
@@ -497,10 +497,7 @@ fn gate_1_all_six_voices_modal_vowel_hnr_peak_and_timbre_ordering() {
             with_vp.pcm.iter().all(|v| v.is_finite()),
             "{voice}: NaN/Inf detected"
         );
-        let peak = with_vp
-            .pcm
-            .iter()
-            .fold(0.0_f32, |acc, &v| acc.max(v.abs()));
+        let peak = with_vp.pcm.iter().fold(0.0_f32, |acc, &v| acc.max(v.abs()));
         assert!(
             peak > 0.25 && peak <= 1.0,
             "{voice}: peak {peak:.4} outside (0.25, 1.0]"
@@ -517,19 +514,51 @@ fn gate_1_all_six_voices_modal_vowel_hnr_peak_and_timbre_ordering() {
     }
 
     let cardinal_vowels = [
-        ("a", [760.0, 1260.0, 2680.0, 3850.0], [680.0, 1120.0, 2480.0, 3450.0]),
-        ("i", [310.0, 2580.0, 3250.0, 4150.0], [275.0, 2240.0, 2920.0, 3650.0]),
-        ("u", [340.0, 920.0, 2560.0, 3800.0], [305.0, 820.0, 2320.0, 3400.0]),
-        ("e", [480.0, 2180.0, 2920.0, 4000.0], [425.0, 1920.0, 2620.0, 3550.0]),
-        ("o", [500.0, 960.0, 2640.0, 3820.0], [445.0, 860.0, 2420.0, 3420.0]),
+        (
+            "a",
+            [760.0, 1260.0, 2680.0, 3850.0],
+            [680.0, 1120.0, 2480.0, 3450.0],
+        ),
+        (
+            "i",
+            [310.0, 2580.0, 3250.0, 4150.0],
+            [275.0, 2240.0, 2920.0, 3650.0],
+        ),
+        (
+            "u",
+            [340.0, 920.0, 2560.0, 3800.0],
+            [305.0, 820.0, 2320.0, 3400.0],
+        ),
+        (
+            "e",
+            [480.0, 2180.0, 2920.0, 4000.0],
+            [425.0, 1920.0, 2620.0, 3550.0],
+        ),
+        (
+            "o",
+            [500.0, 960.0, 2640.0, 3820.0],
+            [445.0, 860.0, 2420.0, 3420.0],
+        ),
     ];
 
     for voice in SUPPORTED_VOICES {
         let p = resolve_voice_profile(voice);
-        let f0 = (if p.gender == VoiceGender::Female { 220.0 } else { 128.0 }) * p.f0_scale;
-        let rd = (if p.gender == VoiceGender::Female { 0.95 } else { 0.88 }) + p.rd_offset;
+        let f0 = (if p.gender == VoiceGender::Female {
+            220.0
+        } else {
+            128.0
+        }) * p.f0_scale;
+        let rd = (if p.gender == VoiceGender::Female {
+            0.95
+        } else {
+            0.88
+        }) + p.rd_offset;
         for (v_name, fem_f, male_f) in cardinal_vowels {
-            let base_f = if p.gender == VoiceGender::Female { fem_f } else { male_f };
+            let base_f = if p.gender == VoiceGender::Female {
+                fem_f
+            } else {
+                male_f
+            };
             let base_bw = if p.gender == VoiceGender::Female {
                 [82.0, 102.0, 142.0, 210.0]
             } else {
@@ -675,7 +704,12 @@ fn gate_2_frozen_studio_voiceprints_and_realtime_extractor_under_15ms() {
         assert_eq!(vp.cavity_fir64.len(), 64);
         assert!((f0_src * 0.90..=f0_src * 1.10).contains(&vp.f0_median_hz));
 
-        let mean: f64 = vp.glottal_residual256.iter().map(|&v| v as f64).sum::<f64>() / 256.0;
+        let mean: f64 = vp
+            .glottal_residual256
+            .iter()
+            .map(|&v| v as f64)
+            .sum::<f64>()
+            / 256.0;
         let rms: f64 = (vp
             .glottal_residual256
             .iter()
@@ -884,7 +918,9 @@ fn gate_3_singing_flutter_continuity_safety_and_over_40x_realtime_throughput() {
     for i in 0..600 {
         excite[i] = ((std::f64::consts::TAU * 1800.0 * (i as f64)) / 24000.0).sin();
     }
-    let f_drop: Vec<f64> = (0..1200).map(|i| if i < 600 { 1800.0 } else { 420.0 }).collect();
+    let f_drop: Vec<f64> = (0..1200)
+        .map(|i| if i < 600 { 1800.0 } else { 420.0 })
+        .collect();
     let pb_all = vec![1u8; 1200];
     let mut res_out = vec![0.0; 1200];
     run_normal_form_resonator(
@@ -898,8 +934,12 @@ fn gate_3_singing_flutter_continuity_safety_and_over_40x_realtime_throughput() {
         0.0,
         Some(&pb_all),
     );
-    let pre_peak = res_out[300..600].iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-    let post_peak = res_out[602..900].iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let pre_peak = res_out[300..600]
+        .iter()
+        .fold(0.0_f64, |m, v| m.max(v.abs()));
+    let post_peak = res_out[602..900]
+        .iter()
+        .fold(0.0_f64, |m, v| m.max(v.abs()));
     assert!(post_peak < pre_peak * 0.85);
 
     let impulse = {
@@ -907,6 +947,7 @@ fn gate_3_singing_flutter_continuity_safety_and_over_40x_realtime_throughput() {
         v[0] = 1.0;
         v
     };
+    #[allow(clippy::approx_constant)]
     for cf in [
         biquad_coeffs_bpf(1200.0, 24000.0, 2.0),
         biquad_coeffs_notch(1200.0, 24000.0, 2.0),
@@ -996,7 +1037,8 @@ fn gate_3_singing_flutter_continuity_safety_and_over_40x_realtime_throughput() {
     let cent_i = spectral_centroid(&out_i.pcm, 0.06, 0.13, sr);
     let cent_u = spectral_centroid(&out_u.pcm, 0.06, 0.13, sr);
     assert!(cent_i > cent_u + 160.0);
-    let burst_peak = out_i.pcm[((0.043 * 24000.0) as usize)..((0.053_f64 * 24000.0).ceil() as usize)]
+    let burst_peak = out_i.pcm
+        [((0.043 * 24000.0) as usize)..((0.053_f64 * 24000.0).ceil() as usize)]
         .iter()
         .fold(0.0_f32, |m, v| m.max(v.abs()));
     assert!(burst_peak > 0.04);
@@ -1531,15 +1573,24 @@ fn test_p1_full_ipa_dsp_primitives() {
 
     let modal_out = synthesize_from_plan(
         &make_vowel(None, 0.95, 0.0),
-        Some(&SynthesizePlanOptions { sample_rate: Some(sr), ..Default::default() }),
+        Some(&SynthesizePlanOptions {
+            sample_rate: Some(sr),
+            ..Default::default()
+        }),
     );
     let breathy_out = synthesize_from_plan(
         &make_vowel(Some(0.45), 1.75, 0.0),
-        Some(&SynthesizePlanOptions { sample_rate: Some(sr), ..Default::default() }),
+        Some(&SynthesizePlanOptions {
+            sample_rate: Some(sr),
+            ..Default::default()
+        }),
     );
     let creaky_out = synthesize_from_plan(
         &make_vowel(None, 0.72, 0.55),
-        Some(&SynthesizePlanOptions { sample_rate: Some(sr), ..Default::default() }),
+        Some(&SynthesizePlanOptions {
+            sample_rate: Some(sr),
+            ..Default::default()
+        }),
     );
     assert!(modal_out.pcm.iter().all(|v| v.is_finite()));
     assert!(breathy_out.pcm.iter().all(|v| v.is_finite()));
@@ -1662,7 +1713,10 @@ fn test_p1_full_ipa_dsp_primitives() {
     };
     let ex_out = synthesize_from_plan(
         &exotic_plan,
-        Some(&SynthesizePlanOptions { sample_rate: Some(sr), ..Default::default() }),
+        Some(&SynthesizePlanOptions {
+            sample_rate: Some(sr),
+            ..Default::default()
+        }),
     );
     assert!(ex_out.pcm.iter().all(|v| v.is_finite()));
     let click_peak = ex_out.pcm[(0.048 * sr as f64) as usize..(0.068 * sr as f64) as usize]
@@ -1732,11 +1786,76 @@ fn test_zero_sweep_nasal_pole_zero_and_organic_human_clicks() {
         soft_lp: f64,
     }
     let clicks = [
-        ClickSpec { name: "ʘ", p1: 1080.0, p2: 2520.0, p3: 3500.0, bw1: 190.0, bw2: 520.0, bw3: 820.0, w1: 0.72, w2: 0.18, w3: 0.12, affricated: false, soft_lp: 4500.0 },
-        ClickSpec { name: "ǀ", p1: 1650.0, p2: 4620.0, p3: 2420.0, bw1: 340.0, bw2: 780.0, bw3: 520.0, w1: 0.34, w2: 0.44, w3: 0.28, affricated: true, soft_lp: 8400.0 },
-        ClickSpec { name: "ǃ", p1: 1360.0, p2: 1920.0, p3: 3150.0, bw1: 155.0, bw2: 260.0, bw3: 620.0, w1: 0.72, w2: 0.26, w3: 0.10, affricated: false, soft_lp: 4600.0 },
-        ClickSpec { name: "ǂ", p1: 1520.0, p2: 2620.0, p3: 4250.0, bw1: 175.0, bw2: 340.0, bw3: 720.0, w1: 0.62, w2: 0.32, w3: 0.16, affricated: false, soft_lp: 6200.0 },
-        ClickSpec { name: "ǁ", p1: 3680.0, p2: 2280.0, p3: 4650.0, bw1: 420.0, bw2: 360.0, bw3: 760.0, w1: 0.48, w2: 0.28, w3: 0.30, affricated: true, soft_lp: 7800.0 },
+        ClickSpec {
+            name: "ʘ",
+            p1: 1080.0,
+            p2: 2520.0,
+            p3: 3500.0,
+            bw1: 190.0,
+            bw2: 520.0,
+            bw3: 820.0,
+            w1: 0.72,
+            w2: 0.18,
+            w3: 0.12,
+            affricated: false,
+            soft_lp: 4500.0,
+        },
+        ClickSpec {
+            name: "ǀ",
+            p1: 1650.0,
+            p2: 4620.0,
+            p3: 2420.0,
+            bw1: 340.0,
+            bw2: 780.0,
+            bw3: 520.0,
+            w1: 0.34,
+            w2: 0.44,
+            w3: 0.28,
+            affricated: true,
+            soft_lp: 8400.0,
+        },
+        ClickSpec {
+            name: "ǃ",
+            p1: 1360.0,
+            p2: 1920.0,
+            p3: 3150.0,
+            bw1: 155.0,
+            bw2: 260.0,
+            bw3: 620.0,
+            w1: 0.72,
+            w2: 0.26,
+            w3: 0.10,
+            affricated: false,
+            soft_lp: 4600.0,
+        },
+        ClickSpec {
+            name: "ǂ",
+            p1: 1520.0,
+            p2: 2620.0,
+            p3: 4250.0,
+            bw1: 175.0,
+            bw2: 340.0,
+            bw3: 720.0,
+            w1: 0.62,
+            w2: 0.32,
+            w3: 0.16,
+            affricated: false,
+            soft_lp: 6200.0,
+        },
+        ClickSpec {
+            name: "ǁ",
+            p1: 3680.0,
+            p2: 2280.0,
+            p3: 4650.0,
+            bw1: 420.0,
+            bw2: 360.0,
+            bw3: 760.0,
+            w1: 0.48,
+            w2: 0.28,
+            w3: 0.30,
+            affricated: true,
+            soft_lp: 7800.0,
+        },
     ];
     let mut centroids = Vec::new();
     for (idx, cs) in clicks.iter().enumerate() {
@@ -1784,7 +1903,8 @@ fn test_zero_sweep_nasal_pole_zero_and_organic_human_clicks() {
         let mut re = vec![0.0_f64; nfft];
         let mut im = vec![0.0_f64; nfft];
         for k in 0..seg.len().min(nfft) {
-            let win = 0.5 - 0.5 * (std::f64::consts::TAU * (k as f64) / ((seg.len() - 1) as f64)).cos();
+            let win =
+                0.5 - 0.5 * (std::f64::consts::TAU * (k as f64) / ((seg.len() - 1) as f64)).cos();
             re[k] = seg[k] * win;
         }
         fft_in_place(&mut re, &mut im);
@@ -1815,7 +1935,9 @@ fn test_zero_sweep_nasal_pole_zero_and_organic_human_clicks() {
     }
     // Verify bilabial ʘ is darkest and lateral/dental clicks are brightest
     assert!(
-        centroids[0].1 < centroids[2].1 + 350.0 && centroids[0].1 < centroids[1].1 && centroids[2].1 < centroids[4].1,
+        centroids[0].1 < centroids[2].1 + 350.0
+            && centroids[0].1 < centroids[1].1
+            && centroids[2].1 < centroids[4].1,
         "Click place spectral ordering broken: {:?}",
         centroids
     );
@@ -1826,7 +1948,15 @@ fn test_trajectory_landmark_mask_bounds_and_non_finite_guards() {
     use klatt_dsp::build_landmark_mask;
 
     // Extreme finite and non-finite landmarks must not overflow/panic and must stay finite.
-    let extreme_lms = [-1e308, -1e20, 1e20, 1e308, f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+    let extreme_lms = [
+        -1e308,
+        -1e20,
+        1e20,
+        1e308,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ];
     let mask = build_landmark_mask(&extreme_lms, 1024, 24000.0, 0.014);
     assert_eq!(mask.len(), 1024);
     assert!(mask.iter().all(|v| v.is_finite() && *v == 0.0));
@@ -1852,7 +1982,9 @@ fn test_trajectory_landmark_mask_bounds_and_non_finite_guards() {
     // Huge finite sigma stays finite.
     let huge_sig = build_landmark_mask(&[0.01], 64, 24000.0, 1e308);
     assert_eq!(huge_sig.len(), 64);
-    assert!(huge_sig.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+    assert!(huge_sig
+        .iter()
+        .all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
 
     // Zero num_samples and empty landmarks.
     assert!(build_landmark_mask(&[0.01, 1e20], 0, 24000.0, 0.014).is_empty());
@@ -1883,10 +2015,19 @@ fn test_trajectory_pchip_extreme_intervals_zero_sr_and_edge_cases() {
     assert!(out2.iter().all(|v| v.is_finite()));
 
     // Zero, negative, and non-finite sample rates return finite fallback samples.
-    for sr in [0.0, -24000.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e-309] {
+    for sr in [
+        0.0,
+        -24000.0,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        1e-309,
+    ] {
         let out = pchip_eval(&[0.0, 0.5, 1.0], &[150.0, 200.0, 180.0], 32, sr);
         assert_eq!(out.len(), 32);
-        assert!(out.iter().all(|v| v.is_finite() && (*v - 150.0).abs() < 1e-12));
+        assert!(out
+            .iter()
+            .all(|v| v.is_finite() && (*v - 150.0).abs() < 1e-12));
     }
 
     // Empty inputs, single-knot tracks, and zero num_samples.
@@ -1903,8 +2044,14 @@ fn test_trajectory_pchip_extreme_intervals_zero_sr_and_edge_cases() {
     for (ts, ys) in [
         (&[0.5, 0.1, 0.9][..], &[100.0, 200.0, 300.0][..]),
         (&[1.0, 0.0][..], &[100.0, 200.0][..]),
-        (&[0.0, 0.0, 0.02, 0.02, 0.05][..], &[1.0, 2.0, 3.0, 4.0, 5.0][..]),
-        (&[f64::NAN, 0.02, f64::INFINITY][..], &[f64::NAN, 10.0, f64::INFINITY][..]),
+        (
+            &[0.0, 0.0, 0.02, 0.02, 0.05][..],
+            &[1.0, 2.0, 3.0, 4.0, 5.0][..],
+        ),
+        (
+            &[f64::NAN, 0.02, f64::INFINITY][..],
+            &[f64::NAN, 10.0, f64::INFINITY][..],
+        ),
     ] {
         let out = pchip_eval(ts, ys, 64, 1000.0);
         assert_eq!(out.len(), 64);
@@ -1928,7 +2075,9 @@ fn test_trajectory_pchip_extreme_intervals_zero_sr_and_edge_cases() {
         &mut delta_short,
         &mut d_short,
     );
-    assert!(out_short.iter().all(|v| v.is_finite() && (*v - 110.0).abs() < 1e-12));
+    assert!(out_short
+        .iter()
+        .all(|v| v.is_finite() && (*v - 110.0).abs() < 1e-12));
 
     // Normal monotonic track preserves exact endpoints and monotonicity.
     let norm = pchip_eval(&[0.0, 0.05, 0.10], &[100.0, 200.0, 300.0], 101, 1000.0);
@@ -1943,7 +2092,16 @@ fn test_trajectory_smoothing_blocks_nan_and_handles_short_scratch() {
     use klatt_dsp::{box_blur_pass, eval_dual_scale_track, smooth_3_pass_into, TrajectoryMode};
 
     // box_blur_pass must not let NaN/Inf poison the running sum or output.
-    let src_poison = [1.0, 2.0, f64::NAN, 4.0, f64::INFINITY, 6.0, f64::NEG_INFINITY, 8.0];
+    let src_poison = [
+        1.0,
+        2.0,
+        f64::NAN,
+        4.0,
+        f64::INFINITY,
+        6.0,
+        f64::NEG_INFINITY,
+        8.0,
+    ];
     let mut dst = vec![0.0; src_poison.len()];
     box_blur_pass(&src_poison, &mut dst, 2);
     assert!(dst.iter().all(|v| v.is_finite()));
@@ -1972,7 +2130,10 @@ fn test_trajectory_smoothing_blocks_nan_and_handles_short_scratch() {
     let mut out = vec![0.0; 8];
     for sigma in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 0.0, 1e200] {
         smooth_3_pass_into(&src_poison, sigma, &mut a, &mut b, &mut out);
-        assert!(out.iter().all(|v| v.is_finite()), "non-finite output for sigma={sigma}");
+        assert!(
+            out.iter().all(|v| v.is_finite()),
+            "non-finite output for sigma={sigma}"
+        );
     }
 
     // Short scratch buffers in smooth_3_pass_into must not panic and must match full-scratch output.
@@ -2109,7 +2270,10 @@ fn test_glottal_source_sanitizes_non_finite_and_negative_av() {
         "negative/non-finite av_arr produced non-zero glottal output"
     );
     assert!(out_neg.open_env.iter().all(|&v| v == 0.0));
-    assert!(out_neg.glottal_mod50.iter().all(|&v| (v - 1.0).abs() < 1e-12));
+    assert!(out_neg
+        .glottal_mod50
+        .iter()
+        .all(|&v| (v - 1.0).abs() < 1e-12));
 
     // 3. Transition from positive to negative av must match positive to zero bit-for-bit.
     let mut av_to_neg = vec![0.8; n];
@@ -2426,11 +2590,13 @@ fn test_cross_rate_fricative_and_plosive_turbulence_tilt_invariance() {
         );
         assert!(track.iter().all(|v| v.is_finite()));
         let pcm: Vec<f32> = track.iter().map(|&v| v as f32).collect();
-        let ratio =
-            measure_band_ratio_db(&pcm, 0.10, 0.55, sr, (600.0, 1800.0), (2200.0, 5800.0));
+        let ratio = measure_band_ratio_db(&pcm, 0.10, 0.55, sr, (600.0, 1800.0), (2200.0, 5800.0));
         fric_ratios.push(ratio);
     }
-    let fric_drift = fric_ratios.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+    let fric_drift = fric_ratios
+        .iter()
+        .copied()
+        .fold(f64::NEG_INFINITY, f64::max)
         - fric_ratios.iter().copied().fold(f64::INFINITY, f64::min);
     assert!(
         fric_drift < 1.0,
@@ -2461,8 +2627,7 @@ fn test_cross_rate_fricative_and_plosive_turbulence_tilt_invariance() {
         let track = synthesize_consonant_track(&bursts, n, sr, 0.2, false, 4048, None, None);
         assert!(track.iter().all(|v| v.is_finite()));
         let pcm: Vec<f32> = track.iter().map(|&v| v as f32).collect();
-        let ratio =
-            measure_band_ratio_db(&pcm, 0.04, 0.64, sr, (600.0, 1800.0), (2200.0, 5800.0));
+        let ratio = measure_band_ratio_db(&pcm, 0.04, 0.64, sr, (600.0, 1800.0), (2200.0, 5800.0));
         plosive_ratios.push(ratio);
     }
     let plosive_drift = plosive_ratios
@@ -2504,12 +2669,7 @@ fn test_cross_rate_voiced_lip_radiation_and_aspiration_tilt_invariance() {
             f0_ref: f0,
             vt_scale: 1.0,
             seed: 777,
-            knots: vec![
-                mk(0.0, 0.0),
-                mk(0.05, 0.85),
-                mk(0.55, 0.85),
-                mk(0.60, 0.0),
-            ],
+            knots: vec![mk(0.0, 0.0), mk(0.05, 0.85), mk(0.55, 0.85), mk(0.60, 0.0)],
             ..Default::default()
         };
 
@@ -2536,7 +2696,10 @@ fn test_cross_rate_voiced_lip_radiation_and_aspiration_tilt_invariance() {
         }
         let drift = ratios.iter().copied().fold(f64::NEG_INFINITY, f64::max)
             - ratios.iter().copied().fold(f64::INFINITY, f64::min);
-        let drift_24_96 = ratios[1..].iter().copied().fold(f64::NEG_INFINITY, f64::max)
+        let drift_24_96 = ratios[1..]
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max)
             - ratios[1..].iter().copied().fold(f64::INFINITY, f64::min);
         if voice == PhoneticsVoice::Male {
             assert!(
@@ -2602,8 +2765,14 @@ fn test_cross_rate_voiced_lip_radiation_and_aspiration_tilt_invariance() {
     }
     let asp_drift = asp_ratios.iter().copied().fold(f64::NEG_INFINITY, f64::max)
         - asp_ratios.iter().copied().fold(f64::INFINITY, f64::min);
-    let asp_drift_24_96 = asp_ratios[1..].iter().copied().fold(f64::NEG_INFINITY, f64::max)
-        - asp_ratios[1..].iter().copied().fold(f64::INFINITY, f64::min);
+    let asp_drift_24_96 = asp_ratios[1..]
+        .iter()
+        .copied()
+        .fold(f64::NEG_INFINITY, f64::max)
+        - asp_ratios[1..]
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
     assert!(
         asp_drift < 0.6 && asp_drift_24_96 < 0.5,
         "aspirated speech cross-rate drift out of bounds: full={asp_drift:.3} dB, 24-96={asp_drift_24_96:.3} dB (ratios={asp_ratios:?})"

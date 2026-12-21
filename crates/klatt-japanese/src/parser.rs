@@ -193,10 +193,8 @@ pub fn parse_word_to_moras(raw_word: &str) -> Vec<JapaneseSyllableToken> {
     }
 
     let is_ascii_word = is_ascii_romaji_word(w_slice);
-    let had_heiban_eq_before_trailing_ha = !is_ascii_word
-        && w_slice.ends_with("=は");
-    let had_heiban_eq_before_trailing_he = !is_ascii_word
-        && w_slice.ends_with("=へ");
+    let had_heiban_eq_before_trailing_ha = !is_ascii_word && w_slice.ends_with("=は");
+    let had_heiban_eq_before_trailing_he = !is_ascii_word && w_slice.ends_with("=へ");
     let had_marker_before_trailing_ha = !is_ascii_word
         && w_slice.ends_with('は')
         && had_marker_immediately_before_trailing_char(raw_word, 'は');
@@ -310,10 +308,8 @@ pub fn parse_word_to_moras(raw_word: &str) -> Vec<JapaneseSyllableToken> {
                     Some(nc) if is_accent_char(nc) => {
                         let after_tick = lower_chars.get(i + 2).copied();
                         let after_norm = after_tick.map(|c| macron_to_vowel(c).unwrap_or(c));
-                        let is_disambiguator = matches!(
-                            after_norm,
-                            Some('a' | 'i' | 'u' | 'e' | 'o' | 'y')
-                        );
+                        let is_disambiguator =
+                            matches!(after_norm, Some('a' | 'i' | 'u' | 'e' | 'o' | 'y'));
                         raw_moras.push(RawMora {
                             kind: RawMoraKind::N,
                             cons: String::new(),
@@ -524,9 +520,7 @@ pub fn parse_word_to_moras(raw_word: &str) -> Vec<JapaneseSyllableToken> {
     let bunsetsu = resolve_extended_bunsetsu(&clean_kana_key);
 
     let is_compound_he_wa = bunsetsu.particle.map(|p| p.kana == "へは").unwrap_or(false)
-        || (direct_lex_entry.is_none()
-            && raw_moras.len() >= 3
-            && clean_kana_key.ends_with("へは"));
+        || (direct_lex_entry.is_none() && raw_moras.len() >= 3 && clean_kana_key.ends_with("へは"));
 
     let should_read_final_wa = direct_lex_entry.map(|e| e.final_wa).unwrap_or(false)
         || bunsetsu.particle.map(|p| p.final_wa).unwrap_or(false)
@@ -833,7 +827,16 @@ pub fn parse_word_to_moras(raw_word: &str) -> Vec<JapaneseSyllableToken> {
 }
 
 const JP_DIGIT_KANA: [&str; 10] = [
-    "ぜ'ろ", "い'ち", "に'", "さん=", "よ'ん", "ご'", "ろ'く", "な'な", "は'ち", "きゅ'う",
+    "ぜ'ろ",
+    "い'ち",
+    "に'",
+    "さん=",
+    "よ'ん",
+    "ご'",
+    "ろ'く",
+    "な'な",
+    "は'ち",
+    "きゅ'う",
 ];
 
 fn strip_quote_or_eq(s: &str) -> String {
@@ -997,8 +1000,14 @@ fn format_number_with_counter_kana(n: u32, counter: char) -> Option<String> {
                 3 => format!("{prefix}さ'んぼん"),
                 6 => format!("{prefix}ろ'っぽん"),
                 8 => format!("{prefix}は'っぽん"),
-                0 => format!("{}ぽ'ん", strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")),
-                _ => format!("{}ほ'ん", strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")),
+                0 => format!(
+                    "{}ぽ'ん",
+                    strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")
+                ),
+                _ => format!(
+                    "{}ほ'ん",
+                    strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")
+                ),
             },
         },
         '時' => match n {
@@ -1018,7 +1027,10 @@ fn format_number_with_counter_kana(n: u32, counter: char) -> Option<String> {
                 4 => format!("{prefix}よ'じ"),
                 7 => format!("{prefix}しち'じ"),
                 9 => format!("{prefix}く'じ"),
-                _ => format!("{}じ'", strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")),
+                _ => format!(
+                    "{}じ'",
+                    strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")
+                ),
             },
         },
         '円' => match n {
@@ -1030,7 +1042,10 @@ fn format_number_with_counter_kana(n: u32, counter: char) -> Option<String> {
             2 => "ふた'り".to_string(),
             3 => "さんに'ん".to_string(),
             4 => "よに'ん".to_string(),
-            _ => format!("{}に'ん", strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")),
+            _ => format!(
+                "{}に'ん",
+                strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")
+            ),
         },
         'つ' => match n {
             1 => "ひと'つ".to_string(),
@@ -1049,7 +1064,10 @@ fn format_number_with_counter_kana(n: u32, counter: char) -> Option<String> {
             6 => "ろっか'い".to_string(),
             8 => "はっか'い".to_string(),
             10 => "じゅっか'い".to_string(),
-            _ => format!("{}か'い", strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")),
+            _ => format!(
+                "{}か'い",
+                strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")
+            ),
         },
         '階' => match n {
             1 => "いっか'い".to_string(),
@@ -1057,7 +1075,10 @@ fn format_number_with_counter_kana(n: u32, counter: char) -> Option<String> {
             6 => "ろっか'い".to_string(),
             8 => "はっか'い".to_string(),
             10 => "じゅっか'い".to_string(),
-            _ => format!("{}か'い", strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")),
+            _ => format!(
+                "{}か'い",
+                strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")
+            ),
         },
         '匹' => match n {
             1 => "い'っぴき".to_string(),
@@ -1065,13 +1086,19 @@ fn format_number_with_counter_kana(n: u32, counter: char) -> Option<String> {
             6 => "ろ'っぴき".to_string(),
             8 => "は'っぴき".to_string(),
             10 => "じゅ'っぴき".to_string(),
-            _ => format!("{}ひ'き", strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")),
+            _ => format!(
+                "{}ひ'き",
+                strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")
+            ),
         },
         '冊' => match n {
             1 => "いっさ'つ".to_string(),
             8 => "はっさ'つ".to_string(),
             10 => "じゅっさ'つ".to_string(),
-            _ => format!("{}さ'つ", strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")),
+            _ => format!(
+                "{}さ'つ",
+                strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")
+            ),
         },
         '分' => match n {
             1 => "い'っぷん".to_string(),
@@ -1080,7 +1107,10 @@ fn format_number_with_counter_kana(n: u32, counter: char) -> Option<String> {
             6 => "ろ'っぷん".to_string(),
             8 => "は'っぷん".to_string(),
             10 => "じゅ'っぷん".to_string(),
-            _ => format!("{}ふ'ん", strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")),
+            _ => format!(
+                "{}ふ'ん",
+                strip_quote_or_eq(&int_to_japanese_kana(n)).replace(' ', "")
+            ),
         },
         _ => return None,
     };
@@ -1173,7 +1203,8 @@ fn normalize_japanese_inline_tokens(src: &str) -> String {
 
             if !prev_is_word && frac_part.is_none() && after_num < chars1.len() {
                 if let Ok(num) = clean_digits.parse::<u32>() {
-                    if let Some(counter_kana) = format_number_with_counter_kana(num, chars1[after_num])
+                    if let Some(counter_kana) =
+                        format_number_with_counter_kana(num, chars1[after_num])
                     {
                         step1.push(' ');
                         step1.push_str(&counter_kana);
@@ -1221,9 +1252,8 @@ fn normalize_japanese_inline_tokens(src: &str) -> String {
             };
             if prev_ok && idx + 1 < chars3.len() {
                 let nx = chars3[idx + 1];
-                let is_kata_or_kanji = ('\u{30A1}'..='\u{30F4}').contains(&nx)
-                    || nx == 'ー'
-                    || is_japanese_kanji(nx);
+                let is_kata_or_kanji =
+                    ('\u{30A1}'..='\u{30F4}').contains(&nx) || nx == 'ー' || is_japanese_kanji(nx);
                 let tail: String = chars3[idx + 1..chars3.len().min(idx + 4)].iter().collect();
                 let is_cop_tail = tail.starts_with("になり")
                     || tail.starts_with("です")
@@ -1414,8 +1444,18 @@ fn insert_auto_breath_pauses(tokens: &mut Vec<ParsedJapaneseToken>) {
                             .map(|ps| {
                                 matches!(
                                     ps.romaji.as_str(),
-                                    "wa" | "ga" | "de" | "ni" | "o" | "to" | "mo" | "e" | "te"
-                                        | "do" | "ra" | "kara" | "no"
+                                    "wa" | "ga"
+                                        | "de"
+                                        | "ni"
+                                        | "o"
+                                        | "to"
+                                        | "mo"
+                                        | "e"
+                                        | "te"
+                                        | "do"
+                                        | "ra"
+                                        | "kara"
+                                        | "no"
                                 )
                             })
                             .unwrap_or(false);
@@ -1492,13 +1532,11 @@ pub fn try_parse_japanese_sequence(input: &str) -> Result<Vec<ParsedJapaneseToke
                 if let Some(last_tok) = tokens.last() {
                     if !last_tok.is_pause() {
                         let is_major = part.chars().any(|c| {
-                            matches!(
-                                c,
-                                '。' | '.' | '?' | '!' | '？' | '！' | '\n' | ';' | '；'
-                            )
+                            matches!(c, '。' | '.' | '?' | '!' | '？' | '！' | '\n' | ';' | '；')
                         });
-                        let is_minor_clause =
-                            part.chars().any(|c| matches!(c, '/' | ',' | '，' | '、' | '|'));
+                        let is_minor_clause = part
+                            .chars()
+                            .any(|c| matches!(c, '/' | ',' | '，' | '、' | '|'));
                         let duration_sec = if is_major {
                             0.34
                         } else if is_minor_clause {
@@ -1722,9 +1760,7 @@ pub fn annotate_phrase_prosody_and_devoicing(
                     )
                 });
             let prev_romaji = if i > 0 {
-                tokens[phr[i - 1]]
-                    .as_syllable()
-                    .map(|ps| ps.romaji.clone())
+                tokens[phr[i - 1]].as_syllable().map(|ps| ps.romaji.clone())
             } else {
                 None
             };

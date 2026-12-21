@@ -1,7 +1,7 @@
 //! Zero-dependency Python <-> `serde_json` & PEP 3118 buffer conversion utilities.
 
 use std::collections::HashSet;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use klatt_types::{SynthesisCurves, VoicePrint, VoicePrintSetting, VoiceSliceInput};
 use pyo3::buffer::PyBuffer;
@@ -9,7 +9,9 @@ use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
 use pyo3::ffi;
 use pyo3::gc::PyVisit;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
+use pyo3::types::{
+    PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple,
+};
 use pyo3::PyTraverseError;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -41,6 +43,16 @@ pub fn snake_to_camel(s: &str) -> String {
 const MAX_PCM_INITIAL_CAPACITY: usize = 65_536;
 const MAX_PY_JSON_DEPTH: usize = 64;
 
+fn ensure_1d_buffer<T: pyo3::buffer::Element>(buf: &PyBuffer<T>) -> PyResult<()> {
+    let ndim = buf.dimensions();
+    if ndim != 1 {
+        return Err(PyValueError::new_err(format!(
+            "pcm buffer must be 1-D (mono), got {ndim}-D buffer"
+        )));
+    }
+    Ok(())
+}
+
 /// Extract mono `f32` PCM samples from `AudioSamples`, any PEP 3118 buffer object
 /// (`memoryview`, `bytes`, `bytearray`, `array('f')`, `array('d')`, `np.ndarray`),
 /// or any Python iterable of numbers (`list[float]`, `tuple[float, ...]`, etc.).
@@ -64,17 +76,21 @@ pub fn extract_f32_pcm(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Vec<f
 
     if unsafe { ffi::PyObject_CheckBuffer(obj.as_ptr()) != 0 } {
         if let Ok(buf) = PyBuffer::<f32>::get(obj) {
+            ensure_1d_buffer(&buf)?;
             return buf.to_vec(py);
         }
         if let Ok(buf) = PyBuffer::<f64>::get(obj) {
+            ensure_1d_buffer(&buf)?;
             let v64 = buf.to_vec(py)?;
             return Ok(v64.into_iter().map(|x| x as f32).collect());
         }
         if let Ok(buf) = PyBuffer::<i16>::get(obj) {
+            ensure_1d_buffer(&buf)?;
             let v16 = buf.to_vec(py)?;
             return Ok(v16.into_iter().map(|x| (x as f32) / 32768.0).collect());
         }
         if let Ok(buf) = PyBuffer::<u8>::get(obj) {
+            ensure_1d_buffer(&buf)?;
             let raw = buf.to_vec(py)?;
             return raw_bytes_to_f32_vec(&raw);
         }
@@ -186,9 +202,9 @@ fn py_to_json_value_inner(
         let res = (|| -> PyResult<Value> {
             let mut map = Map::with_capacity(dict.len());
             for (k, v) in dict.iter() {
-                let raw_key: String = k.extract().map_err(|_| {
-                    PyTypeError::new_err("dictionary option keys must be strings")
-                })?;
+                let raw_key: String = k
+                    .extract()
+                    .map_err(|_| PyTypeError::new_err("dictionary option keys must be strings"))?;
                 let key = if camelize_keys {
                     snake_to_camel(&raw_key)
                 } else {
@@ -212,7 +228,13 @@ fn py_to_json_value_inner(
         let res = (|| -> PyResult<Value> {
             let mut arr = Vec::with_capacity(list.len());
             for item in list.iter() {
-                arr.push(py_to_json_value_inner(py, &item, camelize_keys, depth + 1, active)?);
+                arr.push(py_to_json_value_inner(
+                    py,
+                    &item,
+                    camelize_keys,
+                    depth + 1,
+                    active,
+                )?);
             }
             Ok(Value::Array(arr))
         })();
@@ -229,7 +251,13 @@ fn py_to_json_value_inner(
         let res = (|| -> PyResult<Value> {
             let mut arr = Vec::with_capacity(tup.len());
             for item in tup.iter() {
-                arr.push(py_to_json_value_inner(py, &item, camelize_keys, depth + 1, active)?);
+                arr.push(py_to_json_value_inner(
+                    py,
+                    &item,
+                    camelize_keys,
+                    depth + 1,
+                    active,
+                )?);
             }
             Ok(Value::Array(arr))
         })();
@@ -278,7 +306,10 @@ fn py_to_json_value_inner(
 
     Err(PyTypeError::new_err(format!(
         "Unsupported value type in options/score: {}",
-        obj.get_type().name().map(|n| n.to_string()).unwrap_or_else(|_| "<unknown>".to_string())
+        obj.get_type()
+            .name()
+            .map(|n| n.to_string())
+            .unwrap_or_else(|_| "<unknown>".to_string())
     )))
 }
 
@@ -316,9 +347,9 @@ fn parse_positive_sample_rate(obj: &Bound<'_, PyAny>, field_label: &str) -> PyRe
 }
 
 fn extract_finite_f64(obj: &Bound<'_, PyAny>, field_name: &str) -> PyResult<f64> {
-    let val: f64 = obj.extract().map_err(|e| {
-        PyValueError::new_err(format!("Invalid voice_print '{field_name}': {e}"))
-    })?;
+    let val: f64 = obj
+        .extract()
+        .map_err(|e| PyValueError::new_err(format!("Invalid voice_print '{field_name}': {e}")))?;
     if !val.is_finite() {
         return Err(PyValueError::new_err(format!(
             "Non-finite voice_print '{field_name}': {val}"
@@ -335,8 +366,9 @@ pub fn extract_voice_slice_fast(
     let dict = obj.downcast::<PyDict>().map_err(|_| {
         PyTypeError::new_err("voice_slice must be a dict with keys 'pcm' and 'sample_rate'")
     })?;
-    let pcm_obj = dict_get_any(dict, &["pcm"])?
-        .ok_or_else(|| PyValueError::new_err("voice_slice dictionary is missing required key 'pcm'"))?;
+    let pcm_obj = dict_get_any(dict, &["pcm"])?.ok_or_else(|| {
+        PyValueError::new_err("voice_slice dictionary is missing required key 'pcm'")
+    })?;
     let pcm = extract_f32_pcm(py, &pcm_obj)?;
     let sample_rate = match dict_get_any(dict, &["sampleRate", "sample_rate"])? {
         Some(sr_obj) => parse_positive_sample_rate(&sr_obj, "voice_slice sample_rate")?,
@@ -384,7 +416,11 @@ pub fn extract_voice_print_setting_fast(
     };
     let glottal_obj = dict_get_any(
         dict,
-        &["glottalResidual256", "glottal_residual256", "glottal_residual_256"],
+        &[
+            "glottalResidual256",
+            "glottal_residual256",
+            "glottal_residual_256",
+        ],
     )?
     .ok_or_else(|| {
         PyValueError::new_err(
@@ -443,7 +479,11 @@ pub fn deserialize_merged_options_with_vp<T: DeserializeOwned + Default>(
     options: Option<&Bound<'_, PyDict>>,
     explicit_pairs: &[(&str, Option<&Bound<'_, PyAny>>)],
     kwargs: Option<&Bound<'_, PyDict>>,
-) -> PyResult<(Option<T>, Option<VoicePrintSetting>, Option<VoiceSliceInput>)> {
+) -> PyResult<(
+    Option<T>,
+    Option<VoicePrintSetting>,
+    Option<VoiceSliceInput>,
+)> {
     deserialize_merged_options_with_vp_inner(py, options, explicit_pairs, None, kwargs, false)
 }
 
@@ -456,7 +496,11 @@ pub fn deserialize_merged_sing_options_with_vp<T: DeserializeOwned + Default>(
     explicit_pairs: &[(&str, Option<&Bound<'_, PyAny>>)],
     explicit_noise_floor_db: Option<&Bound<'_, PyAny>>,
     kwargs: Option<&Bound<'_, PyDict>>,
-) -> PyResult<(Option<T>, Option<VoicePrintSetting>, Option<VoiceSliceInput>)> {
+) -> PyResult<(
+    Option<T>,
+    Option<VoicePrintSetting>,
+    Option<VoiceSliceInput>,
+)> {
     deserialize_merged_options_with_vp_inner(
         py,
         options,
@@ -474,7 +518,11 @@ fn deserialize_merged_options_with_vp_inner<T: DeserializeOwned + Default>(
     explicit_noise_floor_db: Option<&Bound<'_, PyAny>>,
     kwargs: Option<&Bound<'_, PyDict>>,
     track_explicit_null_noise_floor: bool,
-) -> PyResult<(Option<T>, Option<VoicePrintSetting>, Option<VoiceSliceInput>)> {
+) -> PyResult<(
+    Option<T>,
+    Option<VoicePrintSetting>,
+    Option<VoiceSliceInput>,
+)> {
     let mut map = Map::new();
     let mut vp_out: Option<VoicePrintSetting> = None;
     let mut vs_out: Option<VoiceSliceInput> = None;
@@ -718,110 +766,119 @@ pub fn json_object_to_pydict<'py>(py: Python<'py>, val: &Value) -> PyResult<Boun
     Ok(dict)
 }
 
-/// Lazily converts a `Serialize` Rust struct into a cached `Py<PyDict>` on first attribute access,
-/// keeping `speak()` / `sing()` completely free of Python object construction overhead when only `.pcm` is consumed.
+type JsonFactory = Box<dyn FnOnce() -> Result<Value, serde_json::Error> + Send>;
+
+/// Lazily converts a `Serialize` Rust struct into an immutable cached `serde_json::Value` on first
+/// attribute access (releasing the original Rust struct immediately) and materializes a fresh,
+/// mutation-isolated `PyDict` on each read.
 pub struct LazyPyDict {
-    make_json: Box<dyn Fn() -> Result<Value, serde_json::Error> + Send + Sync>,
-    cached: OnceLock<Py<PyDict>>,
+    make_json: Mutex<Option<JsonFactory>>,
+    cached: OnceLock<Value>,
 }
 
 impl LazyPyDict {
     pub fn new<T: Serialize + Send + Sync + 'static>(item: T) -> Self {
         Self {
-            make_json: Box::new(move || serde_json::to_value(&item)),
+            make_json: Mutex::new(Some(Box::new(move || serde_json::to_value(&item)))),
             cached: OnceLock::new(),
         }
     }
 
     pub fn get<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        if let Some(d) = self.cached.get() {
-            return Ok(d.bind(py).clone());
+        if let Some(val) = self.cached.get() {
+            return json_object_to_pydict(py, val);
         }
-        let val = (self.make_json)()
-            .map_err(|e| PyValueError::new_err(format!("Serialization error: {e}")))?;
-        let dict = json_object_to_pydict(py, &val)?;
-        let _ = self.cached.set(dict.clone().unbind());
-        Ok(dict)
+        let val = {
+            let mut guard = self.make_json.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(val) = self.cached.get() {
+                return json_object_to_pydict(py, val);
+            }
+            let make = guard.take().ok_or_else(|| {
+                PyValueError::new_err("LazyPyDict serialization previously failed")
+            })?;
+            make().map_err(|e| PyValueError::new_err(format!("Serialization error: {e}")))?
+        };
+        let stored = self.cached.get_or_init(|| val);
+        json_object_to_pydict(py, stored)
     }
 
-    pub fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
-        if let Some(d) = self.cached.get() {
-            visit.call(d)?;
-        }
+    pub fn traverse(&self, _visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
         Ok(())
     }
 }
 
-/// Lazily converts a `Vec<T>` into a cached `Py<PyList>` on first attribute access.
+/// Lazily converts a `Vec<T>` into an immutable cached `serde_json::Value` on first attribute
+/// access (releasing the original Rust vector) and returns a fresh, mutation-isolated `PyList`.
 pub struct LazyPyList {
-    make_json: Box<dyn Fn() -> Result<Value, serde_json::Error> + Send + Sync>,
-    cached: OnceLock<Py<PyList>>,
+    make_json: Mutex<Option<JsonFactory>>,
+    cached: OnceLock<Value>,
 }
 
 impl LazyPyList {
     pub fn new<T: Serialize + Send + Sync + 'static>(items: Vec<T>) -> Self {
         Self {
-            make_json: Box::new(move || serde_json::to_value(&items)),
+            make_json: Mutex::new(Some(Box::new(move || serde_json::to_value(&items)))),
             cached: OnceLock::new(),
         }
     }
 
     pub fn get<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
-        if let Some(l) = self.cached.get() {
-            return Ok(l.bind(py).clone());
-        }
-        let val = (self.make_json)()
-            .map_err(|e| PyValueError::new_err(format!("Serialization error: {e}")))?;
+        let stored = if let Some(val) = self.cached.get() {
+            val
+        } else {
+            let val = {
+                let mut guard = self.make_json.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(val) = self.cached.get() {
+                    let list = PyList::empty(py);
+                    if let Value::Array(arr) = val {
+                        for item in arr {
+                            list.append(json_to_py(py, item)?)?;
+                        }
+                    }
+                    return Ok(list);
+                }
+                let make = guard.take().ok_or_else(|| {
+                    PyValueError::new_err("LazyPyList serialization previously failed")
+                })?;
+                make().map_err(|e| PyValueError::new_err(format!("Serialization error: {e}")))?
+            };
+            self.cached.get_or_init(|| val)
+        };
         let list = PyList::empty(py);
-        if let Value::Array(arr) = val {
-            for item in &arr {
+        if let Value::Array(arr) = stored {
+            for item in arr {
                 list.append(json_to_py(py, item)?)?;
             }
         }
-        let _ = self.cached.set(list.clone().unbind());
         Ok(list)
     }
 
-    pub fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
-        if let Some(l) = self.cached.get() {
-            visit.call(l)?;
-        }
+    pub fn traverse(&self, _visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
         Ok(())
     }
 }
 
-/// Direct fast-path lazy `SynthesisCurves` -> `Py<PyDict>` converter (bypasses `serde_json`).
+/// Direct fast-path lazy `SynthesisCurves` -> fresh mutation-isolated `PyDict` converter.
 pub struct LazyCurvesDict {
     curves: SynthesisCurves,
-    cached: OnceLock<Py<PyDict>>,
 }
 
 impl LazyCurvesDict {
     pub fn new(curves: SynthesisCurves) -> Self {
-        Self {
-            curves,
-            cached: OnceLock::new(),
-        }
+        Self { curves }
     }
 
     pub fn get<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        if let Some(d) = self.cached.get() {
-            return Ok(d.bind(py).clone());
-        }
         let d = PyDict::new(py);
         d.set_item("times", &self.curves.times)?;
         d.set_item("f0", &self.curves.f0)?;
         d.set_item("f1", &self.curves.f1)?;
         d.set_item("f2", &self.curves.f2)?;
         d.set_item("f3", &self.curves.f3)?;
-        let _ = self.cached.set(d.clone().unbind());
         Ok(d)
     }
 
-    pub fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
-        if let Some(d) = self.cached.get() {
-            visit.call(d)?;
-        }
+    pub fn traverse(&self, _visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
         Ok(())
     }
 }

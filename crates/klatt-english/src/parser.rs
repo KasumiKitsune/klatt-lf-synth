@@ -33,92 +33,576 @@ enum IpaTokenInfo {
 }
 
 const IPA_TOKEN_LIST: &[(&str, IpaTokenInfo)] = &[
-    ("t\u{0361}ʃ", IpaTokenInfo::Cons { sym: "CH", force_asp: false }),
-    ("t\u{035C}ʃ", IpaTokenInfo::Cons { sym: "CH", force_asp: false }),
-    ("d\u{0361}ʒ", IpaTokenInfo::Cons { sym: "JH", force_asp: false }),
-    ("d\u{035C}ʒ", IpaTokenInfo::Cons { sym: "JH", force_asp: false }),
-    ("tʃ", IpaTokenInfo::Cons { sym: "CH", force_asp: false }),
-    ("dʒ", IpaTokenInfo::Cons { sym: "JH", force_asp: false }),
-    ("pʰ", IpaTokenInfo::Cons { sym: "P", force_asp: true }),
-    ("tʰ", IpaTokenInfo::Cons { sym: "T", force_asp: true }),
-    ("kʰ", IpaTokenInfo::Cons { sym: "K", force_asp: true }),
+    (
+        "t\u{0361}ʃ",
+        IpaTokenInfo::Cons {
+            sym: "CH",
+            force_asp: false,
+        },
+    ),
+    (
+        "t\u{035C}ʃ",
+        IpaTokenInfo::Cons {
+            sym: "CH",
+            force_asp: false,
+        },
+    ),
+    (
+        "d\u{0361}ʒ",
+        IpaTokenInfo::Cons {
+            sym: "JH",
+            force_asp: false,
+        },
+    ),
+    (
+        "d\u{035C}ʒ",
+        IpaTokenInfo::Cons {
+            sym: "JH",
+            force_asp: false,
+        },
+    ),
+    (
+        "tʃ",
+        IpaTokenInfo::Cons {
+            sym: "CH",
+            force_asp: false,
+        },
+    ),
+    (
+        "dʒ",
+        IpaTokenInfo::Cons {
+            sym: "JH",
+            force_asp: false,
+        },
+    ),
+    (
+        "pʰ",
+        IpaTokenInfo::Cons {
+            sym: "P",
+            force_asp: true,
+        },
+    ),
+    (
+        "tʰ",
+        IpaTokenInfo::Cons {
+            sym: "T",
+            force_asp: true,
+        },
+    ),
+    (
+        "kʰ",
+        IpaTokenInfo::Cons {
+            sym: "K",
+            force_asp: true,
+        },
+    ),
     ("hw", IpaTokenInfo::ConsCluster(&["HH", "W"])),
-    ("eɪ", IpaTokenInfo::Vowel { sym: "EY", default_stress: None }),
-    ("aɪ", IpaTokenInfo::Vowel { sym: "AY", default_stress: None }),
-    ("ɑɪ", IpaTokenInfo::Vowel { sym: "AY", default_stress: None }),
-    ("ɔɪ", IpaTokenInfo::Vowel { sym: "OY", default_stress: None }),
-    ("oɪ", IpaTokenInfo::Vowel { sym: "OY", default_stress: None }),
-    ("aʊ", IpaTokenInfo::Vowel { sym: "AW", default_stress: None }),
-    ("ɑʊ", IpaTokenInfo::Vowel { sym: "AW", default_stress: None }),
-    ("oʊ", IpaTokenInfo::Vowel { sym: "OW", default_stress: None }),
-    ("əʊ", IpaTokenInfo::Vowel { sym: "OW", default_stress: None }),
-    ("ɜ˞ː", IpaTokenInfo::Vowel { sym: "ER", default_stress: None }),
-    ("ɝː", IpaTokenInfo::Vowel { sym: "ER", default_stress: None }),
-    ("ɜ˞", IpaTokenInfo::Vowel { sym: "ER", default_stress: None }),
-    ("ɜː", IpaTokenInfo::Vowel { sym: "ER", default_stress: None }),
-    ("ə˞", IpaTokenInfo::Vowel { sym: "AXR", default_stress: None }),
-    ("ɚ", IpaTokenInfo::Vowel { sym: "AXR", default_stress: Some(0) }),
-    ("ɝ", IpaTokenInfo::Vowel { sym: "ER", default_stress: None }),
-    ("iː", IpaTokenInfo::Vowel { sym: "IY", default_stress: None }),
-    ("uː", IpaTokenInfo::Vowel { sym: "UW", default_stress: None }),
-    ("ɑː", IpaTokenInfo::Vowel { sym: "AA", default_stress: None }),
-    ("ɔː", IpaTokenInfo::Vowel { sym: "AO", default_stress: None }),
-    ("æː", IpaTokenInfo::Vowel { sym: "AE", default_stress: None }),
-    ("ɪ", IpaTokenInfo::Vowel { sym: "IH", default_stress: None }),
-    ("i", IpaTokenInfo::Vowel { sym: "IY", default_stress: None }),
-    ("ɛ", IpaTokenInfo::Vowel { sym: "EH", default_stress: None }),
-    ("e", IpaTokenInfo::Vowel { sym: "EH", default_stress: None }),
-    ("æ", IpaTokenInfo::Vowel { sym: "AE", default_stress: None }),
-    ("ɑ", IpaTokenInfo::Vowel { sym: "AA", default_stress: None }),
-    ("ɒ", IpaTokenInfo::Vowel { sym: "AA", default_stress: None }),
-    ("a", IpaTokenInfo::Vowel { sym: "AE", default_stress: None }),
-    ("ɔ", IpaTokenInfo::Vowel { sym: "AO", default_stress: None }),
-    ("ʌ", IpaTokenInfo::Vowel { sym: "AH", default_stress: None }),
-    ("ɐ", IpaTokenInfo::Vowel { sym: "AH", default_stress: None }),
-    ("ə", IpaTokenInfo::Vowel { sym: "AX", default_stress: Some(0) }),
-    ("ɜ", IpaTokenInfo::Vowel { sym: "ER", default_stress: None }),
-    ("ʊ", IpaTokenInfo::Vowel { sym: "UH", default_stress: None }),
-    ("u", IpaTokenInfo::Vowel { sym: "UW", default_stress: None }),
-    ("o", IpaTokenInfo::Vowel { sym: "OW", default_stress: None }),
-    ("ɨ", IpaTokenInfo::Vowel { sym: "IX", default_stress: Some(0) }),
-    ("ʃ", IpaTokenInfo::Cons { sym: "SH", force_asp: false }),
-    ("ʒ", IpaTokenInfo::Cons { sym: "ZH", force_asp: false }),
-    ("θ", IpaTokenInfo::Cons { sym: "TH", force_asp: false }),
-    ("ð", IpaTokenInfo::Cons { sym: "DH", force_asp: false }),
-    ("ŋ", IpaTokenInfo::Cons { sym: "NG", force_asp: false }),
-    ("ɹ", IpaTokenInfo::Cons { sym: "R", force_asp: false }),
-    ("ɻ", IpaTokenInfo::Cons { sym: "R", force_asp: false }),
-    ("r", IpaTokenInfo::Cons { sym: "R", force_asp: false }),
-    ("ɫ", IpaTokenInfo::Cons { sym: "L_DARK", force_asp: false }),
-    ("l", IpaTokenInfo::Cons { sym: "L", force_asp: false }),
-    ("ɡ", IpaTokenInfo::Cons { sym: "G", force_asp: false }),
-    ("g", IpaTokenInfo::Cons { sym: "G", force_asp: false }),
-    ("ɾ", IpaTokenInfo::Cons { sym: "DX", force_asp: false }),
-    ("ʍ", IpaTokenInfo::Cons { sym: "W", force_asp: false }),
-    ("p", IpaTokenInfo::Cons { sym: "P", force_asp: false }),
-    ("b", IpaTokenInfo::Cons { sym: "B", force_asp: false }),
-    ("t", IpaTokenInfo::Cons { sym: "T", force_asp: false }),
-    ("d", IpaTokenInfo::Cons { sym: "D", force_asp: false }),
-    ("k", IpaTokenInfo::Cons { sym: "K", force_asp: false }),
-    ("f", IpaTokenInfo::Cons { sym: "F", force_asp: false }),
-    ("v", IpaTokenInfo::Cons { sym: "V", force_asp: false }),
-    ("s", IpaTokenInfo::Cons { sym: "S", force_asp: false }),
-    ("z", IpaTokenInfo::Cons { sym: "Z", force_asp: false }),
-    ("h", IpaTokenInfo::Cons { sym: "HH", force_asp: false }),
-    ("ɦ", IpaTokenInfo::Cons { sym: "HH", force_asp: false }),
-    ("m", IpaTokenInfo::Cons { sym: "M", force_asp: false }),
-    ("n", IpaTokenInfo::Cons { sym: "N", force_asp: false }),
-    ("w", IpaTokenInfo::Cons { sym: "W", force_asp: false }),
-    ("j", IpaTokenInfo::Cons { sym: "Y", force_asp: false }),
+    (
+        "eɪ",
+        IpaTokenInfo::Vowel {
+            sym: "EY",
+            default_stress: None,
+        },
+    ),
+    (
+        "aɪ",
+        IpaTokenInfo::Vowel {
+            sym: "AY",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɑɪ",
+        IpaTokenInfo::Vowel {
+            sym: "AY",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɔɪ",
+        IpaTokenInfo::Vowel {
+            sym: "OY",
+            default_stress: None,
+        },
+    ),
+    (
+        "oɪ",
+        IpaTokenInfo::Vowel {
+            sym: "OY",
+            default_stress: None,
+        },
+    ),
+    (
+        "aʊ",
+        IpaTokenInfo::Vowel {
+            sym: "AW",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɑʊ",
+        IpaTokenInfo::Vowel {
+            sym: "AW",
+            default_stress: None,
+        },
+    ),
+    (
+        "oʊ",
+        IpaTokenInfo::Vowel {
+            sym: "OW",
+            default_stress: None,
+        },
+    ),
+    (
+        "əʊ",
+        IpaTokenInfo::Vowel {
+            sym: "OW",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɜ˞ː",
+        IpaTokenInfo::Vowel {
+            sym: "ER",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɝː",
+        IpaTokenInfo::Vowel {
+            sym: "ER",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɜ˞",
+        IpaTokenInfo::Vowel {
+            sym: "ER",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɜː",
+        IpaTokenInfo::Vowel {
+            sym: "ER",
+            default_stress: None,
+        },
+    ),
+    (
+        "ə˞",
+        IpaTokenInfo::Vowel {
+            sym: "AXR",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɚ",
+        IpaTokenInfo::Vowel {
+            sym: "AXR",
+            default_stress: Some(0),
+        },
+    ),
+    (
+        "ɝ",
+        IpaTokenInfo::Vowel {
+            sym: "ER",
+            default_stress: None,
+        },
+    ),
+    (
+        "iː",
+        IpaTokenInfo::Vowel {
+            sym: "IY",
+            default_stress: None,
+        },
+    ),
+    (
+        "uː",
+        IpaTokenInfo::Vowel {
+            sym: "UW",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɑː",
+        IpaTokenInfo::Vowel {
+            sym: "AA",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɔː",
+        IpaTokenInfo::Vowel {
+            sym: "AO",
+            default_stress: None,
+        },
+    ),
+    (
+        "æː",
+        IpaTokenInfo::Vowel {
+            sym: "AE",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɪ",
+        IpaTokenInfo::Vowel {
+            sym: "IH",
+            default_stress: None,
+        },
+    ),
+    (
+        "i",
+        IpaTokenInfo::Vowel {
+            sym: "IY",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɛ",
+        IpaTokenInfo::Vowel {
+            sym: "EH",
+            default_stress: None,
+        },
+    ),
+    (
+        "e",
+        IpaTokenInfo::Vowel {
+            sym: "EH",
+            default_stress: None,
+        },
+    ),
+    (
+        "æ",
+        IpaTokenInfo::Vowel {
+            sym: "AE",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɑ",
+        IpaTokenInfo::Vowel {
+            sym: "AA",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɒ",
+        IpaTokenInfo::Vowel {
+            sym: "AA",
+            default_stress: None,
+        },
+    ),
+    (
+        "a",
+        IpaTokenInfo::Vowel {
+            sym: "AE",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɔ",
+        IpaTokenInfo::Vowel {
+            sym: "AO",
+            default_stress: None,
+        },
+    ),
+    (
+        "ʌ",
+        IpaTokenInfo::Vowel {
+            sym: "AH",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɐ",
+        IpaTokenInfo::Vowel {
+            sym: "AH",
+            default_stress: None,
+        },
+    ),
+    (
+        "ə",
+        IpaTokenInfo::Vowel {
+            sym: "AX",
+            default_stress: Some(0),
+        },
+    ),
+    (
+        "ɜ",
+        IpaTokenInfo::Vowel {
+            sym: "ER",
+            default_stress: None,
+        },
+    ),
+    (
+        "ʊ",
+        IpaTokenInfo::Vowel {
+            sym: "UH",
+            default_stress: None,
+        },
+    ),
+    (
+        "u",
+        IpaTokenInfo::Vowel {
+            sym: "UW",
+            default_stress: None,
+        },
+    ),
+    (
+        "o",
+        IpaTokenInfo::Vowel {
+            sym: "OW",
+            default_stress: None,
+        },
+    ),
+    (
+        "ɨ",
+        IpaTokenInfo::Vowel {
+            sym: "IX",
+            default_stress: Some(0),
+        },
+    ),
+    (
+        "ʃ",
+        IpaTokenInfo::Cons {
+            sym: "SH",
+            force_asp: false,
+        },
+    ),
+    (
+        "ʒ",
+        IpaTokenInfo::Cons {
+            sym: "ZH",
+            force_asp: false,
+        },
+    ),
+    (
+        "θ",
+        IpaTokenInfo::Cons {
+            sym: "TH",
+            force_asp: false,
+        },
+    ),
+    (
+        "ð",
+        IpaTokenInfo::Cons {
+            sym: "DH",
+            force_asp: false,
+        },
+    ),
+    (
+        "ŋ",
+        IpaTokenInfo::Cons {
+            sym: "NG",
+            force_asp: false,
+        },
+    ),
+    (
+        "ɹ",
+        IpaTokenInfo::Cons {
+            sym: "R",
+            force_asp: false,
+        },
+    ),
+    (
+        "ɻ",
+        IpaTokenInfo::Cons {
+            sym: "R",
+            force_asp: false,
+        },
+    ),
+    (
+        "r",
+        IpaTokenInfo::Cons {
+            sym: "R",
+            force_asp: false,
+        },
+    ),
+    (
+        "ɫ",
+        IpaTokenInfo::Cons {
+            sym: "L_DARK",
+            force_asp: false,
+        },
+    ),
+    (
+        "l",
+        IpaTokenInfo::Cons {
+            sym: "L",
+            force_asp: false,
+        },
+    ),
+    (
+        "ɡ",
+        IpaTokenInfo::Cons {
+            sym: "G",
+            force_asp: false,
+        },
+    ),
+    (
+        "g",
+        IpaTokenInfo::Cons {
+            sym: "G",
+            force_asp: false,
+        },
+    ),
+    (
+        "ɾ",
+        IpaTokenInfo::Cons {
+            sym: "DX",
+            force_asp: false,
+        },
+    ),
+    (
+        "ʍ",
+        IpaTokenInfo::Cons {
+            sym: "W",
+            force_asp: false,
+        },
+    ),
+    (
+        "p",
+        IpaTokenInfo::Cons {
+            sym: "P",
+            force_asp: false,
+        },
+    ),
+    (
+        "b",
+        IpaTokenInfo::Cons {
+            sym: "B",
+            force_asp: false,
+        },
+    ),
+    (
+        "t",
+        IpaTokenInfo::Cons {
+            sym: "T",
+            force_asp: false,
+        },
+    ),
+    (
+        "d",
+        IpaTokenInfo::Cons {
+            sym: "D",
+            force_asp: false,
+        },
+    ),
+    (
+        "k",
+        IpaTokenInfo::Cons {
+            sym: "K",
+            force_asp: false,
+        },
+    ),
+    (
+        "f",
+        IpaTokenInfo::Cons {
+            sym: "F",
+            force_asp: false,
+        },
+    ),
+    (
+        "v",
+        IpaTokenInfo::Cons {
+            sym: "V",
+            force_asp: false,
+        },
+    ),
+    (
+        "s",
+        IpaTokenInfo::Cons {
+            sym: "S",
+            force_asp: false,
+        },
+    ),
+    (
+        "z",
+        IpaTokenInfo::Cons {
+            sym: "Z",
+            force_asp: false,
+        },
+    ),
+    (
+        "h",
+        IpaTokenInfo::Cons {
+            sym: "HH",
+            force_asp: false,
+        },
+    ),
+    (
+        "ɦ",
+        IpaTokenInfo::Cons {
+            sym: "HH",
+            force_asp: false,
+        },
+    ),
+    (
+        "m",
+        IpaTokenInfo::Cons {
+            sym: "M",
+            force_asp: false,
+        },
+    ),
+    (
+        "n",
+        IpaTokenInfo::Cons {
+            sym: "N",
+            force_asp: false,
+        },
+    ),
+    (
+        "w",
+        IpaTokenInfo::Cons {
+            sym: "W",
+            force_asp: false,
+        },
+    ),
+    (
+        "j",
+        IpaTokenInfo::Cons {
+            sym: "Y",
+            force_asp: false,
+        },
+    ),
 ];
 
 #[inline]
 pub const fn is_ipa_special_char(c: char) -> bool {
     matches!(
         c,
-        'ʃ' | 'ʒ' | 'θ' | 'ð' | 'ŋ' | 'ɹ' | 'ɻ' | 'ɫ' | 'ɪ' | 'ɛ' | 'æ' | 'ɑ' | 'ɒ' | 'ɔ'
-            | 'ʊ' | 'ʌ' | 'ɐ' | 'ə' | 'ɜ' | 'ɚ' | 'ɝ' | 'ɨ' | 'ˈ' | 'ˌ' | 'ː' | 'ʰ' | 'ɡ'
-            | 'ɾ' | 'ʍ' | 'ɦ' | '\u{0361}' | '\u{035C}'
+        'ʃ' | 'ʒ'
+            | 'θ'
+            | 'ð'
+            | 'ŋ'
+            | 'ɹ'
+            | 'ɻ'
+            | 'ɫ'
+            | 'ɪ'
+            | 'ɛ'
+            | 'æ'
+            | 'ɑ'
+            | 'ɒ'
+            | 'ɔ'
+            | 'ʊ'
+            | 'ʌ'
+            | 'ɐ'
+            | 'ə'
+            | 'ɜ'
+            | 'ɚ'
+            | 'ɝ'
+            | 'ɨ'
+            | 'ˈ'
+            | 'ˌ'
+            | 'ː'
+            | 'ʰ'
+            | 'ɡ'
+            | 'ɾ'
+            | 'ʍ'
+            | 'ɦ'
+            | '\u{0361}'
+            | '\u{035C}'
     )
 }
 
@@ -676,11 +1160,7 @@ fn split_arpabet_phone_stress(token: &str) -> Option<(&str, Option<u8>)> {
     } else {
         (token, None)
     };
-    if base.is_empty()
-        || !base
-            .bytes()
-            .all(|b| b.is_ascii_alphabetic() || b == b'_')
-    {
+    if base.is_empty() || !base.bytes().all(|b| b.is_ascii_alphabetic() || b == b'_') {
         return None;
     }
     Some((base, stress))
@@ -800,8 +1280,11 @@ fn parse_external_g2p_result(
 ) -> Vec<ParsedEnglishToken> {
     match g2p_res {
         EnglishG2PResult::Tokens(arr) => {
-            let trimmed_arr: Vec<&str> =
-                arr.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+            let trimmed_arr: Vec<&str> = arr
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect();
             if trimmed_arr.is_empty() {
                 return Vec::new();
             }
@@ -991,15 +1474,77 @@ fn lookup_verb_heteronym(w: &str) -> Option<&'static str> {
 fn is_infinitive_to_preceder(w: &str) -> bool {
     matches!(
         w,
-        "want" | "wants" | "wanted" | "need" | "needs" | "needed" | "try" | "tries" | "tried"
-            | "like" | "likes" | "liked" | "love" | "loves" | "loved" | "hate" | "hates"
-            | "hope" | "hopes" | "hoped" | "plan" | "plans" | "planned" | "have" | "has"
-            | "had" | "going" | "able" | "ready" | "easy" | "hard" | "time" | "how" | "where"
-            | "what" | "used" | "ought" | "seem" | "seems" | "seemed" | "decide" | "decided"
-            | "begin" | "began" | "start" | "started" | "learn" | "learned" | "help" | "helped"
-            | "ask" | "asked" | "tell" | "told" | "expect" | "wish" | "prefer" | "choose"
-            | "chose" | "fail" | "failed" | "manage" | "managed" | "continue"
-            | "order" | "in" | "enough" | "too" | "willing" | "eager" | "supposed"
+        "want"
+            | "wants"
+            | "wanted"
+            | "need"
+            | "needs"
+            | "needed"
+            | "try"
+            | "tries"
+            | "tried"
+            | "like"
+            | "likes"
+            | "liked"
+            | "love"
+            | "loves"
+            | "loved"
+            | "hate"
+            | "hates"
+            | "hope"
+            | "hopes"
+            | "hoped"
+            | "plan"
+            | "plans"
+            | "planned"
+            | "have"
+            | "has"
+            | "had"
+            | "going"
+            | "able"
+            | "ready"
+            | "easy"
+            | "hard"
+            | "time"
+            | "how"
+            | "where"
+            | "what"
+            | "used"
+            | "ought"
+            | "seem"
+            | "seems"
+            | "seemed"
+            | "decide"
+            | "decided"
+            | "begin"
+            | "began"
+            | "start"
+            | "started"
+            | "learn"
+            | "learned"
+            | "help"
+            | "helped"
+            | "ask"
+            | "asked"
+            | "tell"
+            | "told"
+            | "expect"
+            | "wish"
+            | "prefer"
+            | "choose"
+            | "chose"
+            | "fail"
+            | "failed"
+            | "manage"
+            | "managed"
+            | "continue"
+            | "order"
+            | "in"
+            | "enough"
+            | "too"
+            | "willing"
+            | "eager"
+            | "supposed"
     )
 }
 
@@ -1010,44 +1555,297 @@ fn is_subject_pronoun(w: &str) -> bool {
 fn is_nn_compound_head(w: &str) -> bool {
     matches!(
         w,
-        "shop" | "store" | "room" | "house" | "station" | "stop" | "card" | "number" | "book"
-            | "bag" | "box" | "cup" | "cake" | "pie" | "juice" | "tea" | "park" | "lot" | "pool"
-            | "bus" | "car" | "truck" | "train" | "plane" | "boat" | "ship" | "lamp" | "table"
-            | "chair" | "desk" | "door" | "wall" | "board" | "screen" | "phone" | "code" | "file"
-            | "list" | "map" | "model" | "engine" | "system" | "server" | "client" | "tool" | "app"
-            | "page" | "site" | "bar" | "club" | "team" | "game" | "show" | "zone" | "rate"
-            | "plan" | "test" | "check" | "point" | "place" | "bridge" | "tower" | "center"
-            | "office" | "school" | "class" | "band" | "paper" | "report" | "letter" | "note"
-            | "print" | "wave" | "learning" | "engineer" | "anchor" | "driver" | "maker"
-            | "keeper" | "holder" | "owner" | "manager" | "leader" | "player" | "worker"
-            | "teacher" | "student" | "doctor" | "nurse" | "guard" | "agent" | "cream" | "dog"
+        "shop"
+            | "store"
+            | "room"
+            | "house"
+            | "station"
+            | "stop"
+            | "card"
+            | "number"
+            | "book"
+            | "bag"
+            | "box"
+            | "cup"
+            | "cake"
+            | "pie"
+            | "juice"
+            | "tea"
+            | "park"
+            | "lot"
+            | "pool"
+            | "bus"
+            | "car"
+            | "truck"
+            | "train"
+            | "plane"
+            | "boat"
+            | "ship"
+            | "lamp"
+            | "table"
+            | "chair"
+            | "desk"
+            | "door"
+            | "wall"
+            | "board"
+            | "screen"
+            | "phone"
+            | "code"
+            | "file"
+            | "list"
+            | "map"
+            | "model"
+            | "engine"
+            | "system"
+            | "server"
+            | "client"
+            | "tool"
+            | "app"
+            | "page"
+            | "site"
+            | "bar"
+            | "club"
+            | "team"
+            | "game"
+            | "show"
+            | "zone"
+            | "rate"
+            | "plan"
+            | "test"
+            | "check"
+            | "point"
+            | "place"
+            | "bridge"
+            | "tower"
+            | "center"
+            | "office"
+            | "school"
+            | "class"
+            | "band"
+            | "paper"
+            | "report"
+            | "letter"
+            | "note"
+            | "print"
+            | "wave"
+            | "learning"
+            | "engineer"
+            | "anchor"
+            | "driver"
+            | "maker"
+            | "keeper"
+            | "holder"
+            | "owner"
+            | "manager"
+            | "leader"
+            | "player"
+            | "worker"
+            | "teacher"
+            | "student"
+            | "doctor"
+            | "nurse"
+            | "guard"
+            | "agent"
+            | "cream"
+            | "dog"
     )
 }
 
 fn is_non_noun_modifier(w: &str) -> bool {
     matches!(
         w,
-        "hot" | "cold" | "big" | "small" | "good" | "bad" | "new" | "old" | "red" | "blue"
-            | "green" | "white" | "black" | "dark" | "bright" | "clear" | "warm" | "cool" | "nice"
-            | "great" | "fine" | "sweet" | "fresh" | "fast" | "slow" | "hard" | "soft" | "long"
-            | "short" | "high" | "low" | "full" | "empty" | "open" | "close" | "real" | "true"
-            | "free" | "safe" | "clean" | "dry" | "wet" | "rich" | "poor" | "young" | "strong"
-            | "weak" | "heavy" | "light" | "deep" | "wide" | "tall" | "loud" | "quiet" | "quick"
-            | "smart" | "brave" | "calm" | "tiny" | "huge" | "rural" | "noisy" | "complex"
-            | "strange" | "sixth" | "first" | "second" | "third" | "fourth" | "fifth" | "every"
-            | "each" | "many" | "much" | "more" | "most" | "some" | "any" | "all" | "no" | "this"
-            | "that" | "these" | "those" | "my" | "your" | "our" | "their" | "his" | "her" | "its"
-            | "very" | "really" | "truly" | "strictly" | "just" | "only" | "even" | "still"
-            | "never" | "always" | "not" | "one" | "two" | "three" | "four" | "five" | "six"
-            | "seven" | "eight" | "nine" | "ten" | "can" | "could" | "will" | "would" | "should"
-            | "may" | "might" | "must" | "do" | "does" | "did" | "have" | "has" | "had" | "make"
-            | "take" | "give" | "get" | "got" | "see" | "saw" | "know" | "find" | "keep" | "let"
-            | "put" | "run" | "set" | "play" | "read" | "write" | "buy" | "sell" | "use" | "need"
-            | "want" | "like" | "love" | "watch" | "hold" | "check" | "meet" | "call" | "visit"
-            | "enter" | "leave" | "start" | "stop" | "build" | "send" | "bring" | "carry" | "pass"
-            | "show" | "tell" | "ask" | "help" | "feel" | "seem" | "look" | "hear" | "wait"
-            | "work" | "live" | "go" | "come" | "stay" | "walk" | "drive" | "move" | "turn"
-            | "pick" | "pull" | "push" | "drop" | "cut" | "hit" | "beat" | "eat" | "drink"
+        "hot"
+            | "cold"
+            | "big"
+            | "small"
+            | "good"
+            | "bad"
+            | "new"
+            | "old"
+            | "red"
+            | "blue"
+            | "green"
+            | "white"
+            | "black"
+            | "dark"
+            | "bright"
+            | "clear"
+            | "warm"
+            | "cool"
+            | "nice"
+            | "great"
+            | "fine"
+            | "sweet"
+            | "fresh"
+            | "fast"
+            | "slow"
+            | "hard"
+            | "soft"
+            | "long"
+            | "short"
+            | "high"
+            | "low"
+            | "full"
+            | "empty"
+            | "open"
+            | "close"
+            | "real"
+            | "true"
+            | "free"
+            | "safe"
+            | "clean"
+            | "dry"
+            | "wet"
+            | "rich"
+            | "poor"
+            | "young"
+            | "strong"
+            | "weak"
+            | "heavy"
+            | "light"
+            | "deep"
+            | "wide"
+            | "tall"
+            | "loud"
+            | "quiet"
+            | "quick"
+            | "smart"
+            | "brave"
+            | "calm"
+            | "tiny"
+            | "huge"
+            | "rural"
+            | "noisy"
+            | "complex"
+            | "strange"
+            | "sixth"
+            | "first"
+            | "second"
+            | "third"
+            | "fourth"
+            | "fifth"
+            | "every"
+            | "each"
+            | "many"
+            | "much"
+            | "more"
+            | "most"
+            | "some"
+            | "any"
+            | "all"
+            | "no"
+            | "this"
+            | "that"
+            | "these"
+            | "those"
+            | "my"
+            | "your"
+            | "our"
+            | "their"
+            | "his"
+            | "her"
+            | "its"
+            | "very"
+            | "really"
+            | "truly"
+            | "strictly"
+            | "just"
+            | "only"
+            | "even"
+            | "still"
+            | "never"
+            | "always"
+            | "not"
+            | "one"
+            | "two"
+            | "three"
+            | "four"
+            | "five"
+            | "six"
+            | "seven"
+            | "eight"
+            | "nine"
+            | "ten"
+            | "can"
+            | "could"
+            | "will"
+            | "would"
+            | "should"
+            | "may"
+            | "might"
+            | "must"
+            | "do"
+            | "does"
+            | "did"
+            | "have"
+            | "has"
+            | "had"
+            | "make"
+            | "take"
+            | "give"
+            | "get"
+            | "got"
+            | "see"
+            | "saw"
+            | "know"
+            | "find"
+            | "keep"
+            | "let"
+            | "put"
+            | "run"
+            | "set"
+            | "play"
+            | "read"
+            | "write"
+            | "buy"
+            | "sell"
+            | "use"
+            | "need"
+            | "want"
+            | "like"
+            | "love"
+            | "watch"
+            | "hold"
+            | "check"
+            | "meet"
+            | "call"
+            | "visit"
+            | "enter"
+            | "leave"
+            | "start"
+            | "stop"
+            | "build"
+            | "send"
+            | "bring"
+            | "carry"
+            | "pass"
+            | "show"
+            | "tell"
+            | "ask"
+            | "help"
+            | "feel"
+            | "seem"
+            | "look"
+            | "hear"
+            | "wait"
+            | "work"
+            | "live"
+            | "go"
+            | "come"
+            | "stay"
+            | "walk"
+            | "drive"
+            | "move"
+            | "turn"
+            | "pick"
+            | "pull"
+            | "push"
+            | "drop"
+            | "cut"
+            | "hit"
+            | "beat"
+            | "eat"
+            | "drink"
     )
 }
 
@@ -1115,24 +1913,81 @@ fn apply_nn_compound_stress(clause_tokens: &mut [ParsedEnglishToken]) {
 fn is_tag_question_aux(w: &str) -> bool {
     matches!(
         w,
-        "isn't" | "aren't" | "wasn't" | "weren't" | "don't" | "doesn't" | "didn't" | "can't"
-            | "couldn't" | "won't" | "wouldn't" | "shouldn't" | "haven't" | "hasn't" | "hadn't"
-            | "is" | "are" | "was" | "were" | "do" | "does" | "did" | "can" | "could" | "will"
-            | "would" | "should" | "have" | "has" | "had"
+        "isn't"
+            | "aren't"
+            | "wasn't"
+            | "weren't"
+            | "don't"
+            | "doesn't"
+            | "didn't"
+            | "can't"
+            | "couldn't"
+            | "won't"
+            | "wouldn't"
+            | "shouldn't"
+            | "haven't"
+            | "hasn't"
+            | "hadn't"
+            | "is"
+            | "are"
+            | "was"
+            | "were"
+            | "do"
+            | "does"
+            | "did"
+            | "can"
+            | "could"
+            | "will"
+            | "would"
+            | "should"
+            | "have"
+            | "has"
+            | "had"
     )
 }
 
 fn is_tag_question_pronoun(w: &str) -> bool {
-    matches!(w, "it" | "you" | "we" | "they" | "he" | "she" | "i" | "there")
+    matches!(
+        w,
+        "it" | "you" | "we" | "they" | "he" | "she" | "i" | "there"
+    )
 }
 
 fn is_wh_leading_filler(w: &str) -> bool {
     matches!(
         w,
-        "and" | "but" | "so" | "or" | "well" | "now" | "then" | "wait" | "hey" | "oh" | "um"
-            | "uh" | "okay" | "ok" | "actually" | "basically" | "honestly" | "please" | "sorry"
-            | "in" | "on" | "at" | "to" | "for" | "from" | "with" | "by" | "about" | "of"
-            | "into" | "over" | "under"
+        "and"
+            | "but"
+            | "so"
+            | "or"
+            | "well"
+            | "now"
+            | "then"
+            | "wait"
+            | "hey"
+            | "oh"
+            | "um"
+            | "uh"
+            | "okay"
+            | "ok"
+            | "actually"
+            | "basically"
+            | "honestly"
+            | "please"
+            | "sorry"
+            | "in"
+            | "on"
+            | "at"
+            | "to"
+            | "for"
+            | "from"
+            | "with"
+            | "by"
+            | "about"
+            | "of"
+            | "into"
+            | "over"
+            | "under"
     )
 }
 
@@ -1149,14 +2004,39 @@ fn resolve_contextual_heteronym(
         "read" => {
             let perf_or_passive = matches!(
                 prev.as_str(),
-                "have" | "has" | "had" | "was" | "were" | "been" | "already" | "just" | "never"
-                    | "ever" | "recently" | "once" | "twice" | "being"
+                "have"
+                    | "has"
+                    | "had"
+                    | "was"
+                    | "were"
+                    | "been"
+                    | "already"
+                    | "just"
+                    | "never"
+                    | "ever"
+                    | "recently"
+                    | "once"
+                    | "twice"
+                    | "being"
             );
             let third_sg_past = matches!(prev.as_str(), "he" | "she" | "it" | "who");
             let has_past_marker = !matches!(
                 prev.as_str(),
-                "will" | "would" | "can" | "could" | "shall" | "should" | "may" | "might"
-                    | "must" | "to" | "don't" | "doesn't" | "didn't" | "won't" | "can't"
+                "will"
+                    | "would"
+                    | "can"
+                    | "could"
+                    | "shall"
+                    | "should"
+                    | "may"
+                    | "might"
+                    | "must"
+                    | "to"
+                    | "don't"
+                    | "doesn't"
+                    | "didn't"
+                    | "won't"
+                    | "can't"
             ) && words.iter().any(|tok| {
                 let cw = tok
                     .to_ascii_lowercase()
@@ -1176,18 +2056,73 @@ fn resolve_contextual_heteronym(
         "live" => {
             let adj_prev = matches!(
                 prev.as_str(),
-                "a" | "the" | "this" | "that" | "is" | "are" | "was" | "were" | "be" | "been"
-                    | "go" | "goes" | "went" | "going" | "stay" | "watch" | "watching" | "play"
-                    | "playing" | "stream" | "streaming" | "broadcast" | "perform" | "performing"
-                    | "on" | "very" | "real" | "our" | "my" | "your" | "their" | "its"
+                "a" | "the"
+                    | "this"
+                    | "that"
+                    | "is"
+                    | "are"
+                    | "was"
+                    | "were"
+                    | "be"
+                    | "been"
+                    | "go"
+                    | "goes"
+                    | "went"
+                    | "going"
+                    | "stay"
+                    | "watch"
+                    | "watching"
+                    | "play"
+                    | "playing"
+                    | "stream"
+                    | "streaming"
+                    | "broadcast"
+                    | "perform"
+                    | "performing"
+                    | "on"
+                    | "very"
+                    | "real"
+                    | "our"
+                    | "my"
+                    | "your"
+                    | "their"
+                    | "its"
             );
             let adj_next = matches!(
                 next.as_str(),
-                "music" | "show" | "shows" | "concert" | "concerts" | "stream" | "streaming"
-                    | "broadcast" | "tv" | "television" | "event" | "events" | "performance"
-                    | "audience" | "action" | "wire" | "ammo" | "demo" | "feed" | "video"
-                    | "audio" | "radio" | "stage" | "band" | "chat" | "session" | "coverage"
-                    | "data" | "update" | "updates" | "coding" | "recording" | "version"
+                "music"
+                    | "show"
+                    | "shows"
+                    | "concert"
+                    | "concerts"
+                    | "stream"
+                    | "streaming"
+                    | "broadcast"
+                    | "tv"
+                    | "television"
+                    | "event"
+                    | "events"
+                    | "performance"
+                    | "audience"
+                    | "action"
+                    | "wire"
+                    | "ammo"
+                    | "demo"
+                    | "feed"
+                    | "video"
+                    | "audio"
+                    | "radio"
+                    | "stage"
+                    | "band"
+                    | "chat"
+                    | "session"
+                    | "coverage"
+                    | "data"
+                    | "update"
+                    | "updates"
+                    | "coding"
+                    | "recording"
+                    | "version"
             );
             if !is_verb_ctx && (adj_prev || adj_next) {
                 Some("L AY1 V")
@@ -1199,11 +2134,38 @@ fn resolve_contextual_heteronym(
             let metal_ctx = |w: &str| {
                 matches!(
                     w,
-                    "heavy" | "toxic" | "poison" | "poisoning" | "pipe" | "pipes" | "paint"
-                        | "pencil" | "pencils" | "bullet" | "bullets" | "weight" | "weights"
-                        | "shield" | "shielding" | "acid" | "battery" | "batteries" | "solder"
-                        | "metal" | "iron" | "copper" | "zinc" | "gold" | "silver" | "tin"
-                        | "free" | "based" | "lined" | "made" | "of" | "like"
+                    "heavy"
+                        | "toxic"
+                        | "poison"
+                        | "poisoning"
+                        | "pipe"
+                        | "pipes"
+                        | "paint"
+                        | "pencil"
+                        | "pencils"
+                        | "bullet"
+                        | "bullets"
+                        | "weight"
+                        | "weights"
+                        | "shield"
+                        | "shielding"
+                        | "acid"
+                        | "battery"
+                        | "batteries"
+                        | "solder"
+                        | "metal"
+                        | "iron"
+                        | "copper"
+                        | "zinc"
+                        | "gold"
+                        | "silver"
+                        | "tin"
+                        | "free"
+                        | "based"
+                        | "lined"
+                        | "made"
+                        | "of"
+                        | "like"
                 )
             };
             if !is_verb_ctx && (metal_ctx(&prev) || metal_ctx(&next)) {
@@ -1213,7 +2175,8 @@ fn resolve_contextual_heteronym(
             }
         }
         "wind" => {
-            if is_verb_ctx || matches!(next.as_str(), "up" | "down" | "around" | "through" | "back") {
+            if is_verb_ctx || matches!(next.as_str(), "up" | "down" | "around" | "through" | "back")
+            {
                 Some("W AY1 N D")
             } else {
                 Some("W IH1 N D")
@@ -1230,12 +2193,50 @@ fn resolve_contextual_heteronym(
         "use" => {
             let noun_prev = matches!(
                 prev.as_str(),
-                "a" | "the" | "this" | "that" | "no" | "any" | "some" | "good" | "great"
-                    | "best" | "full" | "wide" | "daily" | "common" | "heavy" | "fair" | "free"
-                    | "safe" | "proper" | "public" | "personal" | "commercial" | "internal"
-                    | "external" | "practical" | "regular" | "single" | "multi" | "in" | "of"
-                    | "for" | "out" | "make" | "makes" | "made" | "making" | "put" | "its"
-                    | "my" | "your" | "his" | "her" | "our" | "their" | "what"
+                "a" | "the"
+                    | "this"
+                    | "that"
+                    | "no"
+                    | "any"
+                    | "some"
+                    | "good"
+                    | "great"
+                    | "best"
+                    | "full"
+                    | "wide"
+                    | "daily"
+                    | "common"
+                    | "heavy"
+                    | "fair"
+                    | "free"
+                    | "safe"
+                    | "proper"
+                    | "public"
+                    | "personal"
+                    | "commercial"
+                    | "internal"
+                    | "external"
+                    | "practical"
+                    | "regular"
+                    | "single"
+                    | "multi"
+                    | "in"
+                    | "of"
+                    | "for"
+                    | "out"
+                    | "make"
+                    | "makes"
+                    | "made"
+                    | "making"
+                    | "put"
+                    | "its"
+                    | "my"
+                    | "your"
+                    | "his"
+                    | "her"
+                    | "our"
+                    | "their"
+                    | "what"
             );
             if !is_verb_ctx && noun_prev {
                 Some("Y UW1 S")
@@ -1248,7 +2249,14 @@ fn resolve_contextual_heteronym(
                 || (w_idx == 0 && is_object_np_starter(&next))
                 || matches!(
                     next.as_str(),
-                    "up" | "down" | "apart" | "off" | "out" | "open" | "through" | "away" | "it"
+                    "up" | "down"
+                        | "apart"
+                        | "off"
+                        | "out"
+                        | "open"
+                        | "through"
+                        | "away"
+                        | "it"
                         | "them"
                 )
             {
@@ -1261,8 +2269,21 @@ fn resolve_contextual_heteronym(
             let bow_ow_ctx = |w: &str| {
                 matches!(
                     w,
-                    "arrow" | "arrows" | "tie" | "ties" | "ribbon" | "violin" | "cello" | "string"
-                        | "strings" | "rain" | "hair" | "red" | "blue" | "pretty" | "nice"
+                    "arrow"
+                        | "arrows"
+                        | "tie"
+                        | "ties"
+                        | "ribbon"
+                        | "violin"
+                        | "cello"
+                        | "string"
+                        | "strings"
+                        | "rain"
+                        | "hair"
+                        | "red"
+                        | "blue"
+                        | "pretty"
+                        | "nice"
                 )
             };
             let next2 = clean_lower_word_at(words, (w_idx as isize) + 2);
@@ -1282,9 +2303,24 @@ fn resolve_contextual_heteronym(
             );
             let tiny_next = matches!(
                 next.as_str(),
-                "detail" | "details" | "amount" | "amounts" | "difference" | "differences"
-                    | "change" | "changes" | "fraction" | "trace" | "traces" | "particle"
-                    | "particles" | "quantity" | "quantities" | "scale" | "error" | "errors"
+                "detail"
+                    | "details"
+                    | "amount"
+                    | "amounts"
+                    | "difference"
+                    | "differences"
+                    | "change"
+                    | "changes"
+                    | "fraction"
+                    | "trace"
+                    | "traces"
+                    | "particle"
+                    | "particles"
+                    | "quantity"
+                    | "quantities"
+                    | "scale"
+                    | "error"
+                    | "errors"
             );
             if tiny_prev || tiny_next {
                 Some("M AY0 N UW1 T")
@@ -1300,8 +2336,10 @@ fn resolve_contextual_heteronym(
             }
         }
         "excuse" => {
-            let imperative_verb =
-                matches!(next.as_str(), "me" | "us" | "him" | "her" | "them" | "my" | "our");
+            let imperative_verb = matches!(
+                next.as_str(),
+                "me" | "us" | "him" | "her" | "them" | "my" | "our"
+            );
             if is_verb_ctx || imperative_verb {
                 Some("IH0 K S K Y UW1 Z")
             } else {
@@ -1311,10 +2349,37 @@ fn resolve_contextual_heteronym(
         "content" => {
             let adj_prev = matches!(
                 prev.as_str(),
-                "am" | "is" | "are" | "was" | "were" | "be" | "been" | "being" | "feel" | "feels"
-                    | "felt" | "seem" | "seems" | "seemed" | "look" | "looks" | "looked"
-                    | "remain" | "stay" | "very" | "quite" | "perfectly" | "completely" | "truly"
-                    | "so" | "not" | "i'm" | "he's" | "she's" | "we're" | "they're" | "you're"
+                "am" | "is"
+                    | "are"
+                    | "was"
+                    | "were"
+                    | "be"
+                    | "been"
+                    | "being"
+                    | "feel"
+                    | "feels"
+                    | "felt"
+                    | "seem"
+                    | "seems"
+                    | "seemed"
+                    | "look"
+                    | "looks"
+                    | "looked"
+                    | "remain"
+                    | "stay"
+                    | "very"
+                    | "quite"
+                    | "perfectly"
+                    | "completely"
+                    | "truly"
+                    | "so"
+                    | "not"
+                    | "i'm"
+                    | "he's"
+                    | "she's"
+                    | "we're"
+                    | "they're"
+                    | "you're"
             );
             if adj_prev || matches!(next.as_str(), "with" | "to") {
                 Some("K AX0 N T EH1 N T")
@@ -1355,30 +2420,120 @@ fn resolve_contextual_heteronym(
     }
 }
 
-fn is_that_demonstrative(words: &[String], w_idx: usize, prev_clean: &str, next_clean: &str) -> bool {
+fn is_that_demonstrative(
+    words: &[String],
+    w_idx: usize,
+    prev_clean: &str,
+    next_clean: &str,
+) -> bool {
     if w_idx == 0 {
         return true;
     }
     if matches!(
         prev_clean,
-        "in" | "on" | "at" | "for" | "with" | "about" | "from" | "of" | "by" | "to" | "like"
-            | "after" | "before" | "during" | "without" | "beyond" | "than" | "as"
+        "in" | "on"
+            | "at"
+            | "for"
+            | "with"
+            | "about"
+            | "from"
+            | "of"
+            | "by"
+            | "to"
+            | "like"
+            | "after"
+            | "before"
+            | "during"
+            | "without"
+            | "beyond"
+            | "than"
+            | "as"
     ) {
         return true;
     }
     if matches!(
         next_clean,
-        "one" | "is" | "was" | "will" | "would" | "can" | "could" | "should" | "way" | "kind"
-            | "time" | "day" | "thing" | "place" | "person" | "man" | "woman" | "book" | "car"
-            | "house" | "idea" | "case" | "point" | "part" | "word" | "much" | "many" | "long"
-            | "far" | "fast" | "good" | "bad" | "big" | "small" | "great" | "easy" | "hard"
+        "one"
+            | "is"
+            | "was"
+            | "will"
+            | "would"
+            | "can"
+            | "could"
+            | "should"
+            | "way"
+            | "kind"
+            | "time"
+            | "day"
+            | "thing"
+            | "place"
+            | "person"
+            | "man"
+            | "woman"
+            | "book"
+            | "car"
+            | "house"
+            | "idea"
+            | "case"
+            | "point"
+            | "part"
+            | "word"
+            | "much"
+            | "many"
+            | "long"
+            | "far"
+            | "fast"
+            | "good"
+            | "bad"
+            | "big"
+            | "small"
+            | "great"
+            | "easy"
+            | "hard"
     ) && !matches!(
         prev_clean,
-        "know" | "knows" | "knew" | "think" | "thinks" | "thought" | "say" | "says" | "said"
-            | "believe" | "believes" | "hope" | "hopes" | "feel" | "feels" | "felt" | "see"
-            | "saw" | "hear" | "heard" | "tell" | "told" | "sure" | "glad" | "true" | "so"
-            | "fact" | "reason" | "claim" | "means" | "mean" | "meant" | "show" | "shows"
-            | "showed" | "prove" | "proves" | "note" | "found" | "find" | "notice" | "noticed"
+        "know"
+            | "knows"
+            | "knew"
+            | "think"
+            | "thinks"
+            | "thought"
+            | "say"
+            | "says"
+            | "said"
+            | "believe"
+            | "believes"
+            | "hope"
+            | "hopes"
+            | "feel"
+            | "feels"
+            | "felt"
+            | "see"
+            | "saw"
+            | "hear"
+            | "heard"
+            | "tell"
+            | "told"
+            | "sure"
+            | "glad"
+            | "true"
+            | "so"
+            | "fact"
+            | "reason"
+            | "claim"
+            | "means"
+            | "mean"
+            | "meant"
+            | "show"
+            | "shows"
+            | "showed"
+            | "prove"
+            | "proves"
+            | "note"
+            | "found"
+            | "find"
+            | "notice"
+            | "noticed"
     ) {
         return true;
     }
@@ -1426,8 +2581,7 @@ fn is_modal_or_aux_trigger(w: &str) -> bool {
 fn is_prepositional_to_preceder(w: &str) -> bool {
     matches!(
         w,
-        "go"
-            | "goes"
+        "go" | "goes"
             | "went"
             | "gone"
             | "going"
@@ -1532,8 +2686,7 @@ fn is_long_clause_predicate_break(w: &str) -> bool {
 fn is_non_verbal_preceding_word(w: &str) -> bool {
     matches!(
         w,
-        "to"
-            | "for"
+        "to" | "for"
             | "with"
             | "from"
             | "of"
@@ -1651,8 +2804,7 @@ fn preprocess_inline_english_symbols(piece: &str) -> String {
         let has_leading_minus = at_token_start
             && matches!(chars4[i], '-' | '\u{2212}')
             && i + 1 < chars4.len()
-            && (chars4[i + 1].is_ascii_digit()
-                || matches!(chars4[i + 1], '$' | '€' | '£' | '¥'));
+            && (chars4[i + 1].is_ascii_digit() || matches!(chars4[i + 1], '$' | '€' | '£' | '¥'));
         if has_leading_minus {
             s4.push_str("minus ");
             i += 1;
@@ -1669,7 +2821,10 @@ fn preprocess_inline_english_symbols(piece: &str) -> String {
             while j < chars4.len() && (chars4[j].is_ascii_digit() || chars4[j] == ',') {
                 j += 1;
             }
-            let int_str: String = chars4[i + 1..j].iter().filter(|c| c.is_ascii_digit()).collect();
+            let int_str: String = chars4[i + 1..j]
+                .iter()
+                .filter(|c| c.is_ascii_digit())
+                .collect();
             let mut frac_str = String::new();
             if j + 1 < chars4.len() && chars4[j] == '.' && chars4[j + 1].is_ascii_digit() {
                 let f_start = j + 1;
@@ -1712,7 +2867,11 @@ fn preprocess_inline_english_symbols(piece: &str) -> String {
                     s4.push_str(&format!("{fmt_int} {unit} and {cents_val} {c_unit}"));
                 }
             } else {
-                let unit = if int_val == 1 && frac_str.is_empty() { sg } else { pl };
+                let unit = if int_val == 1 && frac_str.is_empty() {
+                    sg
+                } else {
+                    pl
+                };
                 s4.push_str(&format!("{int_str}.{frac_str} {unit}"));
             }
             i = j;
@@ -1861,8 +3020,21 @@ fn is_verb_heteronym_context(words: &[String], w_idx: usize) -> bool {
                 || next_w.is_empty()
                 || matches!(
                     next_w.as_str(),
-                    "in" | "on" | "at" | "up" | "down" | "out" | "off" | "with" | "from" | "here"
-                        | "there" | "now" | "well" | "better" | "together" | "alone"
+                    "in" | "on"
+                        | "at"
+                        | "up"
+                        | "down"
+                        | "out"
+                        | "off"
+                        | "with"
+                        | "from"
+                        | "here"
+                        | "there"
+                        | "now"
+                        | "well"
+                        | "better"
+                        | "together"
+                        | "alone"
                 ))
         {
             return true;

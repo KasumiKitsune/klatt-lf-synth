@@ -55,13 +55,21 @@ fn mix_fractional_delayed(
         for k in 0..max_k {
             let x0 = if k < src.len() {
                 let v = src[k] as f64;
-                if v.is_finite() { v } else { 0.0 }
+                if v.is_finite() {
+                    v
+                } else {
+                    0.0
+                }
             } else {
                 0.0
             };
             let x_prev = if k > 0 && (k - 1) < src.len() {
                 let v = src[k - 1] as f64;
-                if v.is_finite() { v } else { 0.0 }
+                if v.is_finite() {
+                    v
+                } else {
+                    0.0
+                }
             } else {
                 0.0
             };
@@ -369,7 +377,11 @@ pub fn sing_auto_double_track(
         // Opposite-sign detuning with subtle asymmetry so beats don't phase-lock
         let detune_sign = if i % 2 == 0 { -1.0 } else { 1.0 };
         let detune_mag = if copies <= 2 {
-            if i == 0 { 0.88 } else { 1.0 }
+            if i == 0 {
+                0.88
+            } else {
+                1.0
+            }
         } else {
             0.55 + 0.45 * t.abs()
         };
@@ -453,7 +465,11 @@ mod tests {
             db += xb * xb;
         }
         let denom = (da * db).sqrt();
-        if denom <= 1e-12 { 0.0 } else { num / denom }
+        if denom <= 1e-12 {
+            0.0
+        } else {
+            num / denom
+        }
     }
 
     #[test]
@@ -481,7 +497,10 @@ mod tests {
             rms_r < 1e-6,
             "expected silent right channel for pan=-1.0, got {rms_r}"
         );
-        assert_eq!(res_left.interleaved_stereo.len(), res_left.pcm_left.len() * 2);
+        assert_eq!(
+            res_left.interleaved_stereo.len(),
+            res_left.pcm_left.len() * 2
+        );
         assert_eq!(res_left.stems.as_ref().map(|s| s.len()), Some(1));
 
         // Verify interleaved layout matches pcm_left / pcm_right
@@ -523,22 +542,14 @@ mod tests {
         assert_eq!(r1.interleaved_stereo, r2.interleaved_stereo);
 
         // Zero NaN/Inf and zero clipping (<= 0.96)
-        let peak_l = r1
-            .pcm_left
-            .iter()
-            .copied()
-            .fold(0.0_f32, |acc, x| {
-                assert!(x.is_finite(), "NaN/Inf in pcm_left");
-                acc.max(x.abs())
-            });
-        let peak_r = r1
-            .pcm_right
-            .iter()
-            .copied()
-            .fold(0.0_f32, |acc, x| {
-                assert!(x.is_finite(), "NaN/Inf in pcm_right");
-                acc.max(x.abs())
-            });
+        let peak_l = r1.pcm_left.iter().copied().fold(0.0_f32, |acc, x| {
+            assert!(x.is_finite(), "NaN/Inf in pcm_left");
+            acc.max(x.abs())
+        });
+        let peak_r = r1.pcm_right.iter().copied().fold(0.0_f32, |acc, x| {
+            assert!(x.is_finite(), "NaN/Inf in pcm_right");
+            acc.max(x.abs())
+        });
         assert!(peak_l > 0.01 && peak_l <= 0.965, "peak_l={peak_l}");
         assert!(peak_r > 0.01 && peak_r <= 0.965, "peak_r={peak_r}");
 
@@ -599,7 +610,7 @@ mod tests {
                 acc.max(x.abs())
             });
         assert!(
-            peak <= 0.941 && peak >= 0.90,
+            (0.90..=0.941).contains(&peak),
             "expected peak normalized cleanly to ~0.94, got {peak}"
         );
     }

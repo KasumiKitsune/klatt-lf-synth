@@ -1915,7 +1915,7 @@ pub fn to_nfd(input: &str) -> String {
     let mut buf: Vec<char> = Vec::with_capacity(input.len() + 8);
     for ch in input.chars() {
         let cp = ch as u32;
-        if cp >= 0xAC00 && cp <= 0xD7A3 {
+        if (0xAC00..=0xD7A3).contains(&cp) {
             // Hangul algorithmic canonical decomposition
             let s_index = cp - 0xAC00;
             let l = 0x1100 + s_index / 588;

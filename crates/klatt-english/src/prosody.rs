@@ -55,8 +55,7 @@ fn is_weak_bridge_preposition(w: &str) -> bool {
 fn is_weak_function_word(w: &str) -> bool {
     matches!(
         w,
-        "a"
-            | "an"
+        "a" | "an"
             | "the"
             | "to"
             | "of"
@@ -107,7 +106,10 @@ pub fn annotate_english_prosody(tokens: &mut [ParsedEnglishToken]) {
     for (idx, tk) in tokens.iter().enumerate() {
         if tk.is_pause() {
             if !cur.is_empty() {
-                phrases.push((std::mem::take(&mut cur), Some(tk.duration_sec.unwrap_or(0.25))));
+                phrases.push((
+                    std::mem::take(&mut cur),
+                    Some(tk.duration_sec.unwrap_or(0.25)),
+                ));
             }
         } else {
             cur.push(idx);
@@ -187,25 +189,27 @@ pub fn annotate_english_prosody(tokens: &mut [ParsedEnglishToken]) {
                 accent_rank
             };
 
-            let (valley_count, valley_idx) = if i > first_accent_idx && i < nuclear_idx && stress_i != 1 {
-                let prev_acc = accent_indices
-                    .get(cur_accent_cursor)
-                    .copied()
-                    .unwrap_or(first_accent_idx);
-                let next_acc = accent_indices
-                    .get((cur_accent_cursor + 1).min(accent_indices.len().saturating_sub(1)))
-                    .copied()
-                    .unwrap_or(nuclear_idx);
-                let vc = next_acc.saturating_sub(prev_acc + 1).max(1);
-                let vi = i.saturating_sub(prev_acc + 1);
-                (vc, vi)
-            } else {
-                (0, 0)
-            };
+            let (valley_count, valley_idx) =
+                if i > first_accent_idx && i < nuclear_idx && stress_i != 1 {
+                    let prev_acc = accent_indices
+                        .get(cur_accent_cursor)
+                        .copied()
+                        .unwrap_or(first_accent_idx);
+                    let next_acc = accent_indices
+                        .get((cur_accent_cursor + 1).min(accent_indices.len().saturating_sub(1)))
+                        .copied()
+                        .unwrap_or(nuclear_idx);
+                    let vc = next_acc.saturating_sub(prev_acc + 1).max(1);
+                    let vi = i.saturating_sub(prev_acc + 1);
+                    (vc, vi)
+                } else {
+                    (0, 0)
+                };
 
             let clean_w = &clean_words[i];
             let w_idx = word_idx_by_syl[i];
-            let is_medial_word = phrase_word_count >= 4 && w_idx > 0 && w_idx + 1 < phrase_word_count;
+            let is_medial_word =
+                phrase_word_count >= 4 && w_idx > 0 && w_idx + 1 < phrase_word_count;
             let has_content_stress_before = is_medial_word
                 && (0..i).any(|prev| {
                     tokens[grp_indices[prev]].stress == 1
@@ -246,7 +250,11 @@ pub fn annotate_english_prosody(tokens: &mut [ParsedEnglishToken]) {
             s.clause_is_wh = clause_is_wh;
             s.has_post_nuclear_tail = has_post_nuclear_tail;
             s.post_nuclear_count = post_nuclear_count;
-            s.post_nuclear_idx = if i > nuclear_idx { i - nuclear_idx - 1 } else { 0 };
+            s.post_nuclear_idx = if i > nuclear_idx {
+                i - nuclear_idx - 1
+            } else {
+                0
+            };
             s.anacrusis_count = first_accent_idx;
             s.anacrusis_idx = if i < first_accent_idx { i } else { 0 };
             s.valley_count = valley_count;
@@ -349,7 +357,13 @@ pub fn eval_english_pitch_contour(
             tilt_db = smooth_cosine_interp(-0.80, -2.10, global_tail_u);
         } else if syl.stress == 1 {
             let head_base = (1.55 - 0.28 * (accent_rank as f64)).max(0.90);
-            st = eval_skewed_arch(cu, head_base - 0.45, head_base + 0.45, head_base - 0.50, 0.38);
+            st = eval_skewed_arch(
+                cu,
+                head_base - 0.45,
+                head_base + 0.45,
+                head_base - 0.50,
+                0.38,
+            );
             rd_mod = -0.02;
             tilt_db = eval_skewed_arch(cu, -1.85, -2.28, -1.75, 0.38);
         } else if accent_rank == 0 {
@@ -401,7 +415,8 @@ pub fn eval_english_pitch_contour(
                 let dip_u = if has_voiceless_coda { 0.48 } else { 0.56 };
                 let lift_end_u = if has_voiceless_coda { 0.78 } else { 0.92 };
                 if cu <= peak_u {
-                    st = smooth_cosine_interp(nuclear_base - 0.42, nuclear_base + 0.38, cu / peak_u);
+                    st =
+                        smooth_cosine_interp(nuclear_base - 0.42, nuclear_base + 0.38, cu / peak_u);
                     tilt_db = smooth_cosine_interp(-1.85, -2.35, cu / peak_u);
                 } else if cu <= dip_u {
                     st = smooth_cosine_interp(
@@ -531,7 +546,13 @@ pub fn eval_english_pitch_contour(
         } else {
             1.36 + 0.68 * 0.74_f64.powi(accent_rank as i32)
         };
-        st = eval_skewed_arch(cu, head_base - 0.58, head_base + 0.60, head_base - 0.48, 0.38);
+        st = eval_skewed_arch(
+            cu,
+            head_base - 0.58,
+            head_base + 0.60,
+            head_base - 0.48,
+            0.38,
+        );
         rd_mod = if is_initial_wh_focus { -0.04 } else { -0.02 };
         let peak_tilt = if is_initial_wh_focus {
             -2.68
@@ -543,7 +564,13 @@ pub fn eval_english_pitch_contour(
         tilt_db = eval_skewed_arch(cu, peak_tilt + 0.28, peak_tilt, peak_tilt + 0.34, 0.38);
     } else if syl.is_medial_weak_prep && syl.stress >= 1 {
         let bridge_base = (0.36 - 0.12 * (accent_rank as f64)).max(-0.18);
-        st = eval_skewed_arch(cu, bridge_base - 0.16, bridge_base + 0.14, bridge_base - 0.22, 0.36);
+        st = eval_skewed_arch(
+            cu,
+            bridge_base - 0.16,
+            bridge_base + 0.14,
+            bridge_base - 0.22,
+            0.36,
+        );
         rd_mod = 0.015;
         tilt_db = smooth_cosine_interp(1.55, 2.15, cu);
     } else if syl.stress == 2 {
@@ -610,10 +637,7 @@ pub fn eval_english_pitch_contour(
     }
 }
 
-pub fn eval_english_subglottal_arch(
-    syl: &ParsedEnglishToken,
-    u: f64,
-) -> EnglishSubglottalSample {
+pub fn eval_english_subglottal_arch(syl: &ParsedEnglishToken, u: f64) -> EnglishSubglottalSample {
     if !syl.has_prosody_meta || syl.phrase_word_count < 4 {
         return EnglishSubglottalSample {
             gain_mul: 1.0,
@@ -662,12 +686,15 @@ pub fn eval_english_subglottal_arch(
 
     let gain_mul = (breath_arch * role_gain).clamp(0.74, 1.10);
     let effort_db = 20.0 * gain_mul.max(0.65).log10();
-    let tail_exhale =
-        if !syl.clause_is_yes_no && !syl.suppress_final_boundary && syl.is_major_boundary && u_phr > 0.70 {
-            smooth_cosine_interp(0.0, 1.0, (u_phr - 0.70) / 0.30)
-        } else {
-            0.0
-        };
+    let tail_exhale = if !syl.clause_is_yes_no
+        && !syl.suppress_final_boundary
+        && syl.is_major_boundary
+        && u_phr > 0.70
+    {
+        smooth_cosine_interp(0.0, 1.0, (u_phr - 0.70) / 0.30)
+    } else {
+        0.0
+    };
 
     let tilt_delta_db =
         (-0.48 * effort_db + 0.92 * tail_exhale + role_tilt_bias).clamp(-0.65, 1.75);

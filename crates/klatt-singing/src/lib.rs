@@ -63,6 +63,10 @@ pub use japanese_lyrics::{
     resolve_score_note_languages, JapaneseLyricMoraPreview, JapaneseSingingNoteKind,
     ResolvedJapaneseSingingNote,
 };
+pub use klatt_types::{
+    encode_wav_stereo, singing_ground_truth_to_ass, singing_ground_truth_to_lrc, AssExportOptions,
+    LrcExportOptions, SingingGroundTruth, SingingNoteGroundTruth,
+};
 pub use mandarin_singing::{
     compute_erhua_singing_split, decompose_mandarin_singing_syllable,
     resolve_mandarin_singing_lyrics, ErhuaSingingDurationSplit, MandarinNoteKind,
@@ -92,10 +96,6 @@ pub use types::{
     SingingPresetCategory, SingingPresetGroup, SingingPresetItem, SingingScoreInput, SingingStyle,
     StereoSingResult, TempoCurve, TempoEvent, VibratoConfig, VibratoConfigPatch, VibratoOverride,
     VocalAutomation, VocalScore,
-};
-pub use klatt_types::{
-    encode_wav_stereo, singing_ground_truth_to_ass, singing_ground_truth_to_lrc, AssExportOptions,
-    LrcExportOptions, SingingGroundTruth, SingingNoteGroundTruth,
 };
 
 /// Default maximum singing synthesis duration in seconds (automatically extended up to 900s

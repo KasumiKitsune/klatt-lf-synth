@@ -2,8 +2,9 @@ use crate::acoustic_tables::{
     blend_formants, clamp_f64, clamp_or, consonant_spec_by_gender, vowel_formant_by_gender,
 };
 use crate::parser::{
-    classify_mandarin_prosodic_syntax, decompose_final_with_context, get_vowel_phone_ipa_for_syllable,
-    parse_pinyin_sequence, parse_tokens_from_resolution, select_initial_code,
+    classify_mandarin_prosodic_syntax, decompose_final_with_context,
+    get_vowel_phone_ipa_for_syllable, parse_pinyin_sequence, parse_tokens_from_resolution,
+    select_initial_code,
 };
 use crate::tone_contour::{
     apply_tone_sandhi_with_context, eval_tone_contour, FLAG_COMMA_CONT, FLAG_IN_QUESTION,
@@ -115,11 +116,7 @@ fn is_tone_drill_downstep(raw_downstep: Option<i32>) -> bool {
     has_packed_flag(raw_downstep, FLAG_TONE_DRILL)
 }
 
-pub fn eval_mandarin_subglottal_arch(
-    u_phrase: f64,
-    in_question: bool,
-    is_comma_cont: bool,
-) -> f64 {
+pub fn eval_mandarin_subglottal_arch(u_phrase: f64, in_question: bool, is_comma_cont: bool) -> f64 {
     let u = clamp_f64(u_phrase, 0.0, 1.0);
     let peak_u = 0.30;
     let start_val = 0.94;
@@ -152,7 +149,7 @@ fn eval_mandarin_syllable_base_av(
     let foot_role = tok.foot_role.as_deref().unwrap_or("");
 
     if eff_tone == 5 {
-        if syn_info.map_or(false, |s| s.is_final_modal_particle) && phrase_len <= 5 {
+        if syn_info.is_some_and(|s| s.is_final_modal_particle) && phrase_len <= 5 {
             return 0.64;
         }
         return if is_phrase_final { 0.66 } else { 0.70 };
@@ -168,7 +165,7 @@ fn eval_mandarin_syllable_base_av(
             0.88
         };
     }
-    if syn_info.map_or(false, |s| s.is_light_bridge_func) {
+    if syn_info.is_some_and(|s| s.is_light_bridge_func) {
         return 0.53;
     }
     if foot_role == "weak_ini" || is_weak_func_downstep(tok.downstep_level) {
@@ -177,7 +174,7 @@ fn eval_mandarin_syllable_base_av(
     if foot_role == "foot_mono" {
         return 0.81;
     }
-    if syn_info.map_or(false, |s| s.is_verb_bridge_before_boundary) && eff_tone != 1 {
+    if syn_info.is_some_and(|s| s.is_verb_bridge_before_boundary) && eff_tone != 1 {
         return 0.79;
     }
     if syn_info.map_or(0, |s| s.sense_boundary_strength) >= 1 {
@@ -235,16 +232,12 @@ fn compute_mandarin_vowel_tilt_db(
     effort_tilt_offset_db: f64,
 ) -> f64 {
     let eff_tone = if surface_tone == 40 { 4 } else { surface_tone };
-    let is_prominent = matches!(foot_role, Some("foot_ini" | "mono"))
-        || (!is_connected_phrase && eff_tone != 5);
+    let is_prominent =
+        matches!(foot_role, Some("foot_ini" | "mono")) || (!is_connected_phrase && eff_tone != 5);
 
     if eff_tone == 5 {
         if in_question && st > 1.0 {
-            return clamp_f64(
-                1.8 - 0.5 * clamp_f64((st - 1.0) / 2.0, 0.0, 1.0),
-                0.8,
-                2.2,
-            );
+            return clamp_f64(1.8 - 0.5 * clamp_f64((st - 1.0) / 2.0, 0.0, 1.0), 0.8, 2.2);
         }
         let base_soft = 3.25
             + 1.35 * u_rhyme
@@ -413,8 +406,8 @@ fn compile_from_parsed_tokens(
             0.0
         }
     });
-    let ctx_is_clause_initial = prosody_ctx.map_or(true, |c| c.is_clause_initial);
-    let ctx_is_clause_final = prosody_ctx.map_or(true, |c| c.is_clause_final);
+    let ctx_is_clause_initial = prosody_ctx.is_none_or(|c| c.is_clause_initial);
+    let ctx_is_clause_final = prosody_ctx.is_none_or(|c| c.is_clause_final);
 
     apply_tone_sandhi_with_context(&mut tokens, tone_sandhi, lexical_neutral_tone, prosody_ctx);
     let syntax_prosody_vec = classify_mandarin_prosodic_syntax(&tokens);
@@ -481,8 +474,8 @@ fn compile_from_parsed_tokens(
         )
     };
 
-    let glottal_fallback = consonant_spec_by_gender(gender, "glottal")
-        .expect("glottal spec must exist");
+    let glottal_fallback =
+        consonant_spec_by_gender(gender, "glottal").expect("glottal spec must exist");
 
     let mut push_knot = |raw_t: f64, props: KnotProps| {
         let f = props.formants;
@@ -556,77 +549,76 @@ fn compile_from_parsed_tokens(
     let mut prev_final = String::new();
     let mut prev_formants: FormantTuple;
 
-    let resolve_syllable_silent_prep = |syl_idx: usize,
-                                        ref_prev_tone: i32|
-     -> (f64, f64, f64, FormantTuple) {
-        let syl_tok = &tokens[syl_idx];
-        let s_ini = syl_tok.initial.as_deref().unwrap_or("");
-        let s_fin = syl_tok.final_str.as_deref().unwrap_or("a");
-        let s_surf_tone = syl_tok.surface_tone.or(syl_tok.tone).unwrap_or(5);
-        let s_tc = eval_tone_contour(
-            s_surf_tone,
-            0.0,
-            ref_prev_tone,
-            syl_tok.phrase_pos.unwrap_or(0.0),
-            syl_tok.downstep_level.unwrap_or(0) as f64,
-            syl_tok.is_phrase_final.unwrap_or(false),
-            None,
-            syl_tok.phrase_len.unwrap_or(1),
-        );
-        let s_f0 = f0_from_st(s_tc.st);
-        let s_ini_code = select_initial_code(s_ini, s_fin);
-        let s_spec = consonant_spec_by_gender(gender, s_ini_code).unwrap_or(glottal_fallback);
-        let s_decomp = decompose_final_with_context(s_ini, s_fin, s_surf_tone);
-        let s_first_v_form = get_vowel_formants(s_decomp.segments[0].v, true);
-        let s_raw_locus = s_spec.locus.map_or(s_first_v_form, scale_locus_tuple);
-        let s_is_velar = s_ini_code == "g" || s_ini_code == "k";
-        let s_formants = if s_is_velar {
-            [
-                s_raw_locus[0],
-                0.58 * s_raw_locus[1] + 0.42 * s_first_v_form[1],
-                0.82 * s_raw_locus[2] + 0.18 * s_first_v_form[2],
-                s_raw_locus[3],
-            ]
-        } else {
-            s_raw_locus
-        };
-        let s_syn_info = syntax_prosody_vec[syl_idx].as_ref();
-        let s_phr_len = syl_tok.phrase_len.unwrap_or(1);
-        let s_is_conn = s_phr_len >= 3 && !is_tone_drill_downstep(syl_tok.downstep_level);
-        let s_in_q = is_interrogative_downstep(syl_tok.downstep_level);
-        let s_is_comma = is_comma_cont_downstep(syl_tok.downstep_level);
-        let mut s_effort_tilt = 0.0;
-        if s_is_conn && s_surf_tone != 5 {
-            let s_u0 = if s_phr_len > 1 {
-                (s_syn_info.map_or(0, |s| s.syl_idx_in_phrase) as f64) / (s_phr_len as f64)
-            } else {
-                0.0
-            };
-            let s_arch0 = eval_mandarin_subglottal_arch(s_u0, s_in_q, s_is_comma);
-            let s_av0 = clamp_f64(
-                eval_mandarin_syllable_base_av(syl_tok, s_syn_info) * s_arch0,
-                0.68,
-                1.04,
+    let resolve_syllable_silent_prep =
+        |syl_idx: usize, ref_prev_tone: i32| -> (f64, f64, f64, FormantTuple) {
+            let syl_tok = &tokens[syl_idx];
+            let s_ini = syl_tok.initial.as_deref().unwrap_or("");
+            let s_fin = syl_tok.final_str.as_deref().unwrap_or("a");
+            let s_surf_tone = syl_tok.surface_tone.or(syl_tok.tone).unwrap_or(5);
+            let s_tc = eval_tone_contour(
+                s_surf_tone,
+                0.0,
+                ref_prev_tone,
+                syl_tok.phrase_pos.unwrap_or(0.0),
+                syl_tok.downstep_level.unwrap_or(0) as f64,
+                syl_tok.is_phrase_final.unwrap_or(false),
+                None,
+                syl_tok.phrase_len.unwrap_or(1),
             );
-            let s_effort_db = 20.0 * (s_av0 / 0.90).max(0.55).log10();
-            s_effort_tilt = clamp_f64(-0.68 * s_effort_db, -0.85, 1.45);
-        }
-        let has_next_in_phr = match s_syn_info {
-            Some(si) => si.syl_idx_in_phrase + 1 < si.phrase_syl_count,
-            None => !syl_tok.is_phrase_final.unwrap_or(false),
+            let s_f0 = f0_from_st(s_tc.st);
+            let s_ini_code = select_initial_code(s_ini, s_fin);
+            let s_spec = consonant_spec_by_gender(gender, s_ini_code).unwrap_or(glottal_fallback);
+            let s_decomp = decompose_final_with_context(s_ini, s_fin, s_surf_tone);
+            let s_first_v_form = get_vowel_formants(s_decomp.segments[0].v, true);
+            let s_raw_locus = s_spec.locus.map_or(s_first_v_form, scale_locus_tuple);
+            let s_is_velar = s_ini_code == "g" || s_ini_code == "k";
+            let s_formants = if s_is_velar {
+                [
+                    s_raw_locus[0],
+                    0.58 * s_raw_locus[1] + 0.42 * s_first_v_form[1],
+                    0.82 * s_raw_locus[2] + 0.18 * s_first_v_form[2],
+                    s_raw_locus[3],
+                ]
+            } else {
+                s_raw_locus
+            };
+            let s_syn_info = syntax_prosody_vec[syl_idx].as_ref();
+            let s_phr_len = syl_tok.phrase_len.unwrap_or(1);
+            let s_is_conn = s_phr_len >= 3 && !is_tone_drill_downstep(syl_tok.downstep_level);
+            let s_in_q = is_interrogative_downstep(syl_tok.downstep_level);
+            let s_is_comma = is_comma_cont_downstep(syl_tok.downstep_level);
+            let mut s_effort_tilt = 0.0;
+            if s_is_conn && s_surf_tone != 5 {
+                let s_u0 = if s_phr_len > 1 {
+                    (s_syn_info.map_or(0, |s| s.syl_idx_in_phrase) as f64) / (s_phr_len as f64)
+                } else {
+                    0.0
+                };
+                let s_arch0 = eval_mandarin_subglottal_arch(s_u0, s_in_q, s_is_comma);
+                let s_av0 = clamp_f64(
+                    eval_mandarin_syllable_base_av(syl_tok, s_syn_info) * s_arch0,
+                    0.68,
+                    1.04,
+                );
+                let s_effort_db = 20.0 * (s_av0 / 0.90).max(0.55).log10();
+                s_effort_tilt = clamp_f64(-0.68 * s_effort_db, -0.85, 1.45);
+            }
+            let has_next_in_phr = match s_syn_info {
+                Some(si) => si.syl_idx_in_phrase + 1 < si.phrase_syl_count,
+                None => !syl_tok.is_phrase_final.unwrap_or(false),
+            };
+            let s_tilt = compute_mandarin_vowel_tilt_db(
+                s_surf_tone,
+                0.0,
+                s_tc.st,
+                syl_tok.foot_role.as_deref(),
+                s_is_conn,
+                has_next_in_phr,
+                s_in_q,
+                s_effort_tilt,
+            );
+            (s_f0, s_spec.onset_rd, s_tilt, s_formants)
         };
-        let s_tilt = compute_mandarin_vowel_tilt_db(
-            s_surf_tone,
-            0.0,
-            s_tc.st,
-            syl_tok.foot_role.as_deref(),
-            s_is_conn,
-            has_next_in_phr,
-            s_in_q,
-            s_effort_tilt,
-        );
-        (s_f0, s_spec.onset_rd, s_tilt, s_formants)
-    };
 
     let (first_f0, first_rd, first_tilt, first_formants) =
         resolve_syllable_silent_prep(first_syl_i, 1);
@@ -656,65 +648,62 @@ fn compile_from_parsed_tokens(
 
     let mut target_guide_segments: Vec<TargetGuideSegment> = Vec::new();
 
-    let add_phone = |phones: &mut Vec<GroundTruthPhone>,
-                     xmin: f64,
-                     xmax: f64,
-                     text: &str,
-                     role: &str| {
-        if xmax - xmin < 1e-4 {
-            return;
-        }
-        if let Some(last) = phones.last_mut() {
-            if xmin > last.xmax + 1e-4 {
-                if last.role == "silence" && last.text.is_empty() {
-                    last.xmax = xmin;
-                } else {
-                    let prev_max = last.xmax;
-                    phones.push(GroundTruthPhone {
-                        xmin: prev_max,
-                        xmax: xmin,
-                        text: String::new(),
-                        role: "silence".to_string(),
-                    });
-                }
+    let add_phone =
+        |phones: &mut Vec<GroundTruthPhone>, xmin: f64, xmax: f64, text: &str, role: &str| {
+            if xmax - xmin < 1e-4 {
+                return;
             }
-        } else if xmin > 1e-4 {
-            phones.push(GroundTruthPhone {
-                xmin: 0.0,
-                xmax: xmin,
-                text: String::new(),
-                role: "silence".to_string(),
-            });
-        }
-        let start = phones.last().map_or(xmin, |l| l.xmax);
-        if xmax > start + 1e-4 {
-            if role == "silence" && text.is_empty() {
-                if let Some(last) = phones.last_mut() {
+            if let Some(last) = phones.last_mut() {
+                if xmin > last.xmax + 1e-4 {
                     if last.role == "silence" && last.text.is_empty() {
-                        last.xmax = xmax;
-                        return;
+                        last.xmax = xmin;
+                    } else {
+                        let prev_max = last.xmax;
+                        phones.push(GroundTruthPhone {
+                            xmin: prev_max,
+                            xmax: xmin,
+                            text: String::new(),
+                            role: "silence".to_string(),
+                        });
                     }
                 }
+            } else if xmin > 1e-4 {
+                phones.push(GroundTruthPhone {
+                    xmin: 0.0,
+                    xmax: xmin,
+                    text: String::new(),
+                    role: "silence".to_string(),
+                });
             }
-            phones.push(GroundTruthPhone {
-                xmin: start,
-                xmax,
-                text: text.to_string(),
-                role: role.to_string(),
-            });
-        }
-    };
+            let start = phones.last().map_or(xmin, |l| l.xmax);
+            if xmax > start + 1e-4 {
+                if role == "silence" && text.is_empty() {
+                    if let Some(last) = phones.last_mut() {
+                        if last.role == "silence" && last.text.is_empty() {
+                            last.xmax = xmax;
+                            return;
+                        }
+                    }
+                }
+                phones.push(GroundTruthPhone {
+                    xmin: start,
+                    xmax,
+                    text: text.to_string(),
+                    role: role.to_string(),
+                });
+            }
+        };
 
     for tok_idx in 0..tokens.len() {
         let tok = &tokens[tok_idx];
 
         if tok.kind == PinyinTokenKind::Pause {
-            let prev_clause_len = if tok_idx > 0 && tokens[tok_idx - 1].kind == PinyinTokenKind::Syllable
-            {
-                tokens[tok_idx - 1].phrase_len.unwrap_or(0)
-            } else {
-                0
-            };
+            let prev_clause_len =
+                if tok_idx > 0 && tokens[tok_idx - 1].kind == PinyinTokenKind::Syllable {
+                    tokens[tok_idx - 1].phrase_len.unwrap_or(0)
+                } else {
+                    0
+                };
             let base_pause_sec = tok.duration_sec.unwrap_or(0.13);
             let long_clause_breath_mul = if prev_clause_len >= 8 && base_pause_sec <= 0.29 {
                 1.46
@@ -738,8 +727,8 @@ fn compile_from_parsed_tokens(
 
             let t_early = t_pause_start + (pause_dur * 0.20).min(0.012);
             let min_advance_sec = (pause_dur * 0.55).min((pause_dur * 0.55).max(0.028));
-            let t_pre_anchor =
-                (t_early + 0.006).max((t_pause_start + pause_dur * 0.45).min(t_pause_end - min_advance_sec));
+            let t_pre_anchor = (t_early + 0.006)
+                .max((t_pause_start + pause_dur * 0.45).min(t_pause_end - min_advance_sec));
             let t_pre_end = (t_pre_anchor + 0.004).max(t_pause_end - 0.006);
 
             push_knot(
@@ -810,18 +799,20 @@ fn compile_from_parsed_tokens(
         let decomp = decompose_final_with_context(tok_initial, tok_final, tok_surface_tone);
         let segs = &decomp.segments;
         let coda = decomp.coda;
-        let is_high_zero_final =
-            tok_initial.is_empty() && matches!(tok_final.as_bytes().first(), Some(b'i' | b'u' | b'v'));
+        let is_high_zero_final = tok_initial.is_empty()
+            && matches!(tok_final.as_bytes().first(), Some(b'i' | b'u' | b'v'));
 
         let next_tok = tokens.get(tok_idx + 1);
-        let has_next_in_phrase = next_tok.map_or(false, |nt| nt.kind == PinyinTokenKind::Syllable);
+        let has_next_in_phrase = next_tok.is_some_and(|nt| nt.kind == PinyinTokenKind::Syllable);
         let next_initial = if has_next_in_phrase {
             next_tok.and_then(|nt| nt.initial.as_deref()).unwrap_or("")
         } else {
             ""
         };
         let next_final = if has_next_in_phrase {
-            next_tok.and_then(|nt| nt.final_str.as_deref()).unwrap_or("a")
+            next_tok
+                .and_then(|nt| nt.final_str.as_deref())
+                .unwrap_or("a")
         } else {
             "a"
         };
@@ -830,9 +821,9 @@ fn compile_from_parsed_tokens(
         } else {
             None
         };
-        let next_starts_voiceless = next_spec.map_or(false, |ns| ns.manner.is_voiceless_onset());
+        let next_starts_voiceless = next_spec.is_some_and(|ns| ns.manner.is_voiceless_onset());
         let next_is_glide_or_high_zero = has_next_in_phrase
-            && (next_spec.map_or(false, |ns| ns.manner == ConsonantMannerType::Glide)
+            && (next_spec.is_some_and(|ns| ns.manner == ConsonantMannerType::Glide)
                 || (next_initial.is_empty()
                     && matches!(next_final.as_bytes().first(), Some(b'i' | b'u' | b'v'))));
         let next_first_vowel_form: Option<FormantTuple> = if has_next_in_phrase {
@@ -888,7 +879,7 @@ fn compile_from_parsed_tokens(
                     0.128
                 }
             } else if tok_is_phrase_final {
-                if syn_info.map_or(false, |s| s.is_final_modal_particle) && tok_phrase_len <= 5 {
+                if syn_info.is_some_and(|s| s.is_final_modal_particle) && tok_phrase_len <= 5 {
                     0.114
                 } else {
                     0.120
@@ -932,8 +923,8 @@ fn compile_from_parsed_tokens(
                 && syl_idx_in_phrase + 2 == tok_phrase_len
                 && foot_role_str == "foot_ini";
 
-            let tok_is_non_clause_final = tok_downstep
-                .map_or(false, |d| (d & FLAG_NON_CLAUSE_FINAL) != 0);
+            let tok_is_non_clause_final =
+                tok_downstep.is_some_and(|d| (d & FLAG_NON_CLAUSE_FINAL) != 0);
             let prosodic_mul = if tok_is_phrase_final {
                 if tok_is_non_clause_final {
                     0.92
@@ -966,7 +957,7 @@ fn compile_from_parsed_tokens(
                 } else {
                     0.85
                 }
-            } else if syn_info.map_or(false, |s| s.is_light_bridge_func) {
+            } else if syn_info.is_some_and(|s| s.is_light_bridge_func) {
                 0.55
             } else if foot_role_str == "foot_fin" {
                 if tok_phrase_len >= 8 {
@@ -991,7 +982,7 @@ fn compile_from_parsed_tokens(
                     } else {
                         0.76
                     }
-                } else if syn_info.map_or(false, |s| s.is_verb_bridge_before_boundary) {
+                } else if syn_info.is_some_and(|s| s.is_verb_bridge_before_boundary) {
                     if next_sb == 2 {
                         0.59
                     } else if tok_surface_tone == 1 {
@@ -1065,7 +1056,7 @@ fn compile_from_parsed_tokens(
                 1.12
             } else if tok_is_phrase_final {
                 0.84
-            } else if syn_info.map_or(false, |s| s.is_light_bridge_func) {
+            } else if syn_info.is_some_and(|s| s.is_light_bridge_func) {
                 0.60
             } else if syn_info.map_or(0, |s| s.sense_boundary_strength) == 2 {
                 0.78
@@ -1253,9 +1244,21 @@ fn compile_from_parsed_tokens(
 
         let spec_bp = spec.bp.unwrap_or([360.0, 2900.0]);
         let spec_peaks = spec.peaks.unwrap_or([850.0, 1820.0]);
-        let bp_scale = if spec.bp.is_some() { spec_freq_scale } else { cons_freq_scale };
-        let pk_scale = if spec.peaks.is_some() { spec_freq_scale } else { cons_freq_scale };
-        let bw_scale = if spec.bw.is_some() { spec_freq_scale } else { cons_freq_scale };
+        let bp_scale = if spec.bp.is_some() {
+            spec_freq_scale
+        } else {
+            cons_freq_scale
+        };
+        let pk_scale = if spec.peaks.is_some() {
+            spec_freq_scale
+        } else {
+            cons_freq_scale
+        };
+        let bw_scale = if spec.bw.is_some() {
+            spec_freq_scale
+        } else {
+            cons_freq_scale
+        };
         let env_scale = cons_speed_scale.min(1.0);
 
         match spec.manner {
@@ -1269,7 +1272,8 @@ fn compile_from_parsed_tokens(
                         },
                 );
                 let burst_dur = scale_dur(spec.burst_sec.unwrap_or(0.008));
-                let vot_base_1x = clamp_f64(spec.vot_sec.unwrap_or(0.018) * cons_dur_mul, 0.014, 0.026);
+                let vot_base_1x =
+                    clamp_f64(spec.vot_sec.unwrap_or(0.018) * cons_dur_mul, 0.014, 0.026);
                 let vot_dur = if (speed - 1.0).abs() < 1e-12 {
                     vot_base_1x
                 } else {
@@ -1424,8 +1428,12 @@ fn compile_from_parsed_tokens(
                 } else {
                     0.0
                 };
-                let asp_base_1x = (if is_connected_phrase { 0.022_f64 } else { 0.015_f64 })
-                    .max((spec.asp_sec.unwrap_or(0.048) * cons_dur_mul).max(0.003) + vot_bias_sec);
+                let asp_base_1x = (if is_connected_phrase {
+                    0.022_f64
+                } else {
+                    0.015_f64
+                })
+                .max((spec.asp_sec.unwrap_or(0.048) * cons_dur_mul).max(0.003) + vot_bias_sec);
                 let asp_dur = if (speed - 1.0).abs() < 1e-12 {
                     asp_base_1x
                 } else {
@@ -1750,8 +1758,7 @@ fn compile_from_parsed_tokens(
                     },
                 );
                 push_knot(
-                    (t_voi - 0.004)
-                        .min((t_rel + 0.003 * env_scale).max(t_voi - 0.010 * env_scale)),
+                    (t_voi - 0.004).min((t_rel + 0.003 * env_scale).max(t_voi - 0.010 * env_scale)),
                     KnotProps {
                         f0: Some(f0_start * 1.02),
                         av: Some(0.0),
@@ -1803,7 +1810,9 @@ fn compile_from_parsed_tokens(
                     ),
                     step_mix: Some(0.46),
                     burst_peak_mul: Some(2.22),
-                    amp_rel: Some(spec.burst_amp.unwrap_or(0.54).max(0.56) * voiceless_cons_amp_mul),
+                    amp_rel: Some(
+                        spec.burst_amp.unwrap_or(0.54).max(0.56) * voiceless_cons_amp_mul,
+                    ),
                     attack_ms: Some(0.45),
                     ..ConsonantDescriptor::default()
                 });
@@ -2426,8 +2435,8 @@ fn compile_from_parsed_tokens(
             ConsonantMannerType::GlottalFric => {
                 // Mandarin /h/ is a voiceless velar fricative [x] — keep audible dorsal friction
                 // even intervocalically / in neutral tone (e.g. 喜欢 xǐ-huan, NOT xǐ-wan).
-                let fric_dur = scale_cons_dur(spec.fric_sec.unwrap_or(0.070))
-                    .max(0.048 / speed.powf(0.85));
+                let fric_dur =
+                    scale_cons_dur(spec.fric_sec.unwrap_or(0.070)).max(0.048 / speed.powf(0.85));
                 let ah_level = spec.ah_level.unwrap_or(0.56) * cons_amp_mul;
                 let t_start = cursor;
                 let t_end = t_start + fric_dur;
@@ -2855,13 +2864,19 @@ fn compile_from_parsed_tokens(
                             f0_start * 0.994
                         }),
                         av: Some(hold_av * son_scale),
-                        ah: Some(spec.ah_level.unwrap_or(0.04) * if intervocalic_r { 0.72 } else { 1.0 }),
+                        ah: Some(
+                            spec.ah_level.unwrap_or(0.04) * if intervocalic_r { 0.72 } else { 1.0 },
+                        ),
                         rd: Some(base_rd + if intervocalic_r { 0.04 } else { 0.06 }),
                         tilt_db: Some(r_tilt),
                         w_nas: Some(0.0),
                         voiced_stop: Some(r_voiced_stop),
                         ..KnotProps::base(if has_prev_syl_in_phrase {
-                            blend_formants(prev_formants, r_locus, if intervocalic_r { 0.64 } else { 0.36 })
+                            blend_formants(
+                                prev_formants,
+                                r_locus,
+                                if intervocalic_r { 0.64 } else { 0.36 },
+                            )
                         } else {
                             r_locus
                         })
@@ -2872,7 +2887,9 @@ fn compile_from_parsed_tokens(
                     KnotProps {
                         f0: Some(f0_start * 0.996),
                         av: Some(hold_av * son_scale * if intervocalic_r { 0.96 } else { 0.96 }),
-                        ah: Some(spec.ah_level.unwrap_or(0.04) * if intervocalic_r { 0.72 } else { 1.0 }),
+                        ah: Some(
+                            spec.ah_level.unwrap_or(0.04) * if intervocalic_r { 0.72 } else { 1.0 },
+                        ),
                         rd: Some(base_rd + if intervocalic_r { 0.03 } else { 0.05 }),
                         tilt_db: Some(r_tilt),
                         w_nas: Some(0.0),
@@ -2884,7 +2901,10 @@ fn compile_from_parsed_tokens(
                     t_rel - 0.003 * env_scale,
                     KnotProps {
                         f0: Some(f0_start),
-                        av: Some((hold_av * son_scale * if intervocalic_r { 1.12 } else { 1.18 }).min(0.95)),
+                        av: Some(
+                            (hold_av * son_scale * if intervocalic_r { 1.12 } else { 1.18 })
+                                .min(0.95),
+                        ),
                         ah: Some(spec.ah_level.unwrap_or(0.04) * 0.45),
                         rd: Some(base_rd + 0.02),
                         tilt_db: Some(onset_tilt_target),
@@ -2993,7 +3013,10 @@ fn compile_from_parsed_tokens(
                         && ((tok_initial == "w"
                             && matches!(prev_final.as_str(), "u" | "ou" | "ao" | "iu" | "iao"))
                             || (tok_initial == "y"
-                                && matches!(prev_final.as_str(), "i" | "ei" | "ai" | "ui" | "uai")));
+                                && matches!(
+                                    prev_final.as_str(),
+                                    "i" | "ei" | "ai" | "ui" | "uai"
+                                )));
                     let entry_av = if is_same_vowel_glide_hiatus {
                         0.48
                     } else {
@@ -3020,7 +3043,9 @@ fn compile_from_parsed_tokens(
                             f0: Some(0.70 * prev_end_f0 + 0.30 * f0_start),
                             av: Some(entry_av),
                             rd: Some(base_rd + 0.03),
-                            tilt_db: Some(glide_tilt + if is_same_vowel_glide_hiatus { 1.2 } else { 0.0 }),
+                            tilt_db: Some(
+                                glide_tilt + if is_same_vowel_glide_hiatus { 1.2 } else { 0.0 },
+                            ),
                             w_nas: Some(if prev_had_nasal_coda { 0.08 } else { 0.0 }),
                             ..KnotProps::base(blend_formants(
                                 prev_formants,
@@ -3035,7 +3060,9 @@ fn compile_from_parsed_tokens(
                             f0: Some(0.34 * prev_end_f0 + 0.66 * f0_start),
                             av: Some(mid_av),
                             rd: Some(base_rd + 0.02),
-                            tilt_db: Some(glide_tilt + if is_same_vowel_glide_hiatus { 1.4 } else { 0.0 }),
+                            tilt_db: Some(
+                                glide_tilt + if is_same_vowel_glide_hiatus { 1.4 } else { 0.0 },
+                            ),
                             w_nas: Some(0.0),
                             ..KnotProps::base(mid_locus)
                         },
@@ -3224,14 +3251,7 @@ fn compile_from_parsed_tokens(
             spec.locus_weight
         };
         let trans_dur = (vowel_dur * if is_open_compound_neutral { 0.28 } else { 0.44 }).min(
-            scale_dur(
-                spec.trans_sec
-                    * if is_open_compound_neutral {
-                        0.62
-                    } else {
-                        1.0
-                    },
-            ),
+            scale_dur(spec.trans_sec * if is_open_compound_neutral { 0.62 } else { 1.0 }),
         );
         let zero_carry_dur = if tok_initial.is_empty() && prev_ended_voiced {
             (vowel_dur * 0.46).min(0.038 / speed)
@@ -3239,7 +3259,13 @@ fn compile_from_parsed_tokens(
             0.0
         };
         let antic_dur = if coda.is_none() && next_locus_form.is_some() {
-            (vowel_dur * if next_is_glide_or_high_zero { 0.38 } else { 0.28 }).min(
+            (vowel_dur
+                * if next_is_glide_or_high_zero {
+                    0.38
+                } else {
+                    0.28
+                })
+            .min(
                 (if next_is_glide_or_high_zero {
                     0.044
                 } else {
@@ -3279,9 +3305,9 @@ fn compile_from_parsed_tokens(
             && !tok_is_phrase_final
             && syn_info.map_or(0, |s| s.sense_boundary_strength) == 0;
         let hypo_formant_pull = if is_fast_conversational_bridge {
-            if syn_info.map_or(false, |s| s.is_light_bridge_func) || is_neutral {
+            if syn_info.is_some_and(|s| s.is_light_bridge_func) || is_neutral {
                 0.16
-            } else if syn_info.map_or(false, |s| s.is_verb_bridge_before_boundary) {
+            } else if syn_info.is_some_and(|s| s.is_verb_bridge_before_boundary) {
                 0.12
             } else if rhyme_base < 0.130 {
                 0.09
@@ -3292,9 +3318,9 @@ fn compile_from_parsed_tokens(
             0.0
         };
         let hypo_pitch_pull = if is_fast_conversational_bridge {
-            if syn_info.map_or(false, |s| s.is_light_bridge_func) {
+            if syn_info.is_some_and(|s| s.is_light_bridge_func) {
                 0.22
-            } else if syn_info.map_or(false, |s| s.is_verb_bridge_before_boundary) {
+            } else if syn_info.is_some_and(|s| s.is_verb_bridge_before_boundary) {
                 0.14
             } else {
                 0.0
@@ -3370,8 +3396,11 @@ fn compile_from_parsed_tokens(
             } else if antic_dur > 0.005 && dt_end < antic_dur {
                 if let Some(nlf) = next_locus_form {
                     let u = 1.0 - clamp_f64(dt_end / antic_dur, 0.0, 1.0);
-                    let w_antic =
-                        (if next_is_glide_or_high_zero { 0.38 } else { 0.28 }) * cos_smooth(u);
+                    let w_antic = (if next_is_glide_or_high_zero {
+                        0.38
+                    } else {
+                        0.28
+                    }) * cos_smooth(u);
                     f = blend_formants(f, nlf, w_antic);
                 }
             }
@@ -3400,8 +3429,8 @@ fn compile_from_parsed_tokens(
                 tok_final,
                 "angr" | "iangr" | "uangr" | "engr" | "ingr" | "ongr" | "iongr"
             );
-        let tok_is_non_clause_final = tok_downstep
-            .map_or(false, |d| (d & FLAG_NON_CLAUSE_FINAL) != 0);
+        let tok_is_non_clause_final =
+            tok_downstep.is_some_and(|d| (d & FLAG_NON_CLAUSE_FINAL) != 0);
         let has_sense_group_caesura = has_next_in_phrase
             && syn_info.map_or(0, |s| s.sense_boundary_strength) == 2
             && next_starts_voiceless;
@@ -3561,7 +3590,12 @@ fn compile_from_parsed_tokens(
                             | ConsonantMannerType::Fricative
                             | ConsonantMannerType::GlottalFric
                     );
-                    av_k = av_peak * if soft_start { db_to_gain(-10.5) } else { db_to_gain(-8.0) };
+                    av_k = av_peak
+                        * if soft_start {
+                            db_to_gain(-10.5)
+                        } else {
+                            db_to_gain(-8.0)
+                        };
                     ah_k = if onset_ah_carry > 0.0 {
                         onset_ah_carry
                     } else if spec.manner == ConsonantMannerType::GlottalStop && !prev_ended_voiced
@@ -3574,8 +3608,12 @@ fn compile_from_parsed_tokens(
             } else if k == num_v_knots && coda.is_none() {
                 if needs_clean_end {
                     let step_span = vowel_dur / (num_v_knots as f64);
-                    let off_span =
-                        (if has_next_in_phrase { 0.015_f64 } else { 0.022_f64 }).min(step_span * 0.82);
+                    let off_span = (if has_next_in_phrase {
+                        0.015_f64
+                    } else {
+                        0.022_f64
+                    })
+                    .min(step_span * 0.82);
                     let av_off1 = av_peak * db_to_gain(-3.5);
                     let av_off2 = av_peak * db_to_gain(-11.5);
                     let av_off3 = av_peak * db_to_gain(-23.0);
@@ -3964,8 +4002,8 @@ fn compile_from_parsed_tokens(
             let coda_mid_w_nas = if coda_str == "ng" { 0.86 } else { 0.84 };
             let coda_end_w_nas = if coda_str == "ng" { 0.88 } else { 0.85 };
             let t_coda_close = t_vowel_end + (0.006 * env_scale).min(coda_dur * 0.20);
-            let t_coda_mid = (t_vowel_end + (0.019 * env_scale).min(coda_dur * 0.50))
-                .max(t_coda_close + 0.004);
+            let t_coda_mid =
+                (t_vowel_end + (0.019 * env_scale).min(coda_dur * 0.50)).max(t_coda_close + 0.004);
             let t_coda_late = t_rhyme_end - (coda_dur * 0.24).min(0.012);
             let (av_peak_coda_mid, effort_tilt_coda_mid, breath_tail_mid) =
                 eval_syl_subglottal_at(0.82);
@@ -4097,14 +4135,14 @@ fn compile_from_parsed_tokens(
                 } else {
                     clamp_f64(av_peak * 0.74, 0.64, 0.78)
                 };
-                let liaison_w_nas = if next_spec.map_or(false, |ns| ns.manner == ConsonantMannerType::Nasal)
-                {
-                    coda_end_w_nas
-                } else if next_is_glide_or_high_zero {
-                    0.24
-                } else {
-                    0.50
-                };
+                let liaison_w_nas =
+                    if next_spec.is_some_and(|ns| ns.manner == ConsonantMannerType::Nasal) {
+                        coda_end_w_nas
+                    } else if next_is_glide_or_high_zero {
+                        0.24
+                    } else {
+                        0.50
+                    };
                 let late_form = match (next_is_glide_or_high_zero, next_locus_form) {
                     (true, Some(nlf)) => blend_formants(coda_form, nlf, 0.14),
                     _ => coda_form,
@@ -4113,7 +4151,11 @@ fn compile_from_parsed_tokens(
                     Some(nlf) => blend_formants(
                         coda_form,
                         nlf,
-                        if next_is_glide_or_high_zero { 0.48 } else { 0.24 },
+                        if next_is_glide_or_high_zero {
+                            0.48
+                        } else {
+                            0.24
+                        },
                     ),
                     None => coda_form,
                 };
@@ -4128,7 +4170,11 @@ fn compile_from_parsed_tokens(
                             coda_murmur_av
                         }),
                         rd: Some(base_rd + end_rd_mod + 0.04),
-                        tilt_db: Some(if next_is_glide_or_high_zero { 2.0 } else { coda_mid_tilt }),
+                        tilt_db: Some(if next_is_glide_or_high_zero {
+                            2.0
+                        } else {
+                            coda_mid_tilt
+                        }),
                         w_nas: Some(if next_is_glide_or_high_zero {
                             coda_mid_w_nas * 0.72
                         } else {
@@ -4139,9 +4185,21 @@ fn compile_from_parsed_tokens(
                         nas_zero_direct: coda_nas_direct,
                         allow_nasal_bias: true,
                         creak: Some(0.0),
-                        bw1: if next_is_glide_or_high_zero { Some(108.0) } else { Some(118.0) },
-                        bw2: if next_is_glide_or_high_zero { Some(180.0) } else { Some(245.0) },
-                        bw3: if next_is_glide_or_high_zero { Some(235.0) } else { Some(325.0) },
+                        bw1: if next_is_glide_or_high_zero {
+                            Some(108.0)
+                        } else {
+                            Some(118.0)
+                        },
+                        bw2: if next_is_glide_or_high_zero {
+                            Some(180.0)
+                        } else {
+                            Some(245.0)
+                        },
+                        bw3: if next_is_glide_or_high_zero {
+                            Some(235.0)
+                        } else {
+                            Some(325.0)
+                        },
                         ..KnotProps::base(late_form)
                     },
                 );
@@ -4151,7 +4209,13 @@ fn compile_from_parsed_tokens(
                         f0: Some(f0_from_st(tc_end.st)),
                         av: Some(liaison_av),
                         rd: Some(base_rd + end_rd_mod + 0.03),
-                        tilt_db: Some(if is_neutral { 3.2 } else if next_is_glide_or_high_zero { 1.6 } else { 2.4 }),
+                        tilt_db: Some(if is_neutral {
+                            3.2
+                        } else if next_is_glide_or_high_zero {
+                            1.6
+                        } else {
+                            2.4
+                        }),
                         w_nas: Some(liaison_w_nas),
                         nas_pole_hz: Some(nas_pole_base),
                         nas_zero_hz: Some(nas_z),
@@ -4367,9 +4431,8 @@ fn compile_from_parsed_tokens(
         summary: format!(
             "本题目标：切出 {seg_count} 个音段（共 {boundary_count} 条边界），静音与闭塞留空"
         ),
-        rule_summary:
-            "静音与塞音闭塞留空，只需切出以上各音段的起止边界（清塞音从除阻冲直条开始）"
-                .to_string(),
+        rule_summary: "静音与塞音闭塞留空，只需切出以上各音段的起止边界（清塞音从除阻冲直条开始）"
+            .to_string(),
     };
 
     let plan = SynthesisPlan {
@@ -4411,7 +4474,9 @@ fn compile_from_parsed_tokens(
     })
 }
 
-fn build_empty_silent_result(overrides: Option<&MandarinCompileOverrides>) -> CompileMandarinResult {
+fn build_empty_silent_result(
+    overrides: Option<&MandarinCompileOverrides>,
+) -> CompileMandarinResult {
     let default_ov = MandarinCompileOverrides::default();
     let ov = overrides.unwrap_or(&default_ov);
     let voice = ov.voice.unwrap_or(PhoneticsVoice::Female);
@@ -4434,8 +4499,8 @@ fn build_empty_silent_result(overrides: Option<&MandarinCompileOverrides>) -> Co
     let tone_sandhi = ov.tone_sandhi.unwrap_or(true);
     let lexical_neutral_tone = ov.lexical_neutral_tone.unwrap_or(true);
     let duration = (0.190 / speed.powf(0.70)).max(0.05);
-    let neutral_f = vowel_formant_by_gender(gender, "eng_e")
-        .unwrap_or([500.0, 1400.0, 2600.0, 3800.0]);
+    let neutral_f =
+        vowel_formant_by_gender(gender, "eng_e").unwrap_or([500.0, 1400.0, 2600.0, 3800.0]);
     let [p_bw1, p_bw2, p_bw3, p_bw4] = profile.bw_scale;
     let bw = if gender == VoiceGender::Male {
         [66.0 * p_bw1, 90.0 * p_bw2, 132.0 * p_bw3, 195.0 * p_bw4]

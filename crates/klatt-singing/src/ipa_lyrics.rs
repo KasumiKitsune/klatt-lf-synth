@@ -36,8 +36,7 @@ fn has_kana(s: &str) -> bool {
 
 #[inline]
 fn has_pinyin_diacritic(s: &str) -> bool {
-    s.chars()
-        .any(|c| "āáǎàōóǒòēéěèīíǐìūúǔùǖǘǚǜüÜ".contains(c))
+    s.chars().any(|c| "āáǎàōóǒòēéěèīíǐìūúǔùǖǘǚǜüÜ".contains(c))
 }
 
 fn is_modifier_base(s: &str) -> bool {
@@ -294,7 +293,7 @@ pub fn is_universal_ipa_singing_lyric(raw_lyric: &str) -> bool {
     }
     if is_delimited_ipa_lyric(s) {
         is_universal_ipa_string(s)
-    } else if s.chars().any(|c| !c.is_ascii()) {
+    } else if !s.is_ascii() {
         // Contains non-ASCII IPA characters or diacritics (e.g. `yː`, `ỹ`, `qʼ`, `qʰ`):
         // preserve `y` and `q` directly so French `[y]` / Arabic `[q]` are not stripped.
         is_universal_ipa_string(s)
@@ -686,7 +685,19 @@ fn strip_ipa_tones(input: &str) -> String {
             || ('\u{1DC4}'..='\u{1DC9}').contains(&ch)
             || matches!(
                 ch,
-                '⁰' | '¹' | '²' | '³' | '⁴' | '⁵' | 'ꜜ' | 'ꜛ' | '↓' | '↑' | '↗' | '↘' | '\u{030B}' | '\u{030F}'
+                '⁰' | '¹'
+                    | '²'
+                    | '³'
+                    | '⁴'
+                    | '⁵'
+                    | 'ꜜ'
+                    | 'ꜛ'
+                    | '↓'
+                    | '↑'
+                    | '↗'
+                    | '↘'
+                    | '\u{030B}'
+                    | '\u{030F}'
             );
         if is_tone_sym {
             i += 1;
@@ -718,8 +729,8 @@ fn strip_ipa_tones(input: &str) -> String {
 fn parse_raw_ipa_lyric_to_syllable_tokens(raw_lyric: &str) -> Vec<ParsedIpaSyllableToken> {
     let trimmed = raw_lyric.trim();
     let stripped_outer = trimmed
-        .trim_start_matches(|c| c == '/' || c == '[')
-        .trim_end_matches(|c| c == '/' || c == ']')
+        .trim_start_matches(['/', '['])
+        .trim_end_matches(['/', ']'])
         .trim();
     let tone_stripped = strip_ipa_tones(stripped_outer);
     let safe_input = if !tone_stripped.is_empty() {
@@ -1012,7 +1023,8 @@ pub fn resolve_ipa_note_lyrics(
                     } else {
                         format!("{disp_head}({})", s_idx + 1)
                     };
-                    let spec = build_ipa_singing_syllable_spec(&syl_tokens[s_idx], &disp, voice, vt_scale);
+                    let spec =
+                        build_ipa_singing_syllable_spec(&syl_tokens[s_idx], &disp, voice, vt_scale);
                     let phon = spec.phonetic_text.clone();
                     out[n_idx] = Some(ResolvedIpaSingingNoteItem {
                         kind: IpaNoteKind::Lyric,
@@ -1119,7 +1131,11 @@ pub fn build_ipa_onset_cluster_plan(
                 }
                 IpaSegmentCategory::Affricate => {
                     let cl = 0.032 * cluster_mul;
-                    let fr = (if seg.modifiers.aspirated { 0.060 } else { 0.044 }) * cluster_mul;
+                    let fr = (if seg.modifiers.aspirated {
+                        0.060
+                    } else {
+                        0.044
+                    }) * cluster_mul;
                     raw_dur = (cl + fr) * vel_scale;
                     closure_frac = cl / (cl + fr);
                 }

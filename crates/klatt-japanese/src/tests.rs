@@ -103,13 +103,34 @@ fn test_presets_and_acoustic_tables_completeness() {
         assert!(japanese_vowel_formant(v).is_some());
     }
 
-    assert_eq!(japanese_consonant_spec_female("kj").unwrap().phone_label, "kʲ");
-    assert_eq!(japanese_consonant_spec_female("ɕ").unwrap().phone_label, "ɕ");
-    assert_eq!(japanese_consonant_spec_female("tɕ").unwrap().phone_label, "tɕ");
-    assert_eq!(japanese_consonant_spec_female("ɲ").unwrap().phone_label, "ɲ");
-    assert_eq!(japanese_consonant_spec_female("ç").unwrap().phone_label, "ç");
-    assert_eq!(japanese_consonant_spec_female("ɸ").unwrap().phone_label, "ɸ");
-    assert_eq!(japanese_consonant_spec_female("v").unwrap().phone_label, "v");
+    assert_eq!(
+        japanese_consonant_spec_female("kj").unwrap().phone_label,
+        "kʲ"
+    );
+    assert_eq!(
+        japanese_consonant_spec_female("ɕ").unwrap().phone_label,
+        "ɕ"
+    );
+    assert_eq!(
+        japanese_consonant_spec_female("tɕ").unwrap().phone_label,
+        "tɕ"
+    );
+    assert_eq!(
+        japanese_consonant_spec_female("ɲ").unwrap().phone_label,
+        "ɲ"
+    );
+    assert_eq!(
+        japanese_consonant_spec_female("ç").unwrap().phone_label,
+        "ç"
+    );
+    assert_eq!(
+        japanese_consonant_spec_female("ɸ").unwrap().phone_label,
+        "ɸ"
+    );
+    assert_eq!(
+        japanese_consonant_spec_female("v").unwrap().phone_label,
+        "v"
+    );
     let tap = japanese_consonant_spec_female("ɾ").unwrap();
     assert_eq!(tap.kind, JapaneseConsonantType::Tap);
     let tap_loc = tap.locus.unwrap();
@@ -597,7 +618,10 @@ fn test_senbonzakura_singing_lyric_mora_splitting_and_overrides() {
 
     let te_cut = parse_word_to_moras("てっ");
     assert_eq!(te_cut.len(), 1);
-    assert_eq!((te_cut[0].cons.as_str(), te_cut[0].vowel.as_str()), ("t", "e"));
+    assert_eq!(
+        (te_cut[0].cons.as_str(), te_cut[0].vowel.as_str()),
+        ("t", "e")
+    );
     assert!(te_cut[0].glottal_cut);
     assert_eq!(te_cut[0].kana, "てっ");
 
@@ -829,9 +853,18 @@ fn test_p0_devoicing_high_mora_pre_geminate_and_segmental_acoustics() {
     );
 
     // Balanced voice_bar_av across b/d/g
-    let vb_b = japanese_consonant_spec_female("b").unwrap().voice_bar_av.unwrap();
-    let vb_d = japanese_consonant_spec_female("d").unwrap().voice_bar_av.unwrap();
-    let vb_g = japanese_consonant_spec_female("g").unwrap().voice_bar_av.unwrap();
+    let vb_b = japanese_consonant_spec_female("b")
+        .unwrap()
+        .voice_bar_av
+        .unwrap();
+    let vb_d = japanese_consonant_spec_female("d")
+        .unwrap()
+        .voice_bar_av
+        .unwrap();
+    let vb_g = japanese_consonant_spec_female("g")
+        .unwrap()
+        .voice_bar_av
+        .unwrap();
     assert!((vb_d / vb_b) < 1.35 && (vb_d / vb_g) < 1.35);
 
     // Vowel-colored `/h/` and back-vowel `/ɾ/`
@@ -1015,7 +1048,10 @@ fn test_p2_velar_g_tap_r_nasal_mn_and_voiceless_stop_bursts() {
     // 1. Word/AP-initial `/ɡ/` after a vowel-final word (`これは がっこう ではありません`, `あした がくせい が きます`)
     // MUST stay a full voiced velar stop `[ɡ]` (full stop_closure + strong velar burst), never soft glide.
     #[cfg(not(feature = "jpreprocess-embedded"))]
-    let ap_init_g_cases = ["これは がっこう ではありません", "あした がくせい が きます"];
+    let ap_init_g_cases = [
+        "これは がっこう ではありません",
+        "あした がくせい が きます",
+    ];
     #[cfg(feature = "jpreprocess-embedded")]
     let ap_init_g_cases = ["これは学校ではありません", "あした学生が来ます"];
     for sent in ap_init_g_cases {
@@ -1027,9 +1063,11 @@ fn test_p2_velar_g_tap_r_nasal_mn_and_voiceless_stop_bursts() {
             .iter()
             .find(|p| p.text == "g" && p.role == "voiced_stop")
             .unwrap_or_else(|| panic!("expected voiced_stop `g` in `{sent}`"));
-        let full_cl = res.plan.stop_closures.iter().any(|cl| {
-            (cl.start - g_phone.xmin).abs() < 0.005 && cl.atten_db.is_none()
-        });
+        let full_cl = res
+            .plan
+            .stop_closures
+            .iter()
+            .any(|cl| (cl.start - g_phone.xmin).abs() < 0.005 && cl.atten_db.is_none());
         assert!(
             full_cl,
             "AP-initial `/ɡ/` in `{sent}` must use full stop closure, closures={:?}",
@@ -1056,9 +1094,11 @@ fn test_p2_velar_g_tap_r_nasal_mn_and_voiceless_stop_bursts() {
             .iter()
             .find(|p| p.text == "g" && p.role == "voiced_stop")
             .unwrap_or_else(|| panic!("expected medial voiced_stop `g` in `{word}`"));
-        let soft_cl = res.plan.stop_closures.iter().any(|cl| {
-            (cl.start - g_phone.xmin).abs() < 0.005 && cl.atten_db == Some(-24.0)
-        });
+        let soft_cl = res
+            .plan
+            .stop_closures
+            .iter()
+            .any(|cl| (cl.start - g_phone.xmin).abs() < 0.005 && cl.atten_db == Some(-24.0));
         assert!(soft_cl, "expected soft -24 dB velar occlusion in `{word}`");
         let g_burst = res.plan.consonants.iter().find(|c| {
             c.kind.as_deref() == Some("burst")
@@ -1092,12 +1132,18 @@ fn test_p2_velar_g_tap_r_nasal_mn_and_voiceless_stop_bursts() {
             .iter()
             .map(|k| k.voiced_stop.unwrap_or(0.0))
             .fold(0.0_f64, f64::max);
-        assert!(min_av <= 0.10, "tap AV dip too shallow in `{word}`: {min_av}");
-        assert!(max_vs >= 0.50, "tap voiced_stop too weak in `{word}`: {max_vs}");
-        let r_burst = res.plan.consonants.iter().find(|c| {
-            c.kind.as_deref() == Some("burst")
-                && (c.start - r_phone.xmax).abs() < 0.006
-        });
+        assert!(
+            min_av <= 0.10,
+            "tap AV dip too shallow in `{word}`: {min_av}"
+        );
+        assert!(
+            max_vs >= 0.50,
+            "tap voiced_stop too weak in `{word}`: {max_vs}"
+        );
+        let r_burst =
+            res.plan.consonants.iter().find(|c| {
+                c.kind.as_deref() == Some("burst") && (c.start - r_phone.xmax).abs() < 0.006
+            });
         assert!(
             r_burst.and_then(|b| b.amp_rel).unwrap_or(0.0) >= 0.11,
             "tap release burst too weak in `{word}`"
@@ -1114,11 +1160,19 @@ fn test_p2_velar_g_tap_r_nasal_mn_and_voiceless_stop_bursts() {
         .find(|p| p.text == "m" && p.role == "sonorant_initial")
         .unwrap();
     assert!(
-        m_res.plan.landmarks.iter().any(|&lm| (lm - m_phone.xmin).abs() < 0.002),
+        m_res
+            .plan
+            .landmarks
+            .iter()
+            .any(|&lm| (lm - m_phone.xmin).abs() < 0.002),
         "intervocalic `/m/` must have closure landmark at t_start"
     );
     assert!(
-        m_res.plan.landmarks.iter().any(|&lm| (lm - m_phone.xmax).abs() < 0.002),
+        m_res
+            .plan
+            .landmarks
+            .iter()
+            .any(|&lm| (lm - m_phone.xmax).abs() < 0.002),
         "intervocalic `/m/` must have release landmark at t_end"
     );
     let m_mid = m_res
@@ -1152,7 +1206,11 @@ fn test_p2_velar_g_tap_r_nasal_mn_and_voiceless_stop_bursts() {
         .find(|p| p.text == "n" && p.role == "sonorant_initial")
         .unwrap();
     assert!(
-        n_res.plan.landmarks.iter().any(|&lm| (lm - n_phone.xmin).abs() < 0.002),
+        n_res
+            .plan
+            .landmarks
+            .iter()
+            .any(|&lm| (lm - n_phone.xmin).abs() < 0.002),
         "intervocalic `/n/` must have closure landmark at t_start"
     );
     let n_mid = n_res
@@ -1291,7 +1349,11 @@ fn test_p2_mora_timing_intrinsic_vowels_and_auto_breath_phrasing() {
     // 3. Automatic breath phrasing on long unpunctuated utterance (>= 18 moras)
     let long_unpunct = "東京へは新幹線で行きますが今日はとてもいい天気です";
     let long_res = compile_japanese_utterance(long_unpunct, None);
-    assert_strict_ground_truth(&long_res.ground_truth, long_res.plan.duration, "long-breath");
+    assert_strict_ground_truth(
+        &long_res.ground_truth,
+        long_res.plan.duration,
+        "long-breath",
+    );
     let breath_pauses: Vec<_> = long_res
         .tokens
         .iter()
@@ -1312,9 +1374,7 @@ fn test_p2_mora_timing_intrinsic_vowels_and_auto_breath_phrasing() {
         }),
     );
     assert_strict_ground_truth(&male_res.ground_truth, male_res.plan.duration, "male-p2");
-    assert!(
-        japanese_vowel_formant_by_gender(VoiceGender::Male, "a").unwrap()[3] >= 3650.0
-    );
+    assert!(japanese_vowel_formant_by_gender(VoiceGender::Male, "a").unwrap()[3] >= 3650.0);
 
     // 5. NJD compound & particle accent sandhi verification under jpreprocess-embedded
     #[cfg(feature = "jpreprocess-embedded")]
@@ -1467,4 +1527,3 @@ fn test_jpreprocess_vu_surface_mora_alignment() {
         .unwrap();
     assert_eq!(conv_nasal.text, "m");
 }
-

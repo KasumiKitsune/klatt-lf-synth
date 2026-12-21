@@ -256,7 +256,20 @@ fn is_unambiguous_english_word(lower: &str) -> bool {
 fn is_weak_english_overlap_word(lower: &str) -> bool {
     matches!(
         lower,
-        "i" | "a" | "you" | "me" | "he" | "she" | "we" | "so" | "to" | "do" | "no" | "go" | "be" | "song" | "long"
+        "i" | "a"
+            | "you"
+            | "me"
+            | "he"
+            | "she"
+            | "we"
+            | "so"
+            | "to"
+            | "do"
+            | "no"
+            | "go"
+            | "be"
+            | "song"
+            | "long"
     )
 }
 
@@ -301,17 +314,18 @@ fn is_strict_mandarin_pinyin(lower: &str) -> bool {
         return true;
     }
 
-    let (ini, rest) = if lower.starts_with("zh") || lower.starts_with("ch") || lower.starts_with("sh") {
-        (&lower[..2], &lower[2..])
-    } else if let Some(c0) = lower.chars().next() {
-        if "bpmfdtnlgkhjqxrzcs".contains(c0) {
-            (&lower[..1], &lower[1..])
+    let (ini, rest) =
+        if lower.starts_with("zh") || lower.starts_with("ch") || lower.starts_with("sh") {
+            (&lower[..2], &lower[2..])
+        } else if let Some(c0) = lower.chars().next() {
+            if "bpmfdtnlgkhjqxrzcs".contains(c0) {
+                (&lower[..1], &lower[1..])
+            } else {
+                return false;
+            }
         } else {
             return false;
-        }
-    } else {
-        return false;
-    };
+        };
 
     if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_lowercase() || c == 'ü') {
         return false;
@@ -321,40 +335,147 @@ fn is_strict_mandarin_pinyin(lower: &str) -> bool {
 
     if "bpmf".contains(ini) {
         if ini == "f" {
-            return matches!(f, "a" | "o" | "ei" | "ou" | "an" | "en" | "ang" | "eng" | "u");
+            return matches!(
+                f,
+                "a" | "o" | "ei" | "ou" | "an" | "en" | "ang" | "eng" | "u"
+            );
         }
         return matches!(
             f,
-            "a" | "o" | "ai" | "ei" | "ao" | "ou" | "an" | "en" | "ang" | "eng" | "i" | "ie" | "iao" | "iu" | "ian" | "in" | "ing" | "u"
+            "a" | "o"
+                | "ai"
+                | "ei"
+                | "ao"
+                | "ou"
+                | "an"
+                | "en"
+                | "ang"
+                | "eng"
+                | "i"
+                | "ie"
+                | "iao"
+                | "iu"
+                | "ian"
+                | "in"
+                | "ing"
+                | "u"
         );
     }
     if "dtnl".contains(ini) {
         return matches!(
             f,
-            "a" | "e" | "ai" | "ei" | "ao" | "ou" | "an" | "en" | "ang" | "eng" | "ong" | "i" | "ia" | "ie" | "iao" | "iu" | "ian" | "in" | "iang" | "ing" | "u" | "uo" | "ui" | "uan" | "un" | "v" | "ve" | "ue"
+            "a" | "e"
+                | "ai"
+                | "ei"
+                | "ao"
+                | "ou"
+                | "an"
+                | "en"
+                | "ang"
+                | "eng"
+                | "ong"
+                | "i"
+                | "ia"
+                | "ie"
+                | "iao"
+                | "iu"
+                | "ian"
+                | "in"
+                | "iang"
+                | "ing"
+                | "u"
+                | "uo"
+                | "ui"
+                | "uan"
+                | "un"
+                | "v"
+                | "ve"
+                | "ue"
         );
     }
     if "gkh".contains(ini) {
         return matches!(
             f,
-            "a" | "e" | "ai" | "ei" | "ao" | "ou" | "an" | "en" | "ang" | "eng" | "ong" | "u" | "ua" | "uo" | "uai" | "ui" | "uan" | "un" | "uang"
+            "a" | "e"
+                | "ai"
+                | "ei"
+                | "ao"
+                | "ou"
+                | "an"
+                | "en"
+                | "ang"
+                | "eng"
+                | "ong"
+                | "u"
+                | "ua"
+                | "uo"
+                | "uai"
+                | "ui"
+                | "uan"
+                | "un"
+                | "uang"
         );
     }
     if "jqx".contains(ini) {
         return matches!(
             f,
-            "i" | "ia" | "ie" | "iao" | "iu" | "ian" | "in" | "iang" | "ing" | "iong" | "u" | "ue" | "uan" | "un" | "v" | "ve"
+            "i" | "ia"
+                | "ie"
+                | "iao"
+                | "iu"
+                | "ian"
+                | "in"
+                | "iang"
+                | "ing"
+                | "iong"
+                | "u"
+                | "ue"
+                | "uan"
+                | "un"
+                | "v"
+                | "ve"
         );
     }
     if ini == "r" {
         return matches!(
             f,
-            "e" | "i" | "ao" | "ou" | "an" | "en" | "ang" | "eng" | "ong" | "u" | "ua" | "uo" | "ui" | "uan" | "un"
+            "e" | "i"
+                | "ao"
+                | "ou"
+                | "an"
+                | "en"
+                | "ang"
+                | "eng"
+                | "ong"
+                | "u"
+                | "ua"
+                | "uo"
+                | "ui"
+                | "uan"
+                | "un"
         );
     }
     matches!(
         f,
-        "a" | "e" | "i" | "ai" | "ei" | "ao" | "ou" | "an" | "en" | "ang" | "eng" | "ong" | "u" | "ua" | "uo" | "uai" | "ui" | "uan" | "un" | "uang"
+        "a" | "e"
+            | "i"
+            | "ai"
+            | "ei"
+            | "ao"
+            | "ou"
+            | "an"
+            | "en"
+            | "ang"
+            | "eng"
+            | "ong"
+            | "u"
+            | "ua"
+            | "uo"
+            | "uai"
+            | "ui"
+            | "uan"
+            | "un"
+            | "uang"
     )
 }
 
@@ -391,7 +512,21 @@ fn is_strict_japanese_romaji(lower: &str) -> bool {
             2
         } else if matches!(
             bytes[pos],
-            b'k' | b's' | b't' | b'n' | b'h' | b'm' | b'y' | b'r' | b'w' | b'g' | b'z' | b'd' | b'b' | b'p' | b'j' | b'f'
+            b'k' | b's'
+                | b't'
+                | b'n'
+                | b'h'
+                | b'm'
+                | b'y'
+                | b'r'
+                | b'w'
+                | b'g'
+                | b'z'
+                | b'd'
+                | b'b'
+                | b'p'
+                | b'j'
+                | b'f'
         ) {
             1
         } else {
@@ -439,10 +574,7 @@ fn has_distinctive_english_orthography(lower: &str) -> bool {
             return true;
         }
     }
-    if lower.ends_with('r') && lower != "er" {
-        return true;
-    }
-    false
+    lower.ends_with('r') && lower != "er"
 }
 
 fn is_arpabet_lyric_string(raw: &str) -> bool {
@@ -593,9 +725,7 @@ pub fn detect_singing_language(notes: &[SingingNote]) -> SingingLanguage {
         if lower.len() >= 2 {
             let mut chs = lower.chars();
             let last = chs.next_back().unwrap_or(' ');
-            if ('1'..='5').contains(&last)
-                && chs.all(|c| c.is_ascii_lowercase() || c == 'ü')
-            {
+            if ('1'..='5').contains(&last) && chs.all(|c| c.is_ascii_lowercase() || c == 'ü') {
                 return SingingLanguage::Zh;
             }
         }
@@ -907,7 +1037,7 @@ fn build_syllable_spec_from_token(
     } else if nucleus == "AXR" {
         ("AXR_OPEN".to_string(), Some("AXR".to_string()))
     } else if nucleus == "AX" {
-        let before_dark_l = coda.first().map_or(false, |c| c.sym == "L_DARK");
+        let before_dark_l = coda.first().is_some_and(|c| c.sym == "L_DARK");
         let pk = if before_dark_l {
             "AX_LAT"
         } else if coda.is_empty() {
@@ -1024,7 +1154,12 @@ fn fit_parsed_syllables_to_slots(
 }
 
 fn clean_word_surface(raw: &str) -> &str {
-    raw.trim_matches(|c: char| matches!(c, ',' | '.' | ';' | ':' | '!' | '?' | '\'' | '"' | '“' | '”' | '‘' | '’' | '(' | ')'))
+    raw.trim_matches(|c: char| {
+        matches!(
+            c,
+            ',' | '.' | ';' | ':' | '!' | '?' | '\'' | '"' | '“' | '”' | '‘' | '’' | '(' | ')'
+        )
+    })
 }
 
 fn parse_word_into_tokens(
@@ -1082,7 +1217,11 @@ fn parse_word_into_tokens(
                 }
             }
             return parse_arpabet_string(
-                if next_starts_vowel { "DH IY0" } else { "DH AX0" },
+                if next_starts_vowel {
+                    "DH IY0"
+                } else {
+                    "DH AX0"
+                },
                 Some(clean),
             );
         }
@@ -1130,7 +1269,12 @@ fn is_rest_note(note: &SingingNote, parsed_midi: Option<f64>) -> bool {
     if parsed_midi.is_none() {
         return true;
     }
-    let lyr = note.lyric.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+    let lyr = note
+        .lyric
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     matches!(lyr.as_str(), "r" | "rest" | "sil")
 }
 
@@ -1209,47 +1353,49 @@ fn build_english_phrase_context_tokens(
     let n = notes.len();
     let mut phrase_words: Vec<(usize, String, f64)> = Vec::new();
 
-    let flush_phrase = |phrase_words: &mut Vec<(usize, String, f64)>,
-                        ctx_map: &mut std::collections::HashMap<usize, Vec<ParsedEnglishToken>>| {
-        if phrase_words.len() < 2 {
-            phrase_words.clear();
-            return;
-        }
-        let phrase_text = phrase_words
-            .iter()
-            .map(|(_, w, _)| w.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
-        let parsed_groups = group_parsed_tokens_by_word(parse_english_sequence(&phrase_text));
-        if parsed_groups.len() == phrase_words.len() {
-            for ((head_idx, word, total_beats), syls) in
-                phrase_words.iter().zip(parsed_groups.into_iter())
-            {
-                let lower = word.to_ascii_lowercase();
-                if singing_word_syllables_override(&lower).is_some()
-                    || standalone_syllable_arpabet(&lower).is_some()
+    let flush_phrase =
+        |phrase_words: &mut Vec<(usize, String, f64)>,
+         ctx_map: &mut std::collections::HashMap<usize, Vec<ParsedEnglishToken>>| {
+            if phrase_words.len() < 2 {
+                phrase_words.clear();
+                return;
+            }
+            let phrase_text = phrase_words
+                .iter()
+                .map(|(_, w, _)| w.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let parsed_groups = group_parsed_tokens_by_word(parse_english_sequence(&phrase_text));
+            if parsed_groups.len() == phrase_words.len() {
+                for ((head_idx, word, total_beats), syls) in phrase_words.iter().zip(parsed_groups)
                 {
-                    continue;
-                }
-                let is_weak_func = is_function_weak_form_word(&lower);
-                // Duration-aware weak forms:
-                // - Short pickup/function words (< 0.5 beats): keep connected weak form from clause parser.
-                // - Sustained melodic notes (>= 0.5 beats) on weak function words (other than `the`/`a`/`an`):
-                //   prefer full vowel citation pronunciation instead of reduced schwa.
-                if is_weak_func && *total_beats >= 0.5 && !matches!(lower.as_str(), "the" | "a" | "an")
-                {
-                    continue;
-                }
-                if matches!(lower.as_str(), "the" | "a" | "an") && *total_beats >= 1.5 {
-                    continue;
-                }
-                if !syls.is_empty() {
-                    ctx_map.insert(*head_idx, syls);
+                    let lower = word.to_ascii_lowercase();
+                    if singing_word_syllables_override(&lower).is_some()
+                        || standalone_syllable_arpabet(&lower).is_some()
+                    {
+                        continue;
+                    }
+                    let is_weak_func = is_function_weak_form_word(&lower);
+                    // Duration-aware weak forms:
+                    // - Short pickup/function words (< 0.5 beats): keep connected weak form from clause parser.
+                    // - Sustained melodic notes (>= 0.5 beats) on weak function words (other than `the`/`a`/`an`):
+                    //   prefer full vowel citation pronunciation instead of reduced schwa.
+                    if is_weak_func
+                        && *total_beats >= 0.5
+                        && !matches!(lower.as_str(), "the" | "a" | "an")
+                    {
+                        continue;
+                    }
+                    if matches!(lower.as_str(), "the" | "a" | "an") && *total_beats >= 1.5 {
+                        continue;
+                    }
+                    if !syls.is_empty() {
+                        ctx_map.insert(*head_idx, syls);
+                    }
                 }
             }
-        }
-        phrase_words.clear();
-    };
+            phrase_words.clear();
+        };
 
     let mut i = 0usize;
     while i < n {
@@ -1299,7 +1445,11 @@ fn build_english_phrase_context_tokens(
                 }
                 let has_hyphen = prev_raw.ends_with('-') || next_raw.starts_with('-');
                 let c_next = clean_word_surface(next_raw).trim_matches('-');
-                let candidate = format!("{}{}", joined_clean.to_ascii_lowercase(), c_next.to_ascii_lowercase());
+                let candidate = format!(
+                    "{}{}",
+                    joined_clean.to_ascii_lowercase(),
+                    c_next.to_ascii_lowercase()
+                );
                 let can_join = !joined_clean.is_empty()
                     && !c_next.is_empty()
                     && (has_hyphen
@@ -1432,7 +1582,11 @@ pub fn resolve_english_note_lyrics(
             let mut split_note_indices: Vec<usize> = vec![i];
             let mut disp_parts: Vec<&str> = vec![{
                 let s = clean_word_surface(raw_lyric);
-                if s.is_empty() { raw_lyric } else { s }
+                if s.is_empty() {
+                    raw_lyric
+                } else {
+                    s
+                }
             }];
             let mut joined = clean_word_surface(raw_lyric)
                 .trim_matches('-')
@@ -1501,15 +1655,13 @@ pub fn resolve_english_note_lyrics(
                         liaison_event_label: None,
                     });
                 }
-                let next_word_after_chain =
-                    find_next_lexical_word(notes, parsed_midis, chain_scan);
+                let next_word_after_chain = find_next_lexical_word(notes, parsed_midis, chain_scan);
                 let raw_tokens = if let Some(ctx_toks) = phrase_ctx.get(&i) {
                     ctx_toks.clone()
                 } else {
                     parse_word_into_tokens(&joined, next_word_after_chain, false)
                 };
-                let fitted =
-                    fit_parsed_syllables_to_slots(&raw_tokens, split_note_indices.len());
+                let fitted = fit_parsed_syllables_to_slots(&raw_tokens, split_note_indices.len());
                 let last_real_idx = fitted.len().min(split_note_indices.len()).saturating_sub(1);
 
                 for (s_idx, &n_idx) in split_note_indices.iter().enumerate() {
@@ -1534,7 +1686,11 @@ pub fn resolve_english_note_lyrics(
         }
 
         let next_word_after = find_next_lexical_word(notes, parsed_midis, scan);
-        let eff_lyric = if raw_lyric.is_empty() { "ah" } else { raw_lyric };
+        let eff_lyric = if raw_lyric.is_empty() {
+            "ah"
+        } else {
+            raw_lyric
+        };
         let word_beats: f64 = slot_note_indices
             .iter()
             .map(|&idx| note_effective_beats(&notes[idx]))

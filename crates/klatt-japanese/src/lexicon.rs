@@ -6,17 +6,15 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 pub use crate::lexicon_tables::{
     lookup_extended_kana_digraph, lookup_extended_kana_monograph, lookup_fallback_stem_accent,
-    lookup_kana_digraph, lookup_kana_monograph, lookup_tokyo_accent_lexicon,
-    EncliticParticleSpec, KanaTuple, RomajiTuple, TokyoAccentLexiconEntry,
-    BOUNDARY_PARTICLES_AFTER_KANJI, BUILTIN_HIGH_FREQ_KANJI_FALLBACK,
-    COMBINED_KANJI_FALLBACK_SORTED, ENCLITIC_PARTICLES_SORTED, EXTENDED_ROMAJI_CV_TABLE,
-    FALLBACK_STEM_ACCENT_ENTRIES, KANJI_PHRASE_REPLACEMENTS, KANJI_PHRASE_REPLACEMENTS_SORTED,
-    ROMAJI_CV_TABLE, TOKYO_ACCENT_LEXICON_ENTRIES,
+    lookup_kana_digraph, lookup_kana_monograph, lookup_tokyo_accent_lexicon, EncliticParticleSpec,
+    KanaTuple, RomajiTuple, TokyoAccentLexiconEntry, BOUNDARY_PARTICLES_AFTER_KANJI,
+    BUILTIN_HIGH_FREQ_KANJI_FALLBACK, COMBINED_KANJI_FALLBACK_SORTED, ENCLITIC_PARTICLES_SORTED,
+    EXTENDED_ROMAJI_CV_TABLE, FALLBACK_STEM_ACCENT_ENTRIES, KANJI_PHRASE_REPLACEMENTS,
+    KANJI_PHRASE_REPLACEMENTS_SORTED, ROMAJI_CV_TABLE, TOKYO_ACCENT_LEXICON_ENTRIES,
 };
 use crate::types::JapaneseLexiconResult;
 
-pub type JapaneseLexiconResolver =
-    Arc<dyn Fn(&str) -> Option<JapaneseLexiconResult> + Send + Sync>;
+pub type JapaneseLexiconResolver = Arc<dyn Fn(&str) -> Option<JapaneseLexiconResult> + Send + Sync>;
 
 #[derive(Default)]
 struct CustomLexiconState {
@@ -205,10 +203,7 @@ pub fn count_kana_moras(hira: &str) -> usize {
         }
         let mut one = [0u8; 4];
         let one_s = ch.encode_utf8(&mut one);
-        if ch == 'っ'
-            || ch == 'ん'
-            || ch == 'ー'
-            || lookup_extended_kana_monograph(one_s).is_some()
+        if ch == 'っ' || ch == 'ん' || ch == 'ー' || lookup_extended_kana_monograph(one_s).is_some()
         {
             count += 1;
         }
@@ -290,12 +285,11 @@ pub fn resolve_extended_bunsetsu<'a>(clean_kana_key: &'a str) -> BunsetsuResolut
 
 fn match_boundary_particle(rest: &str) -> Option<&'static str> {
     let hira = katakana_to_hiragana_preserve_choon(rest);
-    for &p in BOUNDARY_PARTICLES_AFTER_KANJI {
-        if hira.starts_with(p) {
-            return Some(p);
-        }
-    }
-    None
+    BOUNDARY_PARTICLES_AFTER_KANJI
+        .iter()
+        .find(|&&p| hira.starts_with(p))
+        .copied()
+        .map(|v| v as _)
 }
 
 fn starts_with_content_word(s: &str, include_fallback: bool) -> bool {
@@ -384,7 +378,9 @@ fn insert_accent_marker_into_kana(clean: &str, accent: i32) -> String {
                 i += 1;
                 continue;
             }
-            if ch == 'm' && i + 1 < lower_chars.len() && matches!(lower_chars[i + 1], 'b' | 'p' | 'm')
+            if ch == 'm'
+                && i + 1 < lower_chars.len()
+                && matches!(lower_chars[i + 1], 'b' | 'p' | 'm')
             {
                 mora_end_offsets.push(i + 1);
                 i += 1;
@@ -393,10 +389,8 @@ fn insert_accent_marker_into_kana(clean: &str, accent: i32) -> String {
             if ch == 'n' {
                 let next_ch = lower_chars.get(i + 1).copied();
                 let next_norm = next_ch.and_then(|nc| macron_to_vowel(nc).or(Some(nc)));
-                let before_vowel_or_y = matches!(
-                    next_norm,
-                    Some('a' | 'i' | 'u' | 'e' | 'o' | 'y')
-                );
+                let before_vowel_or_y =
+                    matches!(next_norm, Some('a' | 'i' | 'u' | 'e' | 'o' | 'y'));
                 if !before_vowel_or_y {
                     mora_end_offsets.push(i + 1);
                     i += 1;
@@ -451,10 +445,7 @@ fn insert_accent_marker_into_kana(clean: &str, accent: i32) -> String {
         }
         let mut one = [0u8; 4];
         let one_s = ch.encode_utf8(&mut one);
-        if ch == 'っ'
-            || ch == 'ん'
-            || ch == 'ー'
-            || lookup_extended_kana_monograph(one_s).is_some()
+        if ch == 'っ' || ch == 'ん' || ch == 'ー' || lookup_extended_kana_monograph(one_s).is_some()
         {
             mora_end_indices.push(i + 1);
             i += 1;
@@ -502,10 +493,7 @@ pub fn format_japanese_lexicon_result(result: &JapaneseLexiconResult) -> Option<
     }
 }
 
-fn tile_kanji_run_with_table(
-    run_chars: &[char],
-    table_sorted: &[(&str, &str)],
-) -> Option<String> {
+fn tile_kanji_run_with_table(run_chars: &[char], table_sorted: &[(&str, &str)]) -> Option<String> {
     let n = run_chars.len();
     if n < 2 {
         return None;
@@ -574,10 +562,17 @@ fn replace_kanji_with_table(
             if chars[pos..pos + k_chars.len()] != k_chars[..] {
                 continue;
             }
-            let starts_with_kanji = k_chars.first().copied().map(is_japanese_kanji).unwrap_or(false);
-            let ends_with_kanji = k_chars.last().copied().map(is_japanese_kanji).unwrap_or(false);
-            let left_blocked =
-                starts_with_kanji && pos > 0 && is_japanese_kanji(chars[pos - 1]);
+            let starts_with_kanji = k_chars
+                .first()
+                .copied()
+                .map(is_japanese_kanji)
+                .unwrap_or(false);
+            let ends_with_kanji = k_chars
+                .last()
+                .copied()
+                .map(is_japanese_kanji)
+                .unwrap_or(false);
+            let left_blocked = starts_with_kanji && pos > 0 && is_japanese_kanji(chars[pos - 1]);
             let right_blocked = ends_with_kanji
                 && pos + k_chars.len() < chars.len()
                 && is_japanese_kanji(chars[pos + k_chars.len()]);
@@ -871,10 +866,16 @@ pub fn resolve_surface_chunk_to_sub_words(chunk: &str) -> Result<Vec<String>, St
                 if chars[pos..pos + k_chars.len()] != k_chars[..] {
                     continue;
                 }
-                let starts_with_kanji =
-                    k_chars.first().copied().map(is_japanese_kanji).unwrap_or(false);
-                let ends_with_kanji =
-                    k_chars.last().copied().map(is_japanese_kanji).unwrap_or(false);
+                let starts_with_kanji = k_chars
+                    .first()
+                    .copied()
+                    .map(is_japanese_kanji)
+                    .unwrap_or(false);
+                let ends_with_kanji = k_chars
+                    .last()
+                    .copied()
+                    .map(is_japanese_kanji)
+                    .unwrap_or(false);
                 let left_blocked =
                     starts_with_kanji && pos > 0 && is_japanese_kanji(chars[pos - 1]);
                 let right_blocked = ends_with_kanji

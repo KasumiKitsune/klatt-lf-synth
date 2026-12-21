@@ -63,7 +63,7 @@ pub fn box_blur_pass(src: &[f64], dst: &mut [f64], radius: usize) {
         dst[0] = sum * inv_w;
 
         for i in 1..n {
-            let out_idx = if i >= r + 1 { i - r - 1 } else { 0 };
+            let out_idx = if i > r { i - r - 1 } else { 0 };
             let in_idx = (i + r).min(n - 1);
             sum -= src[out_idx];
             sum += src[in_idx];
@@ -83,7 +83,7 @@ pub fn box_blur_pass(src: &[f64], dst: &mut [f64], radius: usize) {
     }
 
     for i in 1..n {
-        let out_idx = if i >= r + 1 { i - r - 1 } else { 0 };
+        let out_idx = if i > r { i - r - 1 } else { 0 };
         let in_idx = (i + r).min(n - 1);
         sum -= sanitize_finite(src[out_idx]);
         sum += sanitize_finite(src[in_idx]);
@@ -397,7 +397,16 @@ pub fn pchip_eval(ts: &[f64], ys: &[f64], num_samples: usize, sr: f64) -> Vec<f6
     let mut h = vec![0.0; m.saturating_sub(1).max(1)];
     let mut delta = vec![0.0; m.saturating_sub(1).max(1)];
     let mut d = vec![0.0; m.max(1)];
-    pchip_eval_into(ts, ys, num_samples, sr, &mut out, &mut h, &mut delta, &mut d);
+    pchip_eval_into(
+        ts,
+        ys,
+        num_samples,
+        sr,
+        &mut out,
+        &mut h,
+        &mut delta,
+        &mut d,
+    );
     out
 }
 

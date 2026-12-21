@@ -35,16 +35,17 @@ pub fn apply_causal_cavity_fir64_in_place(
         return;
     }
 
-    let fir: Cow<'_, [f32]> =
-        if voice_print.sample_rate == sr && voice_print.cavity_fir64.len() == VOICE_PRINT_FIR_TAPS {
-            Cow::Borrowed(&voice_print.cavity_fir64)
-        } else {
-            Cow::Owned(adapt_cavity_fir_to_sample_rate(
-                &voice_print.cavity_fir64,
-                voice_print.sample_rate,
-                sr,
-            ))
-        };
+    let fir: Cow<'_, [f32]> = if voice_print.sample_rate == sr
+        && voice_print.cavity_fir64.len() == VOICE_PRINT_FIR_TAPS
+    {
+        Cow::Borrowed(&voice_print.cavity_fir64)
+    } else {
+        Cow::Owned(adapt_cavity_fir_to_sample_rate(
+            &voice_print.cavity_fir64,
+            voice_print.sample_rate,
+            sr,
+        ))
+    };
 
     let taps = VOICE_PRINT_FIR_TAPS.min(fir.len());
     let mut h = [0.0_f64; 64];
@@ -313,8 +314,14 @@ pub fn build_closure_mask(stop_closures: &[StopClosureInterval], n: usize, sr: u
         if !cl.start.is_finite() || !cl.end.is_finite() || cl.end <= 0.0 {
             continue;
         }
-        let fi_ms = cl.fade_in_ms.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(6.5);
-        let fo_ms = cl.fade_out_ms.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(4.2);
+        let fi_ms = cl
+            .fade_in_ms
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(6.5);
+        let fo_ms = cl
+            .fade_out_ms
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(4.2);
         let fade_in_n = ((fi_ms * 0.001 * sr_f).round() as usize).max(2);
         let fade_out_n = ((fo_ms * 0.001 * sr_f).round() as usize).max(2);
         let i0_signed = (cl.start * sr_f).floor() as isize;
@@ -331,8 +338,7 @@ pub fn build_closure_mask(stop_closures: &[StopClosureInterval], n: usize, sr: u
                 1.0
             };
             let fade_out = if i1 - i < fade_out_n {
-                0.5 - 0.5
-                    * ((std::f64::consts::PI * ((i1 - i) as f64)) / (fade_out_n as f64)).cos()
+                0.5 - 0.5 * ((std::f64::consts::PI * ((i1 - i) as f64)) / (fade_out_n as f64)).cos()
             } else {
                 1.0
             };
@@ -361,8 +367,14 @@ pub fn build_closure_atten_db(
         if !cl.start.is_finite() || !cl.end.is_finite() || cl.end <= 0.0 {
             continue;
         }
-        let fi_ms = cl.fade_in_ms.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(6.5);
-        let fo_ms = cl.fade_out_ms.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(4.2);
+        let fi_ms = cl
+            .fade_in_ms
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(6.5);
+        let fo_ms = cl
+            .fade_out_ms
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(4.2);
         let target_db = cl
             .atten_db
             .filter(|v| v.is_finite())
@@ -384,8 +396,7 @@ pub fn build_closure_atten_db(
                 1.0
             };
             let fade_out = if i1 - i < fade_out_n {
-                0.5 - 0.5
-                    * ((std::f64::consts::PI * ((i1 - i) as f64)) / (fade_out_n as f64)).cos()
+                0.5 - 0.5 * ((std::f64::consts::PI * ((i1 - i) as f64)) / (fade_out_n as f64)).cos()
             } else {
                 1.0
             };

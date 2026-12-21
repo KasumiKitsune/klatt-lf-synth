@@ -132,7 +132,11 @@ fn group_into_phrases<'a>(schedule: &'a [IpaScheduledItem]) -> Vec<IntonationPhr
     for item in schedule {
         match &item.token {
             ParsedIpaToken::Pause(p) => {
-                flush(&mut buf, &mut phrases, TrailingBoundary::Boundary(p.boundary));
+                flush(
+                    &mut buf,
+                    &mut phrases,
+                    TrailingBoundary::Boundary(p.boundary),
+                );
             }
             ParsedIpaToken::Syllable(syl) => {
                 buf.push(PhraseSyllableEntry { item, syl });
@@ -291,10 +295,9 @@ pub fn build_ipa_prosody_plan(
 
     for (phrase_idx, phrase) in phrases.iter().enumerate() {
         let is_last_phrase = phrase_idx + 1 == phrases.len();
-        let ctx_non_final = is_last_phrase
-            && prosody_ctx.is_some_and(|c| !c.is_clause_final);
-        let ctx_question = is_last_phrase
-            && prosody_ctx.is_some_and(|c| c.in_question && !c.is_wh_question);
+        let ctx_non_final = is_last_phrase && prosody_ctx.is_some_and(|c| !c.is_clause_final);
+        let ctx_question =
+            is_last_phrase && prosody_ctx.is_some_and(|c| c.in_question && !c.is_wh_question);
         let ends_with_question = phrase.ends_with_question || ctx_question;
         let is_exclamation =
             phrase.trailing_boundary == TrailingBoundary::Boundary(IpaBoundaryKind::Exclamation);
@@ -368,8 +371,8 @@ pub fn build_ipa_prosody_plan(
                     } else {
                         2.15
                     };
-                    let base_st =
-                        chao_level_to_semitones(neutral_chao, Some(tone_range_st)) + register_offset_st;
+                    let base_st = chao_level_to_semitones(neutral_chao, Some(tone_range_st))
+                        + register_offset_st;
                     stages = vec![QtaStage {
                         dur,
                         t0_target: base_st + decl_start,
@@ -386,7 +389,8 @@ pub fn build_ipa_prosody_plan(
                     };
                     let d1 = CONCAVE_PIVOT_RATIO * dur;
                     let d2 = dur - d1;
-                    let st0 = chao_level_to_semitones(pts[0], Some(tone_range_st)) * stress_range_mul
+                    let st0 = chao_level_to_semitones(pts[0], Some(tone_range_st))
+                        * stress_range_mul
                         + register_offset_st
                         + stress_boost
                         + decl_start;
@@ -394,7 +398,8 @@ pub fn build_ipa_prosody_plan(
                         + register_offset_st
                         + decl_mid
                         + question_lift_mid * 0.25;
-                    let st2 = chao_level_to_semitones(pts[2], Some(tone_range_st)) * stress_range_mul
+                    let st2 = chao_level_to_semitones(pts[2], Some(tone_range_st))
+                        * stress_range_mul
                         + register_offset_st
                         + stress_boost
                         + decl_end
@@ -456,7 +461,11 @@ pub fn build_ipa_prosody_plan(
                         t0_target: st0,
                         t1_target: st1,
                         lambda: lam,
-                        eta: if is_slope { SLOPE_ANTICIPATION_ETA } else { 0.0 },
+                        eta: if is_slope {
+                            SLOPE_ANTICIPATION_ETA
+                        } else {
+                            0.0
+                        },
                     }];
                     prev_last_chao_level = p1;
                 }
@@ -537,10 +546,8 @@ pub fn build_ipa_prosody_plan(
                         let st0 = (if is_phrase_initial { 2.52 } else { 2.25 })
                             + register_offset_st
                             + decl_start * decl_scale;
-                        let st1 = 2.66
-                            + register_offset_st
-                            + decl_end * decl_scale
-                            + question_lift_end;
+                        let st1 =
+                            2.66 + register_offset_st + decl_end * decl_scale + question_lift_end;
                         let lam = if syl.tone.is_checked {
                             LAMBDA_CHECKED
                         } else {
@@ -581,10 +588,8 @@ pub fn build_ipa_prosody_plan(
                 } else if passed_nuclear_stress {
                     amplitude_mul = 0.90;
                     let st0 = -1.60 + register_offset_st + decl_start * decl_scale;
-                    let st1 = -1.60
-                        + register_offset_st
-                        + decl_end * decl_scale
-                        + question_lift_end;
+                    let st1 =
+                        -1.60 + register_offset_st + decl_end * decl_scale + question_lift_end;
                     let lam = if syl.tone.is_checked {
                         LAMBDA_CHECKED
                     } else {
@@ -600,10 +605,7 @@ pub fn build_ipa_prosody_plan(
                 } else {
                     amplitude_mul = 0.95;
                     let st0 = 0.15 + register_offset_st + decl_start * decl_scale;
-                    let st1 = 0.25
-                        + register_offset_st
-                        + decl_end * decl_scale
-                        + question_lift_end;
+                    let st1 = 0.25 + register_offset_st + decl_end * decl_scale + question_lift_end;
                     let lam = if syl.tone.is_checked {
                         LAMBDA_CHECKED
                     } else {
@@ -718,13 +720,14 @@ pub fn build_ipa_prosody_plan(
                     ends_with_question,
                     is_continuation_phrase,
                 );
-                let post_accent_drop_mul =
-                    if !phrase.has_lexical_tone && any_downstep_in_phrase && register_offset_st < -0.5
-                    {
-                        0.92
-                    } else {
-                        1.0
-                    };
+                let post_accent_drop_mul = if !phrase.has_lexical_tone
+                    && any_downstep_in_phrase
+                    && register_offset_st < -0.5
+                {
+                    0.92
+                } else {
+                    1.0
+                };
                 let final_exhale_unmarked_mul = if !phrase.has_lexical_tone
                     && !any_downstep_in_phrase
                     && !any_stress_in_phrase
@@ -736,9 +739,17 @@ pub fn build_ipa_prosody_plan(
                 } else {
                     1.0
                 };
-                let exclam_mul = if is_exclamation && is_phrase_final { 1.07 } else { 1.0 };
+                let exclam_mul = if is_exclamation && is_phrase_final {
+                    1.07
+                } else {
+                    1.0
+                };
                 amplitude_mul = clamp(
-                    amplitude_mul * syl_arch * post_accent_drop_mul * final_exhale_unmarked_mul * exclam_mul,
+                    amplitude_mul
+                        * syl_arch
+                        * post_accent_drop_mul
+                        * final_exhale_unmarked_mul
+                        * exclam_mul,
                     0.68,
                     1.22,
                 );
@@ -777,14 +788,15 @@ pub fn build_ipa_prosody_plan(
                 };
 
                 let mut active_idx = 0usize;
-                while active_idx + 1 < stages.len()
-                    && tau > stage_starts[active_idx + 1] + 1e-12
-                {
+                while active_idx + 1 < stages.len() && tau > stage_starts[active_idx + 1] + 1e-12 {
                     active_idx += 1;
                 }
                 let local_tau = (tau - stage_starts[active_idx]).max(0.0);
-                let st_state =
-                    evaluate_qta_stage(stages[active_idx], stage_init_states[active_idx], local_tau);
+                let st_state = evaluate_qta_stage(
+                    stages[active_idx],
+                    stage_init_states[active_idx],
+                    local_tau,
+                );
 
                 let phrase_tail_factor =
                     if is_phrase_final && !ends_with_question && !is_continuation_rise {
@@ -797,25 +809,23 @@ pub fn build_ipa_prosody_plan(
                 let mut effort_tilt_bias_db = 0.0;
                 let mut effort_rd_bias = 0.0;
                 if phrase_syl_count >= 3 {
-                    let u_phr_inst = clamp((idx as f64 + u_syl) / phrase_syl_count as f64, 0.0, 1.0);
+                    let u_phr_inst =
+                        clamp((idx as f64 + u_syl) / phrase_syl_count as f64, 0.0, 1.0);
                     let inst_arch = eval_ipa_breath_group_arch(
                         u_phr_inst,
                         ends_with_question,
                         is_continuation_phrase,
                     );
                     let effort_db = 20.0 * inst_arch.max(0.70).log10();
-                    let exhale_tail = if !ends_with_question
-                        && !is_continuation_phrase
-                        && u_phr_inst > 0.70
-                    {
-                        0.5 - 0.5 * (PI * ((u_phr_inst - 0.70) / 0.30)).cos()
-                    } else {
-                        0.0
-                    };
+                    let exhale_tail =
+                        if !ends_with_question && !is_continuation_phrase && u_phr_inst > 0.70 {
+                            0.5 - 0.5 * (PI * ((u_phr_inst - 0.70) / 0.30)).cos()
+                        } else {
+                            0.0
+                        };
                     effort_tilt_bias_db =
                         clamp(-0.52 * effort_db + 0.85 * exhale_tail, -0.55, 1.35);
-                    effort_rd_bias =
-                        clamp(-0.020 * effort_db + 0.045 * exhale_tail, -0.025, 0.055);
+                    effort_rd_bias = clamp(-0.020 * effort_db + 0.045 * exhale_tail, -0.025, 0.055);
                 }
 
                 let samp = compute_covariation_sample(

@@ -553,20 +553,11 @@ impl<'a> SanitizedConsonant<'a> {
             jet_high,
             apply_jet_shelf: c
                 .tilt_db_per_oct
-                .map_or(true, |v| v.is_finite() && v.abs() > 1e-12),
+                .is_none_or(|v| v.is_finite() && v.abs() > 1e-12),
             jet_shelf_db: sanitize_opt_f64(c.jet_shelf_db, 2.2, -24.0, 24.0),
-            w1: c
-                .w1
-                .filter(|v| v.is_finite())
-                .map(|v| clamp(v, 0.0, 4.0)),
-            w2: c
-                .w2
-                .filter(|v| v.is_finite())
-                .map(|v| clamp(v, 0.0, 4.0)),
-            w3: c
-                .w3
-                .filter(|v| v.is_finite())
-                .map(|v| clamp(v, 0.0, 4.0)),
+            w1: c.w1.filter(|v| v.is_finite()).map(|v| clamp(v, 0.0, 4.0)),
+            w2: c.w2.filter(|v| v.is_finite()).map(|v| clamp(v, 0.0, 4.0)),
+            w3: c.w3.filter(|v| v.is_finite()).map(|v| clamp(v, 0.0, 4.0)),
             jet_mix: sanitize_opt_f64(c.jet_mix, 0.3, 0.0, 4.0),
             peak2_mix: sanitize_opt_f64(c.peak2_mix, 0.34, 0.0, 4.0),
             ear_dip_db: sanitize_opt_f64(c.ear_dip_db, -2.2, -3.4, 0.0),
@@ -744,10 +735,7 @@ pub fn synthesize_consonant_track(
                     // [ǃ] Postalveolar hollow cork-pop ("p'TOK!"): bold expanding-cavity rarefaction pop
                     // sweeping downward ~25% over 6-9 ms (~1600 -> 1200 Hz) with thickened body
                     (
-                        vec![
-                            (0.0, 1.00, 0.38),
-                            (1.65, 0.38, 0.32),
-                        ],
+                        vec![(0.0, 1.00, 0.38), (1.65, 0.38, 0.32)],
                         1.29,
                         0.96,
                         4.8,
@@ -796,7 +784,11 @@ pub fn synthesize_consonant_track(
             let mut last_pulse_s = 0usize;
             let mut chirp_anchor_s = 0usize;
             for (p_idx, (off_ms, p_amp, w_ms)) in pulses.drain(..).enumerate() {
-                let jitter_ms = if p_idx == 0 { 0.0 } else { next_jitter() * 0.22 };
+                let jitter_ms = if p_idx == 0 {
+                    0.0
+                } else {
+                    next_jitter() * 0.22
+                };
                 let start_s = (((off_ms + jitter_ms).max(0.0)) * 0.001 * sr_f).round() as usize;
                 if p_idx == main_pulse_idx {
                     chirp_anchor_s = start_s;
@@ -841,9 +833,19 @@ pub fn synthesize_consonant_track(
             );
 
             let (body_f0, body_f1, body_bw, w_body) = match click_place {
-                0 => (clamp(p1 * 0.92, 740.0, 960.0), clamp(p1 * 0.68, 560.0, 740.0), 125.0, 0.28),
+                0 => (
+                    clamp(p1 * 0.92, 740.0, 960.0),
+                    clamp(p1 * 0.68, 560.0, 740.0),
+                    125.0,
+                    0.28,
+                ),
                 1 => (1650.0, 1480.0, 300.0, 0.05),
-                2 => (clamp(p1 * 0.96, 980.0, 1280.0), clamp(p1 * 0.74, 760.0, 1020.0), 135.0, 0.16),
+                2 => (
+                    clamp(p1 * 0.96, 980.0, 1280.0),
+                    clamp(p1 * 0.74, 760.0, 1020.0),
+                    135.0,
+                    0.16,
+                ),
                 3 => (1360.0, 1120.0, 165.0, 0.09),
                 _ => (1080.0, 870.0, 118.0, 0.36), // [ǁ] expanding 1080->870 Hz hollow cheek-pop!
             };
@@ -948,6 +950,7 @@ pub fn synthesize_consonant_track(
                 shaped[k] = s_val;
             }
 
+            #[allow(clippy::approx_constant)]
             run_biquad_in_place(
                 &mut shaped,
                 biquad_coeffs_hpf(240.0_f64.min(0.45 * sr_f), sr_f, 0.7071),
@@ -967,9 +970,9 @@ pub fn synthesize_consonant_track(
             // Gentle post-pulse tail decay so narrow cavity modes ring out naturally for 5-9 cycles
             // (tau ~ 3.8-5.5 ms) instead of getting choked into a 2-cycle [t] tick.
             let decay_tau = match click_place {
-                2 => 0.018 * sr_f, // [ǃ] let 85-95 Hz woody cavity mode ring naturally 6-9 cycles
-                3 => 0.016 * sr_f, // [ǂ] let 95-105 Hz palatal snap ring cleanly 6-9 cycles
-                0 => 0.012 * sr_f, // [ʘ] warm lip-cavity ring after last peel snap
+                2 => 0.018 * sr_f,  // [ǃ] let 85-95 Hz woody cavity mode ring naturally 6-9 cycles
+                3 => 0.016 * sr_f,  // [ǂ] let 95-105 Hz palatal snap ring cleanly 6-9 cycles
+                0 => 0.012 * sr_f,  // [ʘ] warm lip-cavity ring after last peel snap
                 _ => 0.0095 * sr_f, // [ǀ, ǁ] crisp decay after final micro-cavitation snap
             };
             let head_fade = ((0.00014 * sr_f).round() as usize).max(2);
@@ -986,7 +989,8 @@ pub fn synthesize_consonant_track(
                 if len - 1 - k < tail_fade {
                     env *= 0.5
                         - 0.5
-                            * ((std::f64::consts::PI * ((len - 1 - k) as f64)) / (tail_fade as f64))
+                            * ((std::f64::consts::PI * ((len - 1 - k) as f64))
+                                / (tail_fade as f64))
                                 .cos();
                 }
                 shaped[k] *= env;
@@ -1017,8 +1021,8 @@ pub fn synthesize_consonant_track(
             } else {
                 1.2
             };
-            let atk_n = ((s.attack_ms.unwrap_or(default_atk_ms) * 0.001 * sr_f).round() as usize)
-                .max(4);
+            let atk_n =
+                ((s.attack_ms.unwrap_or(default_atk_ms) * 0.001 * sr_f).round() as usize).max(4);
             let default_decay = if is_ejective { 0.40 } else { 0.46 };
             let tau = ((core_len as f64) * s.decay_frac.unwrap_or(default_decay)).max(2.0);
             for (k, slot) in raw.iter_mut().enumerate() {
@@ -1142,7 +1146,8 @@ pub fn synthesize_consonant_track(
             let mut jet_buf = vec![0.0; work_len];
             run_bandpass_into(&raw, jet_lo, jet_hi, sr_f, &mut jet_buf, 2, 1);
             if s.apply_jet_shelf {
-                let shelf_hz = sanitize_freq(Some((jet_lo * jet_hi).sqrt()), 1400.0, 1400.0, 0.43, sr_f);
+                let shelf_hz =
+                    sanitize_freq(Some((jet_lo * jet_hi).sqrt()), 1400.0, 1400.0, 0.43, sr_f);
                 let sibilant_air_boost = if p1_start >= 3600.0 { 2.8 } else { 1.4 };
                 let shelf_gain_db = clamp(s.jet_shelf_db + sibilant_air_boost, -24.0, 24.0);
                 run_biquad_in_place(
@@ -1205,9 +1210,8 @@ pub fn synthesize_consonant_track(
 
             let mut shaped = vec![0.0; len];
             for k in 0..len {
-                let mut s_val = w1 * r1[k + pad] * g1
-                    + w2 * r2[k + pad] * g2
-                    + w_j * jet_buf[k + pad] * g_j;
+                let mut s_val =
+                    w1 * r1[k + pad] * g1 + w2 * r2[k + pad] * g2 + w_j * jet_buf[k + pad] * g_j;
                 if let Some((ref r3, g3, w3)) = r3_and_gain {
                     s_val += w3 * r3[k + pad] * g3;
                 }
@@ -1243,8 +1247,7 @@ pub fn synthesize_consonant_track(
                     let u = (k as f64) / denom;
                     if u > hold_f {
                         let m = 0.5
-                            - 0.5
-                                * (std::f64::consts::PI * ((u - hold_f) / (1.0 - hold_f))).cos();
+                            - 0.5 * (std::f64::consts::PI * ((u - hold_f) / (1.0 - hold_f))).cos();
                         shaped[k] = shaped[k] * (1.0 - 0.36 * m) + soft_buf[k] * (0.36 * m);
                     }
                 }
@@ -1534,9 +1537,8 @@ pub fn synthesize_consonant_track(
 
         let mut shaped = vec![0.0; len];
         for k in 0..len {
-            let mut s_val = mix1 * r1[k + pad] * g1
-                + mix2 * r2[k + pad] * g2
-                + mix_air * bp[k + pad] * g_air;
+            let mut s_val =
+                mix1 * r1[k + pad] * g1 + mix2 * r2[k + pad] * g2 + mix_air * bp[k + pad] * g_air;
             if let Some((ref r3, g3, w3)) = r3_and_gain {
                 s_val += w3 * r3[k + pad] * g3;
             }
@@ -1546,7 +1548,10 @@ pub fn synthesize_consonant_track(
             shaped[k] = s_val;
         }
         if kind == "burst" {
-            let hpf_hz = (bp_low * 0.68).max(185.0_f64.min(0.45 * sr_f)).min(0.45 * sr_f);
+            let hpf_hz = (bp_low * 0.68)
+                .max(185.0_f64.min(0.45 * sr_f))
+                .min(0.45 * sr_f);
+            #[allow(clippy::approx_constant)]
             run_biquad_in_place(&mut shaped, biquad_coeffs_hpf(hpf_hz, sr_f, 0.7071));
         }
         if let Some(slp) = s.soft_lp_hz {
@@ -1731,7 +1736,8 @@ mod tests {
     fn assert_all_finite(samples: &[f64], label: &str) {
         let bad = samples.iter().filter(|v| !v.is_finite()).count();
         assert_eq!(
-            bad, 0,
+            bad,
+            0,
             "{label}: expected 0 non-finite samples, found {bad}/{}",
             samples.len()
         );
@@ -1741,7 +1747,11 @@ mod tests {
     fn test_case_09_burst_infinite_end_does_not_overflow_or_emit_nan() {
         let sr = 24000;
         let n = 2400;
-        for transient_mode in [None, Some("click".to_string()), Some("ejective".to_string())] {
+        for transient_mode in [
+            None,
+            Some("click".to_string()),
+            Some("ejective".to_string()),
+        ] {
             let desc = ConsonantDescriptor {
                 kind: Some("burst".to_string()),
                 transient_mode,
@@ -1951,8 +1961,7 @@ mod tests {
                     amp_rel: Some(0.25),
                     ..Default::default()
                 };
-                let track =
-                    synthesize_consonant_track(&[desc], n, sr, 0.2, false, 99, None, None);
+                let track = synthesize_consonant_track(&[desc], n, sr, 0.2, false, 99, None, None);
                 assert_all_finite(&track, &format!("short len={len} use_jet={use_jet}"));
 
                 let seg = &track[i_start..i_start + len];
@@ -1965,9 +1974,7 @@ mod tests {
                     0.0,
                     "len={len} use_jet={use_jet}: release fade must taper to 0"
                 );
-                let interior_peak = seg[1..len - 1]
-                    .iter()
-                    .fold(0.0_f64, |a, &b| a.max(b.abs()));
+                let interior_peak = seg[1..len - 1].iter().fold(0.0_f64, |a, &b| a.max(b.abs()));
                 assert!(
                     interior_peak > 1e-6,
                     "len={len} use_jet={use_jet}: expected non-zero interior energy"
@@ -2166,7 +2173,16 @@ mod tests {
         );
 
         // Verify safe clamping at low, extreme, and invalid sample rates.
-        for &edge_sr in &[0.0, -24000.0, 50.0, 1000.0, 8000.0, f64::NAN, f64::INFINITY, 1e9] {
+        for &edge_sr in &[
+            0.0,
+            -24000.0,
+            50.0,
+            1000.0,
+            8000.0,
+            f64::NAN,
+            f64::INFINITY,
+            1e9,
+        ] {
             let raw = build_klatt_turbulence_excitation(256, edge_sr, 42);
             assert_all_finite(&raw, &format!("edge sr={edge_sr}"));
             let peak = raw.iter().fold(0.0_f64, |a, &b| a.max(b.abs()));

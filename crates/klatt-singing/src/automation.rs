@@ -67,11 +67,11 @@ pub fn eval_automation_lane(lane: &AutomationLane, beat: f64, sec: f64) -> Optio
     let use_sec = lane
         .points
         .iter()
-        .any(|p| p.sec.map_or(false, |s| s.is_finite()))
+        .any(|p| p.sec.is_some_and(|s| s.is_finite()))
         && !lane
             .points
             .iter()
-            .any(|p| p.beat.map_or(false, |b| b.is_finite()) && p.sec.is_none());
+            .any(|p| p.beat.is_some_and(|b| b.is_finite()) && p.sec.is_none());
 
     let query = if use_sec { sec } else { beat };
     if !query.is_finite() {
@@ -86,7 +86,9 @@ pub fn eval_automation_lane(lane: &AutomationLane, beat: f64, sec: f64) -> Optio
         let x_opt = if use_sec {
             p.sec.filter(|v| v.is_finite())
         } else {
-            p.beat.filter(|v| v.is_finite()).or_else(|| p.sec.filter(|v| v.is_finite()))
+            p.beat
+                .filter(|v| v.is_finite())
+                .or_else(|| p.sec.filter(|v| v.is_finite()))
         };
         if let Some(x) = x_opt {
             pts.push((x, p.value, p.interp.unwrap_or(AutomationInterp::Linear)));
@@ -481,7 +483,11 @@ impl TempoMapResolver {
         }
 
         if self.tail_beat <= end_beat + 1e-9 {
-            push_event(&mut out, self.tail_beat.min(end_beat), bpm_to_us(self.tail_bpm));
+            push_event(
+                &mut out,
+                self.tail_beat.min(end_beat),
+                bpm_to_us(self.tail_bpm),
+            );
         }
         if out.is_empty() {
             out.push((0.0, bpm_to_us(self.base_bpm)));
@@ -560,10 +566,9 @@ pub fn compute_humanize_deltas_with_tempo(
         let nt = &notes[i];
         let b_start = beat_starts.get(i).copied().unwrap_or(i as f64);
         let is_rest = nt.pitch.is_none()
-            || nt
-                .lyric
-                .as_deref()
-                .map_or(false, |l| matches!(l.trim().to_ascii_lowercase().as_str(), "r" | "rest" | "sil"));
+            || nt.lyric.as_deref().is_some_and(|l| {
+                matches!(l.trim().to_ascii_lowercase().as_str(), "r" | "rest" | "sil")
+            });
 
         if is_rest {
             let can_inject_breath =
@@ -617,7 +622,11 @@ pub fn compute_humanize_deltas_with_tempo(
             pitch_walk = if prev_was_rest {
                 0.55 * step
             } else {
-                clamp_safe(0.65 * pitch_walk + 0.35 * step, -drift_cents_max, drift_cents_max)
+                clamp_safe(
+                    0.65 * pitch_walk + 0.35 * step,
+                    -drift_cents_max,
+                    drift_cents_max,
+                )
             };
             pitch_walk
         } else {
@@ -632,8 +641,7 @@ pub fn compute_humanize_deltas_with_tempo(
         };
 
         // 5. Phrase-onset breath flag when preceded by silence/rest
-        let inject_breath =
-            prev_was_rest && breath_prob > 0.0 && rand.next_f64() < breath_prob;
+        let inject_breath = prev_was_rest && breath_prob > 0.0 && rand.next_f64() < breath_prob;
 
         out[i] = HumanizedNoteDelta {
             timing_shift_sec: swing_shift_sec + timing_jitter,
@@ -776,7 +784,10 @@ mod tests {
         for step in 1..=20 {
             let b = (step as f64) * 0.1;
             let v = eval_automation_lane(&lane, b, 0.0).unwrap();
-            assert!(v >= prev - 1e-12 && v <= 0.9 + 1e-12, "cubic overshoot at b={b}: {v}");
+            assert!(
+                v >= prev - 1e-12 && v <= 0.9 + 1e-12,
+                "cubic overshoot at b={b}: {v}"
+            );
             prev = v;
         }
 
@@ -823,7 +834,15 @@ mod tests {
         assert_eq!(d1, d2, "humanize must be bit-identical for same seed");
 
         // Off-beat notes (beats 0.5, 1.5) should shift later by ~(0.66 - 0.5) * 1.0 beat = 0.08s at 120 BPM
-        assert!(d1[1].timing_shift_sec > 0.06, "expected offbeat swing shift: {:?}", d1[1]);
-        assert!(d1[3].timing_shift_sec > 0.06, "expected offbeat swing shift: {:?}", d1[3]);
+        assert!(
+            d1[1].timing_shift_sec > 0.06,
+            "expected offbeat swing shift: {:?}",
+            d1[1]
+        );
+        assert!(
+            d1[3].timing_shift_sec > 0.06,
+            "expected offbeat swing shift: {:?}",
+            d1[3]
+        );
     }
 }

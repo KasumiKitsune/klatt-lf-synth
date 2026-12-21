@@ -1,5 +1,7 @@
 // Auto-generated from acousticMap.ts — exact IEEE-754 f64 female reference tables.
-use crate::types::{IpaConsonantAcousticSpec, IpaFormantQuad, IpaPhonationMode, IpaSegmentCategory};
+use crate::types::{
+    IpaConsonantAcousticSpec, IpaFormantQuad, IpaPhonationMode, IpaSegmentCategory,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StaticVowelEntry {
@@ -120,43 +122,191 @@ impl StaticConsonantEntry {
 
 // P3-b closed-loop AbS calibrated female 1.0x reference vowel table (bounded against real human recordings + phonetic monotonicity).
 pub static IPA_VOWEL_TABLE_FEMALE: &[StaticVowelEntry] = &[
-    StaticVowelEntry { base: "i", f: [300.0, 2810.0, 3480.0, 4215.0], bw: [68.0, 98.0, 152.0, 220.0] },
-    StaticVowelEntry { base: "y", f: [296.0, 2360.0, 2660.0, 3940.0], bw: [70.0, 102.0, 146.0, 216.0] },
-    StaticVowelEntry { base: "\u{0268}", f: [312.0, 1895.0, 2930.0, 4000.0], bw: [70.0, 102.0, 148.0, 218.0] },
-    StaticVowelEntry { base: "\u{0289}", f: [330.0, 1450.0, 2710.0, 3930.0], bw: [68.0, 100.0, 146.0, 216.0] },
-    StaticVowelEntry { base: "\u{026F}", f: [336.0, 1505.0, 2950.0, 4045.0], bw: [72.0, 104.0, 148.0, 218.0] },
-    StaticVowelEntry { base: "\u{026F}\u{1D5D}", f: [346.0, 1495.0, 2810.0, 4000.0], bw: [70.0, 102.0, 148.0, 218.0] },
-    StaticVowelEntry { base: "u", f: [335.0, 785.0, 2680.0, 3955.0], bw: [70.0, 96.0, 146.0, 216.0] },
-    StaticVowelEntry { base: "\u{026A}", f: [424.0, 2345.0, 3090.0, 4065.0], bw: [74.0, 102.0, 150.0, 220.0] },
-    StaticVowelEntry { base: "\u{028F}", f: [422.0, 1850.0, 2610.0, 3890.0], bw: [74.0, 104.0, 148.0, 218.0] },
-    StaticVowelEntry { base: "\u{028A}", f: [468.0, 1115.0, 2810.0, 3980.0], bw: [74.0, 100.0, 148.0, 218.0] },
-    StaticVowelEntry { base: "e", f: [438.0, 2540.0, 3075.0, 4165.0], bw: [74.0, 102.0, 150.0, 220.0] },
-    StaticVowelEntry { base: "\u{1D07}", f: [548.0, 2250.0, 3040.0, 4120.0], bw: [76.0, 104.0, 150.0, 220.0] },
-    StaticVowelEntry { base: "\u{00F8}", f: [442.0, 1820.0, 2645.0, 3935.0], bw: [75.0, 104.0, 148.0, 218.0] },
-    StaticVowelEntry { base: "\u{0258}", f: [495.0, 1755.0, 2865.0, 4010.0], bw: [75.0, 104.0, 148.0, 218.0] },
-    StaticVowelEntry { base: "\u{0275}", f: [458.0, 1265.0, 2745.0, 3935.0], bw: [75.0, 102.0, 146.0, 218.0] },
-    StaticVowelEntry { base: "\u{0264}", f: [452.0, 1560.0, 2965.0, 4085.0], bw: [76.0, 104.0, 148.0, 220.0] },
-    StaticVowelEntry { base: "o", f: [448.0, 825.0, 2865.0, 3945.0], bw: [74.0, 98.0, 148.0, 218.0] },
-    StaticVowelEntry { base: "\u{0259}", f: [545.0, 1505.0, 2845.0, 3980.0], bw: [76.0, 104.0, 148.0, 220.0] },
-    StaticVowelEntry { base: "\u{025A}", f: [495.0, 1445.0, 1785.0, 3660.0], bw: [76.0, 106.0, 156.0, 222.0] },
-    StaticVowelEntry { base: "\u{025D}", f: [570.0, 1515.0, 1730.0, 3590.0], bw: [76.0, 106.0, 152.0, 222.0] },
-    StaticVowelEntry { base: "\u{025B}", f: [640.0, 2165.0, 3045.0, 4075.0], bw: [78.0, 104.0, 150.0, 222.0] },
-    StaticVowelEntry { base: "\u{0153}", f: [630.0, 1715.0, 2685.0, 4000.0], bw: [78.0, 106.0, 148.0, 220.0] },
-    StaticVowelEntry { base: "\u{025C}", f: [652.0, 1670.0, 2895.0, 4015.0], bw: [78.0, 106.0, 148.0, 220.0] },
-    StaticVowelEntry { base: "\u{025E}", f: [622.0, 1330.0, 2640.0, 3960.0], bw: [78.0, 104.0, 148.0, 218.0] },
-    StaticVowelEntry { base: "\u{028C}", f: [678.0, 1365.0, 2925.0, 4045.0], bw: [80.0, 106.0, 150.0, 220.0] },
-    StaticVowelEntry { base: "\u{0254}", f: [620.0, 930.0, 2875.0, 3995.0], bw: [80.0, 102.0, 148.0, 220.0] },
-    StaticVowelEntry { base: "\u{00E6}", f: [830.0, 1995.0, 2980.0, 4020.0], bw: [82.0, 106.0, 152.0, 222.0] },
-    StaticVowelEntry { base: "a", f: [845.0, 1680.0, 3040.0, 4135.0], bw: [84.0, 106.0, 152.0, 224.0] },
-    StaticVowelEntry { base: "\u{0276}", f: [835.0, 1460.0, 2710.0, 3985.0], bw: [84.0, 106.0, 150.0, 222.0] },
-    StaticVowelEntry { base: "\u{0250}", f: [755.0, 1540.0, 2860.0, 4045.0], bw: [80.0, 106.0, 150.0, 222.0] },
-    StaticVowelEntry { base: "\u{1D00}", f: [860.0, 1490.0, 3000.0, 4120.0], bw: [84.0, 106.0, 152.0, 224.0] },
-    StaticVowelEntry { base: "\u{0251}", f: [815.0, 1225.0, 2835.0, 4005.0], bw: [84.0, 108.0, 150.0, 222.0] },
-    StaticVowelEntry { base: "\u{0252}", f: [770.0, 1045.0, 2865.0, 4020.0], bw: [82.0, 104.0, 148.0, 220.0] },
-    StaticVowelEntry { base: "\u{027F}", f: [338.0, 1680.0, 3280.0, 4200.0], bw: [72.0, 104.0, 154.0, 222.0] },
-    StaticVowelEntry { base: "\u{0285}", f: [368.0, 1930.0, 2470.0, 3880.0], bw: [74.0, 106.0, 150.0, 218.0] },
-    StaticVowelEntry { base: "\u{02AE}", f: [342.0, 1340.0, 2820.0, 3980.0], bw: [72.0, 102.0, 148.0, 218.0] },
-    StaticVowelEntry { base: "\u{02AF}", f: [372.0, 1490.0, 2240.0, 3820.0], bw: [74.0, 104.0, 146.0, 216.0] },
+    StaticVowelEntry {
+        base: "i",
+        f: [300.0, 2810.0, 3480.0, 4215.0],
+        bw: [68.0, 98.0, 152.0, 220.0],
+    },
+    StaticVowelEntry {
+        base: "y",
+        f: [296.0, 2360.0, 2660.0, 3940.0],
+        bw: [70.0, 102.0, 146.0, 216.0],
+    },
+    StaticVowelEntry {
+        base: "\u{0268}",
+        f: [312.0, 1895.0, 2930.0, 4000.0],
+        bw: [70.0, 102.0, 148.0, 218.0],
+    },
+    StaticVowelEntry {
+        base: "\u{0289}",
+        f: [330.0, 1450.0, 2710.0, 3930.0],
+        bw: [68.0, 100.0, 146.0, 216.0],
+    },
+    StaticVowelEntry {
+        base: "\u{026F}",
+        f: [336.0, 1505.0, 2950.0, 4045.0],
+        bw: [72.0, 104.0, 148.0, 218.0],
+    },
+    StaticVowelEntry {
+        base: "\u{026F}\u{1D5D}",
+        f: [346.0, 1495.0, 2810.0, 4000.0],
+        bw: [70.0, 102.0, 148.0, 218.0],
+    },
+    StaticVowelEntry {
+        base: "u",
+        f: [335.0, 785.0, 2680.0, 3955.0],
+        bw: [70.0, 96.0, 146.0, 216.0],
+    },
+    StaticVowelEntry {
+        base: "\u{026A}",
+        f: [424.0, 2345.0, 3090.0, 4065.0],
+        bw: [74.0, 102.0, 150.0, 220.0],
+    },
+    StaticVowelEntry {
+        base: "\u{028F}",
+        f: [422.0, 1850.0, 2610.0, 3890.0],
+        bw: [74.0, 104.0, 148.0, 218.0],
+    },
+    StaticVowelEntry {
+        base: "\u{028A}",
+        f: [468.0, 1115.0, 2810.0, 3980.0],
+        bw: [74.0, 100.0, 148.0, 218.0],
+    },
+    StaticVowelEntry {
+        base: "e",
+        f: [438.0, 2540.0, 3075.0, 4165.0],
+        bw: [74.0, 102.0, 150.0, 220.0],
+    },
+    StaticVowelEntry {
+        base: "\u{1D07}",
+        f: [548.0, 2250.0, 3040.0, 4120.0],
+        bw: [76.0, 104.0, 150.0, 220.0],
+    },
+    StaticVowelEntry {
+        base: "\u{00F8}",
+        f: [442.0, 1820.0, 2645.0, 3935.0],
+        bw: [75.0, 104.0, 148.0, 218.0],
+    },
+    StaticVowelEntry {
+        base: "\u{0258}",
+        f: [495.0, 1755.0, 2865.0, 4010.0],
+        bw: [75.0, 104.0, 148.0, 218.0],
+    },
+    StaticVowelEntry {
+        base: "\u{0275}",
+        f: [458.0, 1265.0, 2745.0, 3935.0],
+        bw: [75.0, 102.0, 146.0, 218.0],
+    },
+    StaticVowelEntry {
+        base: "\u{0264}",
+        f: [452.0, 1560.0, 2965.0, 4085.0],
+        bw: [76.0, 104.0, 148.0, 220.0],
+    },
+    StaticVowelEntry {
+        base: "o",
+        f: [448.0, 825.0, 2865.0, 3945.0],
+        bw: [74.0, 98.0, 148.0, 218.0],
+    },
+    StaticVowelEntry {
+        base: "\u{0259}",
+        f: [545.0, 1505.0, 2845.0, 3980.0],
+        bw: [76.0, 104.0, 148.0, 220.0],
+    },
+    StaticVowelEntry {
+        base: "\u{025A}",
+        f: [495.0, 1445.0, 1785.0, 3660.0],
+        bw: [76.0, 106.0, 156.0, 222.0],
+    },
+    StaticVowelEntry {
+        base: "\u{025D}",
+        f: [570.0, 1515.0, 1730.0, 3590.0],
+        bw: [76.0, 106.0, 152.0, 222.0],
+    },
+    StaticVowelEntry {
+        base: "\u{025B}",
+        f: [640.0, 2165.0, 3045.0, 4075.0],
+        bw: [78.0, 104.0, 150.0, 222.0],
+    },
+    StaticVowelEntry {
+        base: "\u{0153}",
+        f: [630.0, 1715.0, 2685.0, 4000.0],
+        bw: [78.0, 106.0, 148.0, 220.0],
+    },
+    StaticVowelEntry {
+        base: "\u{025C}",
+        f: [652.0, 1670.0, 2895.0, 4015.0],
+        bw: [78.0, 106.0, 148.0, 220.0],
+    },
+    StaticVowelEntry {
+        base: "\u{025E}",
+        f: [622.0, 1330.0, 2640.0, 3960.0],
+        bw: [78.0, 104.0, 148.0, 218.0],
+    },
+    StaticVowelEntry {
+        base: "\u{028C}",
+        f: [678.0, 1365.0, 2925.0, 4045.0],
+        bw: [80.0, 106.0, 150.0, 220.0],
+    },
+    StaticVowelEntry {
+        base: "\u{0254}",
+        f: [620.0, 930.0, 2875.0, 3995.0],
+        bw: [80.0, 102.0, 148.0, 220.0],
+    },
+    StaticVowelEntry {
+        base: "\u{00E6}",
+        f: [830.0, 1995.0, 2980.0, 4020.0],
+        bw: [82.0, 106.0, 152.0, 222.0],
+    },
+    StaticVowelEntry {
+        base: "a",
+        f: [845.0, 1680.0, 3040.0, 4135.0],
+        bw: [84.0, 106.0, 152.0, 224.0],
+    },
+    StaticVowelEntry {
+        base: "\u{0276}",
+        f: [835.0, 1460.0, 2710.0, 3985.0],
+        bw: [84.0, 106.0, 150.0, 222.0],
+    },
+    StaticVowelEntry {
+        base: "\u{0250}",
+        f: [755.0, 1540.0, 2860.0, 4045.0],
+        bw: [80.0, 106.0, 150.0, 222.0],
+    },
+    StaticVowelEntry {
+        base: "\u{1D00}",
+        f: [860.0, 1490.0, 3000.0, 4120.0],
+        bw: [84.0, 106.0, 152.0, 224.0],
+    },
+    StaticVowelEntry {
+        base: "\u{0251}",
+        f: [815.0, 1225.0, 2835.0, 4005.0],
+        bw: [84.0, 108.0, 150.0, 222.0],
+    },
+    StaticVowelEntry {
+        base: "\u{0252}",
+        f: [770.0, 1045.0, 2865.0, 4020.0],
+        bw: [82.0, 104.0, 148.0, 220.0],
+    },
+    StaticVowelEntry {
+        base: "\u{027F}",
+        f: [338.0, 1680.0, 3280.0, 4200.0],
+        bw: [72.0, 104.0, 154.0, 222.0],
+    },
+    StaticVowelEntry {
+        base: "\u{0285}",
+        f: [368.0, 1930.0, 2470.0, 3880.0],
+        bw: [74.0, 106.0, 150.0, 218.0],
+    },
+    StaticVowelEntry {
+        base: "\u{02AE}",
+        f: [342.0, 1340.0, 2820.0, 3980.0],
+        bw: [72.0, 102.0, 148.0, 218.0],
+    },
+    StaticVowelEntry {
+        base: "\u{02AF}",
+        f: [372.0, 1490.0, 2240.0, 3820.0],
+        bw: [74.0, 104.0, 146.0, 216.0],
+    },
 ];
 
 pub static IPA_CONSONANT_TABLE_FEMALE: &[StaticConsonantEntry] = &[

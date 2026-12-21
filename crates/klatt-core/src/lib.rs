@@ -57,22 +57,21 @@ pub use klatt_singing::{
     cents_to_hz, compile_singing, compile_singing_score, detect_singing_language,
     eval_automation_lane, get_singing_preset_by_id, get_singing_presets, hz_to_midi,
     import_midi_vocal, midi_to_cents, midi_to_hz, parse_pitch_str_to_midi, parse_pitch_to_midi,
-    parse_singing_dsl, preview_japanese_singing_moras, sing, sing_auto_double_track,
-    sing_ensemble, sing_to_wav, singing_presets, AutoDoubleTrackOptions, AutomationInterp,
-    AutomationLane, AutomationPoint, ChoirPart, CompileSingingMeta, CompileSingingResult,
-    EnsembleOptions, ExternalPitchCurve, HumanizeConfig, JapaneseLyricMoraPreview,
-    MandarinSingingToneMode, MidiImportOptions, MidiOverlapPolicy, NoteGroundTruth, NotePitchInput,
-    PitchOrnament, PitchOverrideMode, SingOptions, SingResult, SingToWavOptions, SingToWavResult,
-    SingingLanguage, SingingNote, SingingPresetCategory, SingingPresetGroup, SingingPresetItem,
-    SingingScoreInput, SingingStyle, StereoSingResult, TempoCurve, TempoEvent, TempoMapResolver,
-    VibratoConfig, VibratoConfigPatch, VibratoOverride, VocalAutomation, VocalScore,
-    CANTONESE_SINGING_PRESETS, ENGLISH_SINGING_PRESETS, JAPANESE_SINGING_PRESETS,
-    MANDARIN_SINGING_PRESETS, MAX_SING_DURATION_SEC, SINGING_PRESETS, SINGING_PRESET_GROUPS,
+    parse_singing_dsl, preview_japanese_singing_moras, sing, sing_auto_double_track, sing_ensemble,
+    sing_to_wav, singing_presets, AutoDoubleTrackOptions, AutomationInterp, AutomationLane,
+    AutomationPoint, ChoirPart, CompileSingingMeta, CompileSingingResult, EnsembleOptions,
+    ExternalPitchCurve, HumanizeConfig, JapaneseLyricMoraPreview, MandarinSingingToneMode,
+    MidiImportOptions, MidiOverlapPolicy, NoteGroundTruth, NotePitchInput, PitchOrnament,
+    PitchOverrideMode, SingOptions, SingResult, SingToWavOptions, SingToWavResult, SingingLanguage,
+    SingingNote, SingingPresetCategory, SingingPresetGroup, SingingPresetItem, SingingScoreInput,
+    SingingStyle, StereoSingResult, TempoCurve, TempoEvent, TempoMapResolver, VibratoConfig,
+    VibratoConfigPatch, VibratoOverride, VocalAutomation, VocalScore, CANTONESE_SINGING_PRESETS,
+    ENGLISH_SINGING_PRESETS, JAPANESE_SINGING_PRESETS, MANDARIN_SINGING_PRESETS,
+    MAX_SING_DURATION_SEC, SINGING_PRESETS, SINGING_PRESET_GROUPS,
 };
 
 pub use code_switch::{
-    compile_multilingual_utterance, segment_code_switched_utterance,
-    should_segment_as_mixed_string,
+    compile_multilingual_utterance, segment_code_switched_utterance, should_segment_as_mixed_string,
 };
 pub use detect::{detect_language, normalize_language_code, normalize_language_code_opt};
 pub use presets::{
@@ -150,10 +149,7 @@ pub fn synthesize(
 
 /// Synonym alias for [`synthesize`].
 #[inline]
-pub fn speak(
-    input: &str,
-    options: Option<&SynthesizeOptions>,
-) -> Result<SynthesizeResult, String> {
+pub fn speak(input: &str, options: Option<&SynthesizeOptions>) -> Result<SynthesizeResult, String> {
     synthesize(input, options)
 }
 

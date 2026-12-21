@@ -157,8 +157,7 @@ fn strip_or_protect_inline_phonetic_spans(s: &str) -> (String, String, Vec<Saved
                         }
                         if cj == '/' {
                             let prev_inner = chars[j - 1].1;
-                            let next_alnum =
-                                j + 1 < n && chars[j + 1].1.is_ascii_alphanumeric();
+                            let next_alnum = j + 1 < n && chars[j + 1].1.is_ascii_alphanumeric();
                             if !prev_inner.is_whitespace() && prev_inner != '/' && !next_alnum {
                                 close_idx = Some(j);
                             }
@@ -431,7 +430,11 @@ fn starts_with_high_confidence_zh_prefix(tok: &str) -> Option<usize> {
         }
     }
     // Check leading Simplified-Chinese-exclusive Hanzi run before a Japanese suffix.
-    if tok.chars().next().is_some_and(is_strictly_simplified_zh_char) {
+    if tok
+        .chars()
+        .next()
+        .is_some_and(is_strictly_simplified_zh_char)
+    {
         let char_indices: Vec<(usize, char)> = tok.char_indices().collect();
         for k in 1..char_indices.len() {
             let byte_pos = char_indices[k].0;
@@ -453,8 +456,27 @@ fn is_cjk_number_unit_token(tok: &str) -> bool {
     };
     matches!(
         first,
-        '年' | '月' | '日' | '号' | '点' | '分' | '秒' | '元' | '块' | '万' | '亿'
-            | '个' | '倍' | '度' | '米' | '岁' | '次' | '天' | '人' | '本' | '時' | '円'
+        '年' | '月'
+            | '日'
+            | '号'
+            | '点'
+            | '分'
+            | '秒'
+            | '元'
+            | '块'
+            | '万'
+            | '亿'
+            | '个'
+            | '倍'
+            | '度'
+            | '米'
+            | '岁'
+            | '次'
+            | '天'
+            | '人'
+            | '本'
+            | '時'
+            | '円'
     )
 }
 
@@ -559,7 +581,10 @@ fn scan_clause_tokens(body: &str) -> Vec<&str> {
         if ch == '\u{E000}' {
             let rest = &body[chars[i].0..];
             if let Some(after_prefix) = rest.strip_prefix("\u{E000}PHON") {
-                let d_len = after_prefix.bytes().take_while(|b| b.is_ascii_digit()).count();
+                let d_len = after_prefix
+                    .bytes()
+                    .take_while(|b| b.is_ascii_digit())
+                    .count();
                 if d_len > 0 && after_prefix[d_len..].starts_with('\u{E001}') {
                     let tok_bytes = "\u{E000}PHON".len() + d_len + '\u{E001}'.len_utf8();
                     let end_byte = chars[i].0 + tok_bytes;
@@ -787,13 +812,12 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
                 .map(|c| c.0)
                 .or_else(|| spans.last().map(|sp| sp.lang));
 
-            let has_prior_zh = clause_chunks
-                .iter()
-                .any(|c| c.0 == PhoneticsLanguage::Zh)
+            let has_prior_zh = clause_chunks.iter().any(|c| c.0 == PhoneticsLanguage::Zh)
                 || spans.iter().any(|sp| sp.lang == PhoneticsLanguage::Zh);
 
             if contains_kana(tok) {
-                if let Some((zh_prefix, ja_rest)) = peel_leading_zh_prefix_if_needed(tok, has_prior_zh)
+                if let Some((zh_prefix, ja_rest)) =
+                    peel_leading_zh_prefix_if_needed(tok, has_prior_zh)
                 {
                     clause_chunks.push((PhoneticsLanguage::Zh, zh_prefix));
                     clause_chunks.push((PhoneticsLanguage::Ja, ja_rest));
@@ -827,8 +851,8 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
             }
 
             if tok.ends_with('%') || tok.ends_with('％') {
-                let num_val = tok
-                    .trim_end_matches(|c: char| c == '%' || c == '％' || c.is_whitespace());
+                let num_val =
+                    tok.trim_end_matches(|c: char| c == '%' || c == '％' || c.is_whitespace());
                 if is_signed_or_unsigned_number(num_val) {
                     let mut num_lang = match prev_lang {
                         Some(l) if l != PhoneticsLanguage::Ipa => l,
@@ -850,12 +874,14 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
                         }
                     }
                     if num_lang == PhoneticsLanguage::Zh {
-                        let (is_neg, unsigned) =
-                            if let Some(u) = num_val.strip_prefix('-').or_else(|| num_val.strip_prefix('−')) {
-                                (true, u)
-                            } else {
-                                (false, num_val)
-                            };
+                        let (is_neg, unsigned) = if let Some(u) = num_val
+                            .strip_prefix('-')
+                            .or_else(|| num_val.strip_prefix('−'))
+                        {
+                            (true, u)
+                        } else {
+                            (false, num_val)
+                        };
                         let prefix = if is_neg { "负" } else { "" };
                         let zh_pct = if unsigned == "100" {
                             format!("{prefix}百分之百")
@@ -933,8 +959,7 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
                         {
                             num_lang = PhoneticsLanguage::En;
                         } else if contains_strictly_japanese_kanji(next_tok)
-                            || (utterance_ja_dominant
-                                && !contains_strictly_simplified_zh(next_tok))
+                            || (utterance_ja_dominant && !contains_strictly_simplified_zh(next_tok))
                         {
                             num_lang = PhoneticsLanguage::Ja;
                         } else {
@@ -1007,9 +1032,11 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
                         let prev_ends_alnum_pct = prev.1.chars().last().is_some_and(|c| {
                             is_latin_letter(c) || c.is_ascii_digit() || matches!(c, '%' | '％')
                         });
-                        let prev_ends_digit_pct = prev.1.chars().last().is_some_and(|c| {
-                            c.is_ascii_digit() || matches!(c, '%' | '％')
-                        });
+                        let prev_ends_digit_pct = prev
+                            .1
+                            .chars()
+                            .last()
+                            .is_some_and(|c| c.is_ascii_digit() || matches!(c, '%' | '％'));
                         let next_starts_alnum = ch_text
                             .chars()
                             .next()
@@ -1132,10 +1159,18 @@ fn get_bws_from_knot(k: Option<&SynthesisKnot>, gender: VoiceGender) -> [f64; 4]
         [84.0, 105.0, 144.0, 212.0]
     };
     [
-        k.and_then(|x| x.bw1).filter(|v| v.is_finite()).unwrap_or(def[0]),
-        k.and_then(|x| x.bw2).filter(|v| v.is_finite()).unwrap_or(def[1]),
-        k.and_then(|x| x.bw3).filter(|v| v.is_finite()).unwrap_or(def[2]),
-        k.and_then(|x| x.bw4).filter(|v| v.is_finite()).unwrap_or(def[3]),
+        k.and_then(|x| x.bw1)
+            .filter(|v| v.is_finite())
+            .unwrap_or(def[0]),
+        k.and_then(|x| x.bw2)
+            .filter(|v| v.is_finite())
+            .unwrap_or(def[1]),
+        k.and_then(|x| x.bw3)
+            .filter(|v| v.is_finite())
+            .unwrap_or(def[2]),
+        k.and_then(|x| x.bw4)
+            .filter(|v| v.is_finite())
+            .unwrap_or(def[3]),
     ]
 }
 
@@ -1233,20 +1268,32 @@ fn span_has_wh_marker(lang: PhoneticsLanguage, text: &str) -> bool {
     match lang {
         PhoneticsLanguage::En => {
             let lower = text.to_ascii_lowercase();
-            lower
-                .split(|c: char| !c.is_ascii_alphabetic())
-                .any(|w| matches!(w, "what" | "where" | "when" | "who" | "whom" | "whose" | "why" | "which" | "how"))
+            lower.split(|c: char| !c.is_ascii_alphabetic()).any(|w| {
+                matches!(
+                    w,
+                    "what" | "where" | "when" | "who" | "whom" | "whose" | "why" | "which" | "how"
+                )
+            })
         }
-        PhoneticsLanguage::Zh => {
-            ["什么", "怎么", "为什么", "谁", "哪", "多少", "几"]
-                .iter()
-                .any(|kw| text.contains(kw))
-        }
-        PhoneticsLanguage::Ja => {
-            ["どこ", "だれ", "誰", "なに", "なん", "何", "いつ", "どう", "なぜ", "どうして", "どちら", "どれ"]
-                .iter()
-                .any(|kw| text.contains(kw))
-        }
+        PhoneticsLanguage::Zh => ["什么", "怎么", "为什么", "谁", "哪", "多少", "几"]
+            .iter()
+            .any(|kw| text.contains(kw)),
+        PhoneticsLanguage::Ja => [
+            "どこ",
+            "だれ",
+            "誰",
+            "なに",
+            "なん",
+            "何",
+            "いつ",
+            "どう",
+            "なぜ",
+            "どうして",
+            "どちら",
+            "どれ",
+        ]
+        .iter()
+        .any(|kw| text.contains(kw)),
         PhoneticsLanguage::Ipa => false,
     }
 }
@@ -1310,10 +1357,18 @@ fn get_formants_from_knot(k: Option<&SynthesisKnot>, gender: VoiceGender) -> [f6
         [500.0, 1520.0, 2720.0, 3920.0]
     };
     [
-        k.and_then(|x| x.f1).filter(|v| v.is_finite()).unwrap_or(def[0]),
-        k.and_then(|x| x.f2).filter(|v| v.is_finite()).unwrap_or(def[1]),
-        k.and_then(|x| x.f3).filter(|v| v.is_finite()).unwrap_or(def[2]),
-        k.and_then(|x| x.f4).filter(|v| v.is_finite()).unwrap_or(def[3]),
+        k.and_then(|x| x.f1)
+            .filter(|v| v.is_finite())
+            .unwrap_or(def[0]),
+        k.and_then(|x| x.f2)
+            .filter(|v| v.is_finite())
+            .unwrap_or(def[1]),
+        k.and_then(|x| x.f3)
+            .filter(|v| v.is_finite())
+            .unwrap_or(def[2]),
+        k.and_then(|x| x.f4)
+            .filter(|v| v.is_finite())
+            .unwrap_or(def[3]),
     ]
 }
 
@@ -1375,12 +1430,11 @@ fn compile_mixed_language_utterance(
         222.0
     };
     let unified_f0_ref = unified_base_f0 * profile.f0_scale * user_f0_scale;
-    let unified_plan_vt_scale =
-        if matches!(voice, PhoneticsVoice::Female | PhoneticsVoice::Male) {
-            vt_scale
-        } else {
-            clamp_num(vt_scale / profile.high_formant_scale, 0.76, 1.28, vt_scale)
-        };
+    let unified_plan_vt_scale = if matches!(voice, PhoneticsVoice::Female | PhoneticsVoice::Male) {
+        vt_scale
+    } else {
+        clamp_num(vt_scale / profile.high_formant_scale, 0.76, 1.28, vt_scale)
+    };
 
     let lang_base_f0 = |l: PhoneticsLanguage| -> f64 {
         match (l, gender) {
@@ -1721,11 +1775,12 @@ fn compile_mixed_language_utterance(
 
         for c in &cur_item.res.plan.consonants {
             let s0 = trim_start.max(c.start);
-            let max_c_end = if i + 1 == compiled_spans.len() || cur_item.span.pause_after_sec >= 0.08 {
-                trim_end + 0.020
-            } else {
-                trim_end + 0.008
-            };
+            let max_c_end =
+                if i + 1 == compiled_spans.len() || cur_item.span.pause_after_sec >= 0.08 {
+                    trim_end + 0.020
+                } else {
+                    trim_end + 0.008
+                };
             let s1 = max_c_end.min(c.end);
             if s1 - s0 > 1e-4 {
                 let mut shifted_c = c.clone();
@@ -1783,7 +1838,15 @@ fn compile_mixed_language_utterance(
         if cur_item.res.ground_truth.target_guide.segments.len() == span_audible_phones.len()
             && !span_audible_phones.is_empty()
         {
-            all_guide_segments.extend(cur_item.res.ground_truth.target_guide.segments.iter().cloned());
+            all_guide_segments.extend(
+                cur_item
+                    .res
+                    .ground_truth
+                    .target_guide
+                    .segments
+                    .iter()
+                    .cloned(),
+            );
         } else {
             let lang_upper = cur_item.span.lang.as_str().to_ascii_uppercase();
             for ph in &span_audible_phones {
@@ -1995,7 +2058,8 @@ fn compile_mixed_language_utterance(
 
     active_syllables.sort_by(|a, b| a.xmin.total_cmp(&b.xmin));
     let active_syllable_count = active_syllables.len();
-    let mut full_syllables: Vec<GroundTruthSyllable> = Vec::with_capacity(active_syllables.len() * 2 + 1);
+    let mut full_syllables: Vec<GroundTruthSyllable> =
+        Vec::with_capacity(active_syllables.len() * 2 + 1);
     let mut s_cur = 0.0_f64;
     for sy in active_syllables {
         if sy.xmin > s_cur + 1e-4 {
@@ -2049,9 +2113,12 @@ fn compile_mixed_language_utterance(
         segments: all_guide_segments,
         segment_count: Some(seg_len),
         boundary_count,
-        summary: format!("本题目标：切出 {seg_len} 个音段（共 {boundary_count} 条边界），静音与闭塞留空"),
-        rule_summary: "多语种混合句统一声道拼接：静音与清塞音闭塞留空，按音段顺序切出各语段辅音与元音边界"
-            .to_string(),
+        summary: format!(
+            "本题目标：切出 {seg_len} 个音段（共 {boundary_count} 条边界），静音与闭塞留空"
+        ),
+        rule_summary:
+            "多语种混合句统一声道拼接：静音与清塞音闭塞留空，按音段顺序切出各语段辅音与元音边界"
+                .to_string(),
     };
 
     let dominant_lang = compiled_spans[0].span.lang;
@@ -2239,7 +2306,11 @@ mod tests {
         let scenario = "今日 I paid $100 at a café, temperature -5, ＡＰＩ!";
         assert!(should_segment_as_mixed_string(scenario));
         let spans = segment_code_switched_utterance(scenario);
-        let joined: String = spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" | ");
+        let joined: String = spans
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" | ");
         assert!(joined.contains("$100"), "missing $100 in {spans:?}");
         assert!(joined.contains("café"), "missing café in {spans:?}");
         assert!(joined.contains("-5"), "missing -5 in {spans:?}");
@@ -2259,8 +2330,12 @@ mod tests {
         assert_eq!(usd[1].text, "$100");
 
         let eur_gbp = segment_code_switched_utterance("价格 €25.50 和 -£20");
-        assert!(eur_gbp.iter().any(|s| s.lang == PhoneticsLanguage::En && s.text == "€25.50"));
-        assert!(eur_gbp.iter().any(|s| s.lang == PhoneticsLanguage::En && s.text == "-£20"));
+        assert!(eur_gbp
+            .iter()
+            .any(|s| s.lang == PhoneticsLanguage::En && s.text == "€25.50"));
+        assert!(eur_gbp
+            .iter()
+            .any(|s| s.lang == PhoneticsLanguage::En && s.text == "-£20"));
 
         // Yen/Yuan follows surrounding context
         let ja_yen = segment_code_switched_utterance("東京で ¥500 払った");

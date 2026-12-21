@@ -136,10 +136,22 @@ mod tests {
         assert_eq!(sanitize_timing_jitter_ms(Some(12.5)), 12.5);
         assert_eq!(max_ensemble_shift_samples(24000), 24000);
 
-        assert_eq!(sanitize_transpose_semitones(Some(10000.0)), TRANSPOSE_SEMITONES_MAX);
-        assert_eq!(sanitize_transpose_semitones(Some(-10000.0)), TRANSPOSE_SEMITONES_MIN);
-        assert_eq!(sanitize_transpose_semitones(Some(f64::INFINITY)), TRANSPOSE_SEMITONES_MAX);
-        assert_eq!(sanitize_transpose_semitones(Some(f64::NEG_INFINITY)), TRANSPOSE_SEMITONES_MIN);
+        assert_eq!(
+            sanitize_transpose_semitones(Some(10000.0)),
+            TRANSPOSE_SEMITONES_MAX
+        );
+        assert_eq!(
+            sanitize_transpose_semitones(Some(-10000.0)),
+            TRANSPOSE_SEMITONES_MIN
+        );
+        assert_eq!(
+            sanitize_transpose_semitones(Some(f64::INFINITY)),
+            TRANSPOSE_SEMITONES_MAX
+        );
+        assert_eq!(
+            sanitize_transpose_semitones(Some(f64::NEG_INFINITY)),
+            TRANSPOSE_SEMITONES_MIN
+        );
         assert_eq!(sanitize_transpose_semitones(Some(f64::NAN)), 0.0);
         assert_eq!(sanitize_transpose_semitones(Some(2.0)), 2.0);
 

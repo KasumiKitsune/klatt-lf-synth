@@ -47,18 +47,39 @@ fn assert_biquad_unity(label: &str, c: BiquadCoeffs) {
 /// negative/zero/NaN/Inf `q`, extreme `gain_db` (e.g. `13000.0`), and invalid/low `sr`.
 #[test]
 fn case_01_rbj_biquad_constructors_extreme_q_gain_and_sr() {
-    let bad_qs = [-2.0, -0.001, 0.0, f64::NAN, f64::NEG_INFINITY, f64::INFINITY, 1e12];
-    let bad_gains = [-13000.0, -500.0, 0.0, 500.0, 13000.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+    let bad_qs = [
+        -2.0,
+        -0.001,
+        0.0,
+        f64::NAN,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        1e12,
+    ];
+    let bad_gains = [
+        -13000.0,
+        -500.0,
+        0.0,
+        500.0,
+        13000.0,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ];
     let fcs = [-100.0, 0.0, 50.0, 1000.0, 50000.0, f64::NAN, f64::INFINITY];
     let valid_srs = [20.0, 100.0, 44100.0];
     let invalid_srs = [0.0, -44100.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
 
+    #[allow(clippy::approx_constant)]
     for &sr in &invalid_srs {
         assert_biquad_unity("hpf invalid sr", biquad_coeffs_hpf(1000.0, sr, 0.7071));
         assert_biquad_unity("lpf invalid sr", biquad_coeffs_lpf(1000.0, sr, 0.7071));
         assert_biquad_unity("bpf invalid sr", biquad_coeffs_bpf(1000.0, sr, 0.7071));
         assert_biquad_unity("notch invalid sr", biquad_coeffs_notch(1000.0, sr, 0.7071));
-        assert_biquad_unity("allpass invalid sr", biquad_coeffs_allpass(1000.0, sr, 0.7071));
+        assert_biquad_unity(
+            "allpass invalid sr",
+            biquad_coeffs_allpass(1000.0, sr, 0.7071),
+        );
         assert_biquad_unity(
             "low_shelf invalid sr",
             biquad_coeffs_low_shelf(250.0, sr, 6.0, 0.7071),
@@ -100,10 +121,7 @@ fn case_01_rbj_biquad_constructors_extreme_q_gain_and_sr() {
                         ("high_shelf", biquad_coeffs_high_shelf(fc, sr, g, q)),
                         ("peak_eq", biquad_coeffs_peak_eq(fc, sr, g, q)),
                     ] {
-                        assert_biquad_stable(
-                            &format!("{name}(fc={fc}, sr={sr}, g={g}, q={q})"),
-                            c,
-                        );
+                        assert_biquad_stable(&format!("{name}(fc={fc}, sr={sr}, g={g}, q={q})"), c);
                         let out = run_biquad(&impulse, c);
                         assert!(
                             out.iter().all(|v| v.is_finite()),
@@ -128,7 +146,13 @@ fn case_02_safe_clamp_and_resonator_sr_guards() {
     assert!(clamp(f64::NAN, 110.0, nyq_ceil) <= nyq_ceil);
 
     let base_sig: Vec<f64> = (0..128)
-        .map(|i| if i == 0 { 1.0 } else { 0.1 * ((i as f64) * 0.25).sin() })
+        .map(|i| {
+            if i == 0 {
+                1.0
+            } else {
+                0.1 * ((i as f64) * 0.25).sin()
+            }
+        })
         .collect();
     let weights = vec![0.5; base_sig.len()];
 
@@ -325,7 +349,7 @@ fn case_03_weighted_pole_zero_clamps_weights_and_atten_mul() {
     // Steady-state DC response of unity-DC pole-zero cascade with positive input must stay non-negative (non-inverted).
     for (i, &v) in sig.iter().enumerate().skip(16) {
         assert!(
-            v >= -1e-6 && v <= 2.0,
+            (-1e-6..=2.0).contains(&v),
             "sample {i} inverted or unbounded: {v}"
         );
     }
@@ -351,7 +375,7 @@ fn case_03_weighted_pole_zero_clamps_weights_and_atten_mul() {
         );
         for (i, &v) in s.iter().enumerate().skip(16) {
             assert!(
-                v >= -1e-6 && v <= 2.0,
+                (-1e-6..=2.0).contains(&v),
                 "sample {i} inverted or unbounded for atten_mul={bad_atten}: {v}"
             );
         }

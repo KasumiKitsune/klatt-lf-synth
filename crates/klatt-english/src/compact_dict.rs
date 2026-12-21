@@ -19,14 +19,12 @@ use std::str::FromStr;
 
 const PHONES: [&str; 69] = [
     // 0..23: 23 frequent consonants
-    "B", "CH", "D", "DH", "F", "G", "HH", "JH", "K", "L", "M", "N", "NG", "P", "R", "S", "SH",
-    "T", "TH", "V", "W", "Y", "Z",
-    // 23..63: 40 frequent stressed/unstressed vowels
+    "B", "CH", "D", "DH", "F", "G", "HH", "JH", "K", "L", "M", "N", "NG", "P", "R", "S", "SH", "T",
+    "TH", "V", "W", "Y", "Z", // 23..63: 40 frequent stressed/unstressed vowels
     "AA0", "AA1", "AA2", "AE0", "AE1", "AE2", "AX0", "AH1", "AH2", "AO0", "AO1", "AO2", "AW1",
     "AW2", "AY0", "AY1", "AY2", "EH0", "EH1", "EH2", "AXR0", "ER1", "ER2", "EY0", "EY1", "EY2",
     "IH0", "IH1", "IH2", "IY0", "IY1", "IY2", "OW0", "OW1", "OW2", "OY1", "UH1", "UW0", "UW1",
-    "UW2",
-    // 63..69: 6 rarest phones (escaped 6+4 bits)
+    "UW2", // 63..69: 6 rarest phones (escaped 6+4 bits)
     "ZH", "AW0", "OY0", "OY2", "UH0", "UH2",
 ];
 
@@ -130,7 +128,11 @@ impl CompactDict {
     }
 
     fn search_inner(&self, target: &[u8], decode_text: bool) -> Option<(u32, String)> {
-        if self.data.len() < 16 || &self.data[0..4] != b"KED1" || target.is_empty() || target.len() > 64 {
+        if self.data.len() < 16
+            || &self.data[0..4] != b"KED1"
+            || target.is_empty()
+            || target.len() > 64
+        {
             return None;
         }
         let num_entries = self.read_u32(4) as usize;
@@ -277,7 +279,11 @@ pub fn load_cmudict_str(content: &str) -> Result<usize, String> {
             continue;
         }
         if let Some(raw_label) = trimmed.split_whitespace().next() {
-            let clean_label = raw_label.split('(').next().unwrap_or(raw_label).to_ascii_lowercase();
+            let clean_label = raw_label
+                .split('(')
+                .next()
+                .unwrap_or(raw_label)
+                .to_ascii_lowercase();
             if !map.contains_key(&clean_label) {
                 if let Some(rules) = dict.get(&clean_label) {
                     if let Some(first) = rules.first() {
@@ -352,14 +358,7 @@ pub fn contains_compact(lower_word: &str) -> bool {
             }
         }
     }
-    if CMUDICT_TOP25K.contains(lower_word) {
-        return true;
-    }
-    #[cfg(feature = "en-cmudict-full")]
-    if CMUDICT_FULL_EXT.contains(lower_word) {
-        return true;
-    }
-    false
+    CMUDICT_TOP25K.contains(lower_word)
 }
 
 /// Returns `(core_count, top25k_count, full_ext_count)` of compiled-in dictionary layers.

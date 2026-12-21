@@ -21,3 +21,6 @@ klatt-ipa.workspace = true
 klatt-singing = { path = "../klatt-singing" }
 serde.workspace = true
 serde_json.workspace = true
+
+[lints]
+workspace = true

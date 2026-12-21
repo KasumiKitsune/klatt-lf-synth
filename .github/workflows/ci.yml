@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, workspace & full-feature tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Run Clippy across workspace
+        run: cargo clippy --workspace --exclude klatt-py --all-targets -- -D warnings
+      - name: Run workspace tests (release, calibrated for 2-core runners)
+        run: cargo test --workspace --exclude klatt-py --release -- --skip gate_3
+      - name: Run full-feature klatt-core tests (jpreprocess + jieba + full CMUdict)
+        run: cargo test -p klatt-core --features "ja-jpreprocess-embedded,zh-jieba,en-cmudict-full" --release
+
+  python:
+    name: Python (wheel, pytest, pyright, example smoke)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install build, test, and typecheck tools
+        run: python -m pip install --upgrade pip maturin pytest pyright numpy scipy
+      - name: Build Linux abi3 wheel via maturin
+        run: maturin build --release --manifest-path crates/klatt-py/Cargo.toml --out dist_pypi
+      - name: Install built wheel
+        run: python -m pip install --force-reinstall --no-index --find-links dist_pypi klatt-lf-synth
+      - name: Run Python test suite (FFI, examples & README parity)
+        run: python -m pytest -v crates/klatt-py/tests/
+      - name: Validate Python type stubs (pyright)
+        run: pyright -p crates/klatt-py/pyrightconfig.json
+      - name: Smoke-test xiangsheng theater example (--voice-only --no-mp3)
+        run: |
+          python examples/xiangsheng_theater/make_xiangsheng_natural.py --voice-only --no-mp3
+          test -s examples/xiangsheng_theater/output/klatt_xiangsheng_natural.wav
+
+  wasm:
+    name: WASM (bundle, Node tests, tsc, ja-jpreprocess runtime)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned wasm-bindgen-cli (0.2.100) & binaryen
+        run: |
+          cargo install wasm-bindgen-cli --version 0.2.100 --locked
+          sudo apt-get update && sudo apt-get install -y binaryen
+      - name: Bundle default WASM package
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: node crates/klatt-wasm/scripts/bundle.mjs --no-pack
+      - name: Run WASM Node ESM & /browser verification tests
+        run: npm --prefix crates/klatt-wasm test
+      - name: Type-check TypeScript declarations (tsc --noEmit)
+        run: npx --yes -p typescript tsc --noEmit -p crates/klatt-wasm/test/tsconfig.json
+      - name: Build & test ja-jpreprocess WASM runtime in Node
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          KLATT_WASM_JPREPROCESS_DIST: /tmp/klatt-wasm-jpreprocess
+        run: |
+          node crates/klatt-wasm/scripts/bundle.mjs --no-pack --features ja-jpreprocess --dist-dir "$KLATT_WASM_JPREPROCESS_DIST"
+          node --test --test-name-pattern="ja-jpreprocess" crates/klatt-wasm/test/wasm_package.test.mjs

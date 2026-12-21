@@ -198,7 +198,12 @@ fn hash_pcm_128(pcm: &[f32]) -> (u64, u64) {
     (h1, h2)
 }
 
-fn fft1024_in_place(re: &mut [f64; FFT_N], im: &mut [f64; FFT_N], inverse: bool, tables: &VoicePrintTables) {
+fn fft1024_in_place(
+    re: &mut [f64; FFT_N],
+    im: &mut [f64; FFT_N],
+    inverse: bool,
+    tables: &VoicePrintTables,
+) {
     for i in 0..FFT_N {
         let j = tables.bit_rev_1024[i] as usize;
         if i < j {
@@ -382,7 +387,7 @@ fn estimate_single_frame_f0(
 ) -> f64 {
     let dec_factor: usize = if sr >= 20000 { 4 } else { 2 };
     let lag_min_d = (lag_min / dec_factor).max(2);
-    let lag_max_d = ((lag_max + dec_factor - 1) / dec_factor).max(lag_min_d + 1);
+    let lag_max_d = lag_max.div_ceil(dec_factor).max(lag_min_d + 1);
     let dec_len = frame_len / dec_factor;
 
     let mut m_sum = 0.0;
@@ -1694,7 +1699,10 @@ mod tests {
         let vp_silent = extract_voice_print(&silent, sr, Some(&no_cache));
         assert_eq!(vp_silent.cavity_fir64.len(), VOICE_PRINT_FIR_TAPS);
         assert!(vp_silent.cavity_fir64.iter().all(|v| v.is_finite()));
-        assert_eq!(vp_silent.glottal_residual256.len(), VOICE_PRINT_RESIDUAL_LEN);
+        assert_eq!(
+            vp_silent.glottal_residual256.len(),
+            VOICE_PRINT_RESIDUAL_LEN
+        );
         assert!(vp_silent.glottal_residual256.iter().all(|v| v.is_finite()));
 
         // Sub-threshold high-ZCR clip of 2048 samples produces the same neutral FIR

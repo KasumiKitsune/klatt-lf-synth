@@ -247,7 +247,8 @@ pub fn resolve_ipa_vowel_target_for_voice(
             f2 * 0.93
         };
     }
-    if mods.rhotic || seg.base == "ɜ˞" || seg.base == "ə˞" || seg.base == "ɝ" || norm_base == "ɝ" {
+    if mods.rhotic || seg.base == "ɜ˞" || seg.base == "ə˞" || seg.base == "ɝ" || norm_base == "ɝ"
+    {
         f3 = f3.min(0.86 * 1710.0 + 0.14 * f3.min(2050.0));
         f4 = f4.min(3660.0);
     }
@@ -348,11 +349,7 @@ pub fn resolve_ipa_vowel_target_for_voice(
     }
 
     let raw_nas_zero_fem = if mods.nasalized {
-        clamp(
-            f1 * 1.48,
-            860.0,
-            (0.56 * (f1 + f2)).max(980.0).min(1180.0),
-        )
+        clamp(f1 * 1.48, 860.0, (0.56 * (f1 + f2)).max(980.0).min(1180.0))
     } else {
         480.0
     };
@@ -550,8 +547,16 @@ pub fn resolve_ipa_consonant_spec_for_voice(
                 voiced_stop = base_spec.voiced_stop.max(0.94);
                 voice_bar_av = base_spec.voice_bar_av.max(0.56);
                 vot_sec = base_spec.vot_sec;
-                onset_rd_delta = if mods.creaky { -0.18 } else { base_spec.onset_rd_delta };
-                f0_perturb_st = if mods.creaky { 0.80 } else { base_spec.f0_perturb_st };
+                onset_rd_delta = if mods.creaky {
+                    -0.18
+                } else {
+                    base_spec.onset_rd_delta
+                };
+                f0_perturb_st = if mods.creaky {
+                    0.80
+                } else {
+                    base_spec.f0_perturb_st
+                };
             } else {
                 voiced_stop = 0.88;
                 voice_bar_av = 0.38;
@@ -683,8 +688,8 @@ pub fn resolve_ipa_consonant_spec_for_voice(
                 // Postalveolar
                 "ʃ" | "ʒ" | "tʃ" | "dʒ" | "ǃ" => Some((0.46, 1140.0, false)),
                 // Palatal / Alveolo-palatal
-                "c" | "ɟ" | "ɲ" | "ʎ" | "ç" | "ʝ" | "cç" | "ɟʝ" | "ʄ" | "ǂ" | "ȶ" | "ȡ"
-                | "ȵ" | "ȴ" => Some((0.30, 1820.0, false)),
+                "c" | "ɟ" | "ɲ" | "ʎ" | "ç" | "ʝ" | "cç" | "ɟʝ" | "ʄ" | "ǂ" | "ȶ" | "ȡ" | "ȵ"
+                | "ȴ" => Some((0.30, 1820.0, false)),
                 // Dorsal velar (extended)
                 "kx" | "ɡɣ" | "ɠ" | "ʟ" | "ɰ" => Some((0.76, 420.0, true)),
                 // Uvular (retracted grave)
@@ -840,8 +845,7 @@ pub fn resolve_ipa_consonant_spec_for_voice(
         clamp(lf4, 3200.0, 4500.0) * locus_scale_f4,
     ];
 
-    let cons_freq_scale =
-        (if is_male { 0.91 } else { 1.0 }) * inv_vt * profile.high_formant_scale;
+    let cons_freq_scale = (if is_male { 0.91 } else { 1.0 }) * inv_vt * profile.high_formant_scale;
     let scale_turb_hz = |hz: f64, lo: f64, hi: f64| -> f64 { clamp(hz * cons_freq_scale, lo, hi) };
 
     let scaled_bp_low = scale_turb_hz(bp_low, 220.0, 9200.0);
@@ -942,7 +946,10 @@ pub fn resolve_ipa_consonant_spec_for_voice(
         f0_perturb_st,
         w_nas,
         nas_zero_hz: (nas_zero_hz
-            * if mods.nasalized && base_spec.w_nas <= 0.01 && !matches!(click_accomp, Some('ŋ' | 'ɴ')) {
+            * if mods.nasalized
+                && base_spec.w_nas <= 0.01
+                && !matches!(click_accomp, Some('ŋ' | 'ɴ'))
+            {
                 1.0
             } else {
                 nas_scale
@@ -1017,8 +1024,7 @@ pub fn resolve_syllabic_sonorant_target(
         bandwidths: base_bw,
         w_nas: c_spec.w_nas,
         nas_zero_hz: c_spec.nas_zero_hz,
-        rd_delta: (if mods.breathy { 0.50 } else { 0.04 })
-            - if mods.creaky { 0.16 } else { 0.0 },
+        rd_delta: (if mods.breathy { 0.50 } else { 0.04 }) - if mods.creaky { 0.16 } else { 0.0 },
         ah_min: if mods.voiceless {
             0.58
         } else if mods.breathy {

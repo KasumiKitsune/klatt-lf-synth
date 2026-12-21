@@ -81,7 +81,12 @@ pub enum SingingStyle {
     Opera,
     #[serde(alias = "breathyBallad", alias = "breathy-ballad", alias = "breathy")]
     BreathyBallad,
-    #[serde(alias = "rockBelt", alias = "rock-belt", alias = "rock", alias = "belt")]
+    #[serde(
+        alias = "rockBelt",
+        alias = "rock-belt",
+        alias = "rock",
+        alias = "belt"
+    )]
     RockBelt,
     Choir,
 }

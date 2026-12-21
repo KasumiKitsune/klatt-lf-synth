@@ -415,7 +415,7 @@ fn select_track_and_channel(
                 0
             };
             let score = (tier, lyric_count, non_drum, all);
-            if best.map_or(true, |(_, best_score)| score > best_score) {
+            if best.is_none_or(|(_, best_score)| score > best_score) {
                 best = Some((idx, score));
             }
         }
@@ -635,7 +635,7 @@ fn align_and_normalize_lyrics(
                 if aligned[i].is_some() {
                     continue;
                 }
-                if best_idx.map_or(true, |(_, best_dist)| dist < best_dist) {
+                if best_idx.is_none_or(|(_, best_dist)| dist < best_dist) {
                     best_idx = Some((i, dist));
                 }
             }
@@ -921,7 +921,9 @@ pub fn import_midi_vocal(
     // Pair NoteOn/NoteOff and resolve overlaps
     let paired_notes = pair_notes(selected_track, channel, ppq);
     if paired_notes.is_empty() {
-        return Err("No valid non-zero-duration notes found on selected MIDI track/channel".to_string());
+        return Err(
+            "No valid non-zero-duration notes found on selected MIDI track/channel".to_string(),
+        );
     }
     let overlap_policy = opts.overlap_policy.unwrap_or_default();
     let resolved_notes = resolve_overlaps(paired_notes, overlap_policy)?;
@@ -949,7 +951,7 @@ pub fn import_midi_vocal(
     let mut score_notes: Vec<SingingNote> = Vec::with_capacity(resolved_notes.len() * 2);
     let mut cursor_tick: u64 = 0;
 
-    for (note, lyric) in resolved_notes.iter().zip(lyrics.into_iter()) {
+    for (note, lyric) in resolved_notes.iter().zip(lyrics) {
         if note.start_tick > cursor_tick {
             let gap_beats = ((note.start_tick - cursor_tick) as f64) / ppq_f64;
             if gap_beats >= 1e-4 {
@@ -1164,13 +1166,13 @@ mod tests {
         push_meta_lyric(&mut trk2, 2, b"twin-");
         push_pitch_bend(&mut trk2, 238, 0, 4096); // tick 240 (beat 0.5)
         push_note_off(&mut trk2, 240, 0, 60); // tick 480
-        // Note 2 at tick 480..960 (D4, vel 127 -> dynamics 1.0), lyric "kle"
+                                              // Note 2 at tick 480..960 (D4, vel 127 -> dynamics 1.0), lyric "kle"
         push_meta_lyric(&mut trk2, 0, b"kle");
         push_note_on(&mut trk2, 0, 0, 62, 127);
         push_cc(&mut trk2, 240, 0, 11, 64); // tick 720 (beat 1.5)
         push_note_off(&mut trk2, 240, 0, 62); // tick 960
-        // Rest gap: 480 ticks (1 beat) -> tick 960..1440
-        // Note 3 at tick 1440..1920 (E4, vel 64), lyric "star"
+                                              // Rest gap: 480 ticks (1 beat) -> tick 960..1440
+                                              // Note 3 at tick 1440..1920 (E4, vel 64), lyric "star"
         push_meta_lyric(&mut trk2, 480, b"star");
         push_note_on(&mut trk2, 0, 0, 64, 64);
         push_note_off(&mut trk2, 480, 0, 64);
@@ -1218,7 +1220,10 @@ mod tests {
 
         // Verify automation lanes
         let auto = score.automation.as_ref().expect("automation expected");
-        let pb = auto.pitch_bend_cents.as_ref().expect("pitch_bend_cents expected");
+        let pb = auto
+            .pitch_bend_cents
+            .as_ref()
+            .expect("pitch_bend_cents expected");
         assert_eq!(pb.points.len(), 1);
         assert!((pb.points[0].beat.unwrap() - 0.5).abs() < 1e-6);
         assert!((pb.points[0].value - 100.0).abs() < 0.2);
