@@ -3,17 +3,71 @@
 
 pub const TWO_PI: f64 = std::f64::consts::TAU;
 
+const BIQUAD_Q_MIN: f64 = 1e-4;
+const BIQUAD_Q_MAX: f64 = 1e4;
+const BIQUAD_GAIN_DB_MIN: f64 = -120.0;
+const BIQUAD_GAIN_DB_MAX: f64 = 120.0;
+
 #[inline]
 pub fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
+    let lo_eff = if lo <= hi { lo } else { hi };
     if !v.is_finite() {
-        return lo;
+        return lo_eff;
     }
-    if v < lo {
-        lo
+    if v < lo_eff {
+        lo_eff
     } else if v > hi {
         hi
     } else {
         v
+    }
+}
+
+#[inline]
+pub(crate) fn is_valid_sr(sr: f64) -> bool {
+    sr.is_finite() && sr > 0.0
+}
+
+#[inline]
+pub(crate) fn sanitize_freq(fc: f64, lo: f64, hi: f64) -> f64 {
+    clamp(fc, lo, hi)
+}
+
+#[inline]
+pub(crate) fn sanitize_q(q: f64) -> f64 {
+    clamp(q, BIQUAD_Q_MIN, BIQUAD_Q_MAX)
+}
+
+#[inline]
+pub(crate) fn sanitize_gain_db(gain_db: f64) -> f64 {
+    if !gain_db.is_finite() {
+        return 0.0;
+    }
+    clamp(gain_db, BIQUAD_GAIN_DB_MIN, BIQUAD_GAIN_DB_MAX)
+}
+
+#[inline]
+pub(crate) fn sanitize_unit_weight(w: f64) -> f64 {
+    clamp(w, 0.0, 1.0)
+}
+
+#[inline]
+pub(crate) fn wrap_unit_phase(phase: f64) -> f64 {
+    if !phase.is_finite() {
+        return 0.0;
+    }
+    if (0.0..1.0).contains(&phase) {
+        return phase;
+    }
+    if (1.0..2.0).contains(&phase) {
+        let wrapped = phase - 1.0;
+        return if wrapped >= 1.0 { 0.0 } else { wrapped };
+    }
+    let wrapped = phase.rem_euclid(1.0);
+    if wrapped >= 1.0 || !wrapped.is_finite() {
+        0.0
+    } else {
+        wrapped
     }
 }
 
@@ -24,6 +78,38 @@ pub struct BiquadCoeffs {
     pub b2: f64,
     pub a1: f64,
     pub a2: f64,
+}
+
+impl BiquadCoeffs {
+    #[inline]
+    pub(crate) const fn unity() -> Self {
+        Self {
+            b0: 1.0,
+            b1: 0.0,
+            b2: 0.0,
+            a1: 0.0,
+            a2: 0.0,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_finite_and_stable(self) -> bool {
+        self.b0.is_finite()
+            && self.b1.is_finite()
+            && self.b2.is_finite()
+            && self.a1.is_finite()
+            && self.a2.is_finite()
+            && self.a2.abs() < 1.0
+    }
+}
+
+#[inline]
+fn finalize_biquad(coeffs: BiquadCoeffs) -> BiquadCoeffs {
+    if coeffs.is_finite_and_stable() {
+        coeffs
+    } else {
+        BiquadCoeffs::unity()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -81,134 +167,166 @@ impl<'a> From<&'a Vec<f64>> for ParamTrack<'a> {
 // ---------------------------------------------------------------------------
 
 pub fn biquad_coeffs_hpf(fc: f64, sr: f64, q: f64) -> BiquadCoeffs {
-    let f = clamp(fc, 10.0, 0.47 * sr);
+    if !is_valid_sr(sr) {
+        return BiquadCoeffs::unity();
+    }
+    let f = sanitize_freq(fc, 10.0, 0.47 * sr);
+    let q_safe = sanitize_q(q);
     let w0 = (TWO_PI * f) / sr;
     let c = w0.cos();
     let s = w0.sin();
-    let alpha = s / (2.0 * q);
+    let alpha = s / (2.0 * q_safe);
     let a0 = 1.0 + alpha;
-    BiquadCoeffs {
+    finalize_biquad(BiquadCoeffs {
         b0: (1.0 + c) / (2.0 * a0),
         b1: -(1.0 + c) / a0,
         b2: (1.0 + c) / (2.0 * a0),
         a1: (-2.0 * c) / a0,
         a2: (1.0 - alpha) / a0,
-    }
+    })
 }
 
 pub fn biquad_coeffs_lpf(fc: f64, sr: f64, q: f64) -> BiquadCoeffs {
-    let f = clamp(fc, 1.0, 0.482 * sr);
+    if !is_valid_sr(sr) {
+        return BiquadCoeffs::unity();
+    }
+    let f = sanitize_freq(fc, 1.0, 0.482 * sr);
+    let q_safe = sanitize_q(q);
     let w0 = (TWO_PI * f) / sr;
     let c = w0.cos();
     let s = w0.sin();
-    let alpha = s / (2.0 * q);
+    let alpha = s / (2.0 * q_safe);
     let a0 = 1.0 + alpha;
-    BiquadCoeffs {
+    finalize_biquad(BiquadCoeffs {
         b0: (1.0 - c) / (2.0 * a0),
         b1: (1.0 - c) / a0,
         b2: (1.0 - c) / (2.0 * a0),
         a1: (-2.0 * c) / a0,
         a2: (1.0 - alpha) / a0,
-    }
+    })
 }
 
 pub fn biquad_coeffs_bpf(fc: f64, sr: f64, q: f64) -> BiquadCoeffs {
-    let f = clamp(fc, 15.0, 0.47 * sr);
+    if !is_valid_sr(sr) {
+        return BiquadCoeffs::unity();
+    }
+    let f = sanitize_freq(fc, 15.0, 0.47 * sr);
+    let q_safe = sanitize_q(q);
     let w0 = (TWO_PI * f) / sr;
     let c = w0.cos();
     let s = w0.sin();
-    let alpha = s / (2.0 * q.max(1e-4));
+    let alpha = s / (2.0 * q_safe);
     let a0 = 1.0 + alpha;
-    BiquadCoeffs {
+    finalize_biquad(BiquadCoeffs {
         b0: alpha / a0,
         b1: 0.0,
         b2: -alpha / a0,
         a1: (-2.0 * c) / a0,
         a2: (1.0 - alpha) / a0,
-    }
+    })
 }
 
 pub fn biquad_coeffs_notch(fc: f64, sr: f64, q: f64) -> BiquadCoeffs {
-    let f = clamp(fc, 15.0, 0.47 * sr);
+    if !is_valid_sr(sr) {
+        return BiquadCoeffs::unity();
+    }
+    let f = sanitize_freq(fc, 15.0, 0.47 * sr);
+    let q_safe = sanitize_q(q);
     let w0 = (TWO_PI * f) / sr;
     let c = w0.cos();
     let s = w0.sin();
-    let alpha = s / (2.0 * q.max(1e-4));
+    let alpha = s / (2.0 * q_safe);
     let a0 = 1.0 + alpha;
-    BiquadCoeffs {
+    finalize_biquad(BiquadCoeffs {
         b0: 1.0 / a0,
         b1: (-2.0 * c) / a0,
         b2: 1.0 / a0,
         a1: (-2.0 * c) / a0,
         a2: (1.0 - alpha) / a0,
-    }
+    })
 }
 
 pub fn biquad_coeffs_allpass(fc: f64, sr: f64, q: f64) -> BiquadCoeffs {
-    let f = clamp(fc, 15.0, 0.47 * sr);
+    if !is_valid_sr(sr) {
+        return BiquadCoeffs::unity();
+    }
+    let f = sanitize_freq(fc, 15.0, 0.47 * sr);
+    let q_safe = sanitize_q(q);
     let w0 = (TWO_PI * f) / sr;
     let c = w0.cos();
     let s = w0.sin();
-    let alpha = s / (2.0 * q.max(1e-4));
+    let alpha = s / (2.0 * q_safe);
     let a0 = 1.0 + alpha;
-    BiquadCoeffs {
+    finalize_biquad(BiquadCoeffs {
         b0: (1.0 - alpha) / a0,
         b1: (-2.0 * c) / a0,
         b2: 1.0,
         a1: (-2.0 * c) / a0,
         a2: (1.0 - alpha) / a0,
-    }
+    })
 }
 
 pub fn biquad_coeffs_low_shelf(fc: f64, sr: f64, gain_db: f64, q: f64) -> BiquadCoeffs {
-    let f = clamp(fc, 30.0, 0.46 * sr);
-    let a_amp = 10.0_f64.powf(gain_db / 40.0);
+    if !is_valid_sr(sr) {
+        return BiquadCoeffs::unity();
+    }
+    let f = sanitize_freq(fc, 30.0, 0.46 * sr);
+    let q_safe = sanitize_q(q);
+    let a_amp = 10.0_f64.powf(sanitize_gain_db(gain_db) / 40.0);
     let w0 = (TWO_PI * f) / sr;
     let c = w0.cos();
     let s = w0.sin();
-    let two_sqrt_a_alpha = 2.0 * a_amp.sqrt() * (s / (2.0 * q));
+    let two_sqrt_a_alpha = 2.0 * a_amp.sqrt() * (s / (2.0 * q_safe));
     let a0 = a_amp + 1.0 + (a_amp - 1.0) * c + two_sqrt_a_alpha;
-    BiquadCoeffs {
+    finalize_biquad(BiquadCoeffs {
         b0: (a_amp * (a_amp + 1.0 - (a_amp - 1.0) * c + two_sqrt_a_alpha)) / a0,
         b1: (2.0 * a_amp * (a_amp - 1.0 - (a_amp + 1.0) * c)) / a0,
         b2: (a_amp * (a_amp + 1.0 - (a_amp - 1.0) * c - two_sqrt_a_alpha)) / a0,
         a1: (-2.0 * (a_amp - 1.0 + (a_amp + 1.0) * c)) / a0,
         a2: (a_amp + 1.0 + (a_amp - 1.0) * c - two_sqrt_a_alpha) / a0,
-    }
+    })
 }
 
 pub fn biquad_coeffs_high_shelf(fc: f64, sr: f64, gain_db: f64, q: f64) -> BiquadCoeffs {
-    let f = clamp(fc, 80.0, 0.46 * sr);
-    let a_amp = 10.0_f64.powf(gain_db / 40.0);
+    if !is_valid_sr(sr) {
+        return BiquadCoeffs::unity();
+    }
+    let f = sanitize_freq(fc, 80.0, 0.46 * sr);
+    let q_safe = sanitize_q(q);
+    let a_amp = 10.0_f64.powf(sanitize_gain_db(gain_db) / 40.0);
     let w0 = (TWO_PI * f) / sr;
     let c = w0.cos();
     let s = w0.sin();
-    let two_sqrt_a_alpha = 2.0 * a_amp.sqrt() * (s / (2.0 * q));
+    let two_sqrt_a_alpha = 2.0 * a_amp.sqrt() * (s / (2.0 * q_safe));
     let a0 = a_amp + 1.0 - (a_amp - 1.0) * c + two_sqrt_a_alpha;
-    BiquadCoeffs {
+    finalize_biquad(BiquadCoeffs {
         b0: (a_amp * (a_amp + 1.0 + (a_amp - 1.0) * c + two_sqrt_a_alpha)) / a0,
         b1: (-2.0 * a_amp * (a_amp - 1.0 + (a_amp + 1.0) * c)) / a0,
         b2: (a_amp * (a_amp + 1.0 + (a_amp - 1.0) * c - two_sqrt_a_alpha)) / a0,
         a1: (2.0 * (a_amp - 1.0 - (a_amp + 1.0) * c)) / a0,
         a2: (a_amp + 1.0 - (a_amp - 1.0) * c - two_sqrt_a_alpha) / a0,
-    }
+    })
 }
 
 pub fn biquad_coeffs_peak_eq(fc: f64, sr: f64, gain_db: f64, q: f64) -> BiquadCoeffs {
-    let f = clamp(fc, 40.0, 0.465 * sr);
-    let a_amp = 10.0_f64.powf(gain_db / 40.0);
+    if !is_valid_sr(sr) {
+        return BiquadCoeffs::unity();
+    }
+    let f = sanitize_freq(fc, 40.0, 0.465 * sr);
+    let q_safe = sanitize_q(q);
+    let a_amp = 10.0_f64.powf(sanitize_gain_db(gain_db) / 40.0);
     let w0 = (TWO_PI * f) / sr;
     let c = w0.cos();
     let s = w0.sin();
-    let alpha = s / (2.0 * q);
+    let alpha = s / (2.0 * q_safe);
     let a0 = 1.0 + alpha / a_amp;
-    BiquadCoeffs {
+    finalize_biquad(BiquadCoeffs {
         b0: (1.0 + alpha * a_amp) / a0,
         b1: (-2.0 * c) / a0,
         b2: (1.0 - alpha * a_amp) / a0,
         a1: (-2.0 * c) / a0,
         a2: (1.0 - alpha / a_amp) / a0,
-    }
+    })
 }
 
 pub fn run_biquad_in_place(buf: &mut [f64], coeffs: BiquadCoeffs) {
@@ -264,8 +382,11 @@ pub fn run_bandpass_in_place(
     hp_stages: u32,
     lp_stages: u32,
 ) {
-    let lo = clamp(f_low, 15.0, 0.445 * sr);
-    let hi = clamp(f_high.max(lo + 40.0), lo + 40.0, 0.482 * sr);
+    if buf.is_empty() || !is_valid_sr(sr) {
+        return;
+    }
+    let lo = sanitize_freq(f_low, 15.0, 0.445 * sr);
+    let hi = sanitize_freq(f_high.max(lo + 40.0), lo + 40.0, 0.482 * sr);
     let hp_c = biquad_coeffs_hpf(lo, sr, 0.7071);
     let lp_c = biquad_coeffs_lpf(hi, sr, 0.7071);
     let hp_n = hp_stages.max(1);
@@ -315,7 +436,7 @@ pub fn run_klatt_tilt_filter_in_place(
     period_boundary: Option<&[u8]>,
 ) {
     let n = buf.len();
-    if n == 0 {
+    if n == 0 || !is_valid_sr(sr) {
         return;
     }
     let f_ref = 3000.0_f64.min(0.44 * sr);
@@ -426,7 +547,7 @@ pub fn run_normal_form_resonator_in_place(
     period_boundary: Option<&[u8]>,
 ) {
     let n = sig.len();
-    if n == 0 {
+    if n == 0 || !is_valid_sr(sr) {
         return;
     }
     let max_f = 0.45 * sr;
@@ -434,12 +555,12 @@ pub fn run_normal_form_resonator_in_place(
     let nyq_guard_span = (max_f - nyq_guard_start).max(1.0);
     let pi_over_sr = std::f64::consts::PI / sr;
     let two_pi_over_sr = TWO_PI / sr;
-    let c_open_const = if delta_bw_open > 0.0 {
+    let c_open_const = if delta_bw_open.is_finite() && delta_bw_open > 0.0 {
         pi_over_sr * delta_bw_open
     } else {
         0.0
     };
-    let open_mod_pair = if delta_bw_open > 0.0 {
+    let open_mod_pair = if delta_bw_open.is_finite() && delta_bw_open > 0.0 {
         match (open_env, av_arr) {
             (Some(oe), Some(av)) if oe.len() >= n && av.len() >= n => Some((oe, av)),
             _ => None,
@@ -694,7 +815,7 @@ pub fn run_pole_zero_branch_in_place(
     period_boundary: Option<&[u8]>,
 ) {
     let n = sig.len();
-    if n == 0 {
+    if n == 0 || !is_valid_sr(sr) {
         return;
     }
     let max_f = 0.45 * sr;
@@ -875,9 +996,10 @@ pub fn run_weighted_direct_pole_zero_in_place(
     period_boundary: Option<&[u8]>,
 ) {
     let n = sig.len().min(weight_arr.len());
-    if n == 0 {
+    if n == 0 || !is_valid_sr(sr) {
         return;
     }
+    let safe_atten_mul = sanitize_unit_weight(atten_mul);
     let max_f = 0.45 * sr;
     let nyq_guard_start = 0.38 * sr;
     let nyq_guard_span = (max_f - nyq_guard_start).max(1.0);
@@ -915,7 +1037,7 @@ pub fn run_weighted_direct_pole_zero_in_place(
     };
 
     let calc_pair = |idx: usize| -> (PoleZeroCoeffs, PoleZeroCoeffs) {
-        let w = clamp(weight_arr[idx], 0.0, 1.0);
+        let w = sanitize_unit_weight(weight_arr[idx]);
 
         // Section 1: Fixed-frequency pole resonator at p_target (0 Hz sweep as w varies).
         let p_target = clamp(pole_f_arr.at(idx), 110.0, max_f);
@@ -998,7 +1120,8 @@ pub fn run_weighted_direct_pole_zero_in_place(
         u2_b = u1_b;
         u1_b = u0_b;
 
-        sig[i] = y_b * (1.0 - atten_mul * weight_arr[i]);
+        let w_out = sanitize_unit_weight(weight_arr[i]);
+        sig[i] = y_b * (1.0 - safe_atten_mul * w_out);
     }
 }
 
@@ -1012,9 +1135,10 @@ pub fn run_klatt_parallel_resonator(
     sign: f64,
 ) {
     let n = x_diff.len().min(out.len());
-    if n == 0 {
+    if n == 0 || !is_valid_sr(sr) {
         return;
     }
+    let safe_sign = if sign.is_finite() { sign } else { 1.0 };
     let max_f = 0.448 * sr;
     let pi_over_sr = std::f64::consts::PI / sr;
     let two_pi_over_sr = TWO_PI / sr;
@@ -1030,7 +1154,7 @@ pub fn run_klatt_parallel_resonator(
         let b = -r * r;
         let diff_gain = (2.0 - 2.0 * w.cos()).max(1e-6).sqrt().max(0.08);
         let peak_norm = (1.0 - r) * w.sin().max(0.14);
-        let a = (sign * peak_norm) / diff_gain;
+        let a = (safe_sign * peak_norm) / diff_gain;
         (a, c, b)
     };
 
@@ -1071,5 +1195,74 @@ pub fn run_klatt_parallel_resonator(
         y2 = y1;
         y1 = y0;
         out[i] = y0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamp_honors_hi_when_lo_exceeds_hi() {
+        assert_eq!(clamp(50.0, 110.0, 45.0), 45.0);
+        assert_eq!(clamp(120.0, 110.0, 45.0), 45.0);
+        assert_eq!(clamp(f64::NAN, 110.0, 45.0), 45.0);
+        assert_eq!(clamp(f64::INFINITY, 110.0, 45.0), 45.0);
+        assert_eq!(clamp(f64::NEG_INFINITY, 110.0, 45.0), 45.0);
+        // Normal range unchanged
+        assert_eq!(clamp(500.0, 110.0, 10000.0), 500.0);
+        assert_eq!(clamp(50.0, 110.0, 10000.0), 110.0);
+        assert_eq!(clamp(20000.0, 110.0, 10000.0), 10000.0);
+        assert_eq!(clamp(f64::NAN, 110.0, 10000.0), 110.0);
+    }
+
+    #[test]
+    fn sanitization_helpers_bound_all_edge_cases() {
+        assert!(!is_valid_sr(0.0));
+        assert!(!is_valid_sr(-44100.0));
+        assert!(!is_valid_sr(f64::NAN));
+        assert!(!is_valid_sr(f64::INFINITY));
+        assert!(!is_valid_sr(f64::NEG_INFINITY));
+        assert!(is_valid_sr(44100.0));
+        assert!(is_valid_sr(1.0));
+
+        for &q in &[f64::NAN, f64::NEG_INFINITY, f64::INFINITY, -10.0, 0.0, 1e-12, 1e12] {
+            let qs = sanitize_q(q);
+            assert!(qs.is_finite() && qs >= BIQUAD_Q_MIN && qs <= BIQUAD_Q_MAX);
+        }
+        assert_eq!(sanitize_q(0.7071), 0.7071);
+
+        assert_eq!(sanitize_gain_db(f64::NAN), 0.0);
+        assert_eq!(sanitize_gain_db(f64::INFINITY), 0.0);
+        assert_eq!(sanitize_gain_db(f64::NEG_INFINITY), 0.0);
+        assert_eq!(sanitize_gain_db(13000.0), BIQUAD_GAIN_DB_MAX);
+        assert_eq!(sanitize_gain_db(-13000.0), BIQUAD_GAIN_DB_MIN);
+        assert_eq!(sanitize_gain_db(6.5), 6.5);
+
+        for &w in &[f64::NAN, f64::NEG_INFINITY, f64::INFINITY, -5.0, 5.0] {
+            let ws = sanitize_unit_weight(w);
+            assert!(ws.is_finite() && (0.0..=1.0).contains(&ws));
+        }
+    }
+
+    #[test]
+    fn wrap_unit_phase_stays_in_unit_interval_for_large_steps() {
+        // Simulate phase stepping when f0_inst >= sr_os
+        let mut phase = 0.0_f64;
+        for step in [1.0, 1.5, 2.35, 10.75, 100.125, 0.9999999999999999] {
+            phase += step;
+            if phase >= 1.0 {
+                phase = wrap_unit_phase(phase);
+            }
+            assert!(
+                phase.is_finite() && (0.0..1.0).contains(&phase),
+                "wrapped phase out of [0, 1): {phase}"
+            );
+        }
+        assert_eq!(wrap_unit_phase(f64::NAN), 0.0);
+        assert_eq!(wrap_unit_phase(f64::INFINITY), 0.0);
+        assert_eq!(wrap_unit_phase(f64::NEG_INFINITY), 0.0);
+        assert!((0.0..1.0).contains(&wrap_unit_phase(-1e-17)));
+        assert!((0.0..1.0).contains(&wrap_unit_phase(-3.25)));
     }
 }
