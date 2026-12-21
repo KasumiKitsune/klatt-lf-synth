@@ -215,6 +215,61 @@ fn test_pitch_parser_dsl_and_serde_json_compat() {
 }
 
 #[test]
+fn test_dsl_unified_directives_double_dots_and_strict_validation() {
+    // 1. Silence directives in Bar/MML mode propagate into VocalScore with no phantom notes
+    let bar_silence = parse_singing_dsl(
+        "@leadsilence 0.5 @tailsilence 0.25 | 1 2 3 4 |",
+        None,
+        Some("zh"),
+    )
+    .expect("bar mode silence directives");
+    assert_eq!(bar_silence.lead_silence_sec, Some(0.5));
+    assert_eq!(bar_silence.tail_silence_sec, Some(0.25));
+    assert_eq!(bar_silence.notes.len(), 4);
+    let sung_bar = sing(&SingingScoreInput::Score(bar_silence), None).expect("sing bar silence");
+    assert_pcm_clean(&sung_bar.pcm, "bar_silence_directives");
+
+    // 2. Unknown directives return Err in both Bar/MML and Slash-DSL modes
+    let err_bar = parse_singing_dsl("@unknown 0.5 | 1 2 |", None, None)
+        .expect_err("unknown directive in bar mode");
+    assert!(err_bar.contains("@unknown"));
+    let err_slash = parse_singing_dsl("@unknown 0.5 C4/1 a", None, None)
+        .expect_err("unknown directive in slash mode");
+    assert!(err_slash.contains("@unknown"));
+
+    // 3. Double-dotted Jianpu note `5..` parses as G4 (MIDI 67.0) with 1.75 beats
+    let dotted = parse_singing_dsl("1=C 4/4 | 5.. 3= |", None, Some("zh"))
+        .expect("double-dotted jianpu bar");
+    assert_eq!(dotted.notes.len(), 2);
+    assert_eq!(
+        parse_pitch_to_midi(&dotted.notes[0].pitch, 60.0).unwrap(),
+        Some(67.0)
+    );
+    assert!((dotted.notes[0].beats.unwrap() - 1.75).abs() < 1e-9);
+    assert_eq!(
+        parse_pitch_to_midi(&dotted.notes[1].pitch, 60.0).unwrap(),
+        Some(64.0)
+    );
+    assert!((dotted.notes[1].beats.unwrap() - 0.25).abs() < 1e-9);
+
+    // 4. Attached Slash-DSL barlines parse cleanly while unrecognized tokens error
+    let barlined = parse_singing_dsl("C4/1| D4/1", None, Some("en")).expect("attached barlines");
+    assert_eq!(barlined.notes.len(), 2);
+    assert_eq!(
+        parse_pitch_to_midi(&barlined.notes[0].pitch, 60.0).unwrap(),
+        Some(60.0)
+    );
+    assert_eq!(
+        parse_pitch_to_midi(&barlined.notes[1].pitch, 60.0).unwrap(),
+        Some(62.0)
+    );
+
+    let err_tok = parse_singing_dsl("C4/1 | BADTOKEN D4/1", None, None)
+        .expect_err("unrecognized token in slash DSL");
+    assert!(err_tok.contains("BADTOKEN"));
+}
+
+#[test]
 fn test_mandarin_singing_pcenter_melisma_erhua_and_ornamental_tones() {
     // 1. Jasmine Flower (`zh_molihua`) preset: P-Center beat alignment & steady pitch MAE < 18 cents
     let preset = get_singing_preset_by_id("zh_molihua").expect("zh_molihua preset");

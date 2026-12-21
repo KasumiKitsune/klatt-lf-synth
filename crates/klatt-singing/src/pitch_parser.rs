@@ -616,6 +616,284 @@ fn is_time_sig_token(tok: &str) -> bool {
     (1..=16).contains(&num) && matches!(den, 2 | 4 | 8 | 16)
 }
 
+/// Tokenize a Slash-DSL line by splitting on whitespace and expanding `|` barlines
+/// into standalone `"|"` tokens, while keeping bracketed `[...]` and standalone IPA
+/// `/.../` spans intact (even when they contain spaces or internal `|`).
+fn tokenize_slash_dsl_line(line: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let chars: Vec<char> = line.chars().collect();
+    let len = chars.len();
+    let mut i = 0usize;
+
+    while i < len {
+        let ch = chars[i];
+        if ch.is_whitespace() {
+            if !cur.is_empty() {
+                tokens.push(std::mem::take(&mut cur));
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '|' {
+            if !cur.is_empty() {
+                tokens.push(std::mem::take(&mut cur));
+            }
+            tokens.push("|".to_string());
+            i += 1;
+            continue;
+        }
+        // Bracketed `[...]` span (either standalone lyric `[a | b]` or attached `C4/1[dyn=0.8]`)
+        if ch == '[' {
+            if let Some(close_rel) = chars[i + 1..].iter().position(|&c| c == ']') {
+                let end = i + 1 + close_rel;
+                for &c in &chars[i..=end] {
+                    cur.push(c);
+                }
+                i = end + 1;
+                continue;
+            }
+        }
+        // Standalone IPA `/.../` span at token start (do not confuse with `/4` tempo ramp spans
+        // or interior `/` in note tokens like `C4/1`).
+        if ch == '/' && cur.is_empty() {
+            if let Some(&next_ch) = chars.get(i + 1) {
+                if !next_ch.is_ascii_digit()
+                    && !next_ch.is_whitespace()
+                    && next_ch != '|'
+                    && next_ch != '/'
+                {
+                    let mut close_idx: Option<usize> = None;
+                    for j in (i + 2)..len {
+                        if chars[j] == '/' {
+                            let after_ok = chars
+                                .get(j + 1)
+                                .map_or(true, |&nxt| nxt.is_whitespace() || nxt == '|');
+                            if after_ok {
+                                close_idx = Some(j);
+                                break;
+                            }
+                        }
+                    }
+                    if let Some(end) = close_idx {
+                        for &c in &chars[i..=end] {
+                            cur.push(c);
+                        }
+                        i = end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        cur.push(ch);
+        i += 1;
+    }
+
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    tokens
+}
+
+struct DslDirectiveState {
+    bpm: f64,
+    initial_bpm: Option<f64>,
+    cur_beat_pos: f64,
+    tempo_events: Vec<TempoEvent>,
+    lang: String,
+    voice: Option<PhoneticsVoice>,
+    style: SingingStyle,
+    tone_mode: MandarinSingingToneMode,
+    f1_tracking: bool,
+    auto_dynamics: Option<bool>,
+    transpose_semitones: f64,
+    key_base_midi: f64,
+    lead_silence_sec: Option<f64>,
+    tail_silence_sec: Option<f64>,
+}
+
+impl DslDirectiveState {
+    fn new(default_bpm: Option<f64>, default_lang: Option<&str>) -> Self {
+        Self {
+            bpm: default_bpm.unwrap_or(92.0),
+            initial_bpm: None,
+            cur_beat_pos: 0.0,
+            tempo_events: Vec::new(),
+            lang: default_lang
+                .and_then(normalize_lang_directive)
+                .unwrap_or_else(|| "auto".to_string()),
+            voice: None,
+            style: SingingStyle::Pop,
+            tone_mode: MandarinSingingToneMode::Neutral,
+            f1_tracking: true,
+            auto_dynamics: None,
+            transpose_semitones: 0.0,
+            key_base_midi: 60.0,
+            lead_silence_sec: None,
+            tail_silence_sec: None,
+        }
+    }
+
+    /// Parse and apply an `@` directive starting at `tokens[idx]`.
+    /// Returns `Ok(tokens_consumed)` on success, or a descriptive `Err` for unknown directives
+    /// or missing/invalid directive arguments.
+    fn apply_at_directive(&mut self, tokens: &[&str], idx: usize) -> Result<usize, String> {
+        let tok = tokens[idx];
+        let directive_raw = tok.strip_prefix('@').unwrap_or(tok);
+        let directive = directive_raw.to_ascii_lowercase();
+
+        let next_val = || -> Result<&str, String> {
+            match tokens.get(idx + 1).copied() {
+                Some(v) if !v.is_empty() && v != "|" && !v.starts_with('@') => Ok(v),
+                _ => Err(format!(
+                    "Missing value for singing DSL directive \"@{directive_raw}\""
+                )),
+            }
+        };
+
+        match directive.as_str() {
+            "bpm" => {
+                let val = next_val()?;
+                if let Ok(n) = val.parse::<f64>() {
+                    if n.is_finite() && n > 20.0 && n <= 320.0 {
+                        if self.cur_beat_pos > 1e-9 && (n - self.bpm).abs() > 1e-6 {
+                            self.tempo_events.push(TempoEvent {
+                                beat: self.cur_beat_pos,
+                                bpm: n,
+                                curve: TempoCurve::Step,
+                            });
+                        }
+                        self.bpm = n;
+                    }
+                }
+                Ok(2)
+            }
+            "rit" | "ritardando" | "accel" | "accelerando" => {
+                let Some((start_b, end_b, span_b, consumed)) =
+                    parse_tempo_ramp_directive(tokens, idx)
+                else {
+                    return Err(format!(
+                        "Invalid or missing tempo ramp value for singing DSL directive \"@{directive_raw}\""
+                    ));
+                };
+                if self.initial_bpm.is_none() && self.cur_beat_pos <= 1e-9 {
+                    self.initial_bpm = Some(start_b);
+                }
+                self.tempo_events.push(TempoEvent {
+                    beat: self.cur_beat_pos,
+                    bpm: start_b,
+                    curve: TempoCurve::Linear,
+                });
+                self.tempo_events.push(TempoEvent {
+                    beat: self.cur_beat_pos + span_b,
+                    bpm: end_b,
+                    curve: TempoCurve::Step,
+                });
+                self.bpm = end_b;
+                Ok(consumed)
+            }
+            "lang" => {
+                let val = next_val()?;
+                if let Some(norm) = normalize_lang_directive(val) {
+                    self.lang = norm;
+                }
+                Ok(2)
+            }
+            "voice" => {
+                let val = next_val()?;
+                if let Ok(v) = val.parse::<PhoneticsVoice>() {
+                    self.voice = Some(v);
+                }
+                Ok(2)
+            }
+            "style" => {
+                let val = next_val()?;
+                if let Ok(st) = val.parse::<SingingStyle>() {
+                    self.style = st;
+                }
+                Ok(2)
+            }
+            "tone" | "tonemode" => {
+                let val = next_val()?;
+                if let Ok(tm) = val.parse::<MandarinSingingToneMode>() {
+                    self.tone_mode = tm;
+                }
+                Ok(2)
+            }
+            "key" => {
+                let val = next_val()?;
+                if let Some(km) = parse_key_signature_midi(val) {
+                    self.key_base_midi = km;
+                }
+                Ok(2)
+            }
+            "transpose" | "transposesemitones" => {
+                let val = next_val()?;
+                if let Ok(tr) = val.parse::<f64>() {
+                    if tr.is_finite() {
+                        self.transpose_semitones = tr;
+                    }
+                }
+                Ok(2)
+            }
+            "f1track" | "f1tracking" => {
+                let val = next_val()?;
+                let vlow = val.to_ascii_lowercase();
+                self.f1_tracking = !matches!(vlow.as_str(), "false" | "off" | "0");
+                Ok(2)
+            }
+            "autodynamics" | "auto-dynamics" | "autodyn" => {
+                let val = next_val()?;
+                let vlow = val.to_ascii_lowercase();
+                self.auto_dynamics = Some(!matches!(vlow.as_str(), "false" | "off" | "0" | "no"));
+                Ok(2)
+            }
+            "leadsilence" | "lead-silence" | "leadsilencesec" => {
+                let val = next_val()?;
+                if let Ok(ls) = val.parse::<f64>() {
+                    if ls.is_finite() && (0.0..=10.0).contains(&ls) {
+                        self.lead_silence_sec = Some(ls);
+                    }
+                }
+                Ok(2)
+            }
+            "tailsilence" | "tail-silence" | "tailsilencesec" => {
+                let val = next_val()?;
+                if let Ok(ts) = val.parse::<f64>() {
+                    if ts.is_finite() && (0.0..=10.0).contains(&ts) {
+                        self.tail_silence_sec = Some(ts);
+                    }
+                }
+                Ok(2)
+            }
+            _ => Err(format!("Unknown singing DSL directive \"@{directive_raw}\"")),
+        }
+    }
+
+    fn into_vocal_score(self, notes: Vec<SingingNote>) -> VocalScore {
+        let report_bpm = self.initial_bpm.unwrap_or(self.bpm);
+        VocalScore {
+            bpm: Some(report_bpm),
+            lang: Some(self.lang),
+            voice: self.voice,
+            style: Some(self.style),
+            tone_mode: Some(self.tone_mode),
+            f1_tracking: Some(self.f1_tracking),
+            auto_dynamics: self.auto_dynamics,
+            transpose_semitones: Some(self.transpose_semitones),
+            lead_silence_sec: self.lead_silence_sec,
+            tail_silence_sec: self.tail_silence_sec,
+            tempo_map: if self.tempo_events.is_empty() {
+                None
+            } else {
+                Some(self.tempo_events)
+            },
+            notes,
+            ..VocalScore::default()
+        }
+    }
+}
+
 fn looks_like_bar_or_mml_dsl(cleaned_lines: &[String]) -> bool {
     let mut has_at_directive = false;
     let mut slash_note_count = 0usize;
@@ -636,10 +914,11 @@ fn looks_like_bar_or_mml_dsl(cleaned_lines: &[String]) -> bool {
             has_lyric_prefix = true;
             continue;
         }
-        for tok in trimmed.split_whitespace() {
+        for tok_owned in tokenize_slash_dsl_line(trimmed) {
+            let tok = tok_owned.as_str();
             if tok.starts_with('@') {
                 has_at_directive = true;
-            } else if tok == "|" || (tok.contains('|') && tok != "|") {
+            } else if tok == "|" {
                 has_pipe = true;
             } else if tok.starts_with("1=") && tok.len() >= 3 {
                 has_key_eq = true;
@@ -673,11 +952,11 @@ fn looks_like_bar_or_mml_dsl(cleaned_lines: &[String]) -> bool {
     if has_key_eq || has_lyric_prefix || mml_header_hits >= 2 {
         return true;
     }
-    if has_at_directive {
-        return false;
-    }
     if has_bpm_suffix || (has_pipe && slash_note_count == 0) {
         return true;
+    }
+    if has_at_directive {
+        return false;
     }
     slash_note_count == 0
 }
@@ -1117,20 +1396,32 @@ fn try_parse_bare_jianpu_or_sci_note(
                 continue;
             }
         }
-        if let Some(stripped) = s.strip_suffix('.') {
-            // In Jianpu bar scores, `,` denotes low octave while trailing `.` denotes a rhythmic dot
-            // (including bare degrees like `5.` = dotted quarter, `1'.`, `5,.`, `5_.`, `C4.`, `0.`).
-            let treat_as_dot = !stripped.is_empty()
-                && !stripped.ends_with('.')
-                && (stripped.ends_with('\'')
-                    || stripped.ends_with('’')
-                    || stripped.ends_with(',')
+        if s.ends_with('.') {
+            // In Jianpu bar scores, `,` denotes low octave while consecutive trailing `.`
+            // denote rhythmic dots (e.g. `5.` = 1.5 beats, `5..` = 1.75 beats, `1'..`, `5,..`,
+            // `5_..`, `5=..`, `C4..`, `0..`).
+            let dot_count = s.bytes().rev().take_while(|&b| b == b'.').count();
+            let stripped = &s[..s.len() - dot_count];
+            let base_for_dot = stripped.trim_end_matches(|c| c == '_' || c == '=');
+            let treat_as_dot = !base_for_dot.is_empty()
+                && (base_for_dot.ends_with('\'')
+                    || base_for_dot.ends_with('’')
+                    || base_for_dot.ends_with(',')
                     || div_mul < 1.0
-                    || try_parse_scientific_pitch(stripped).is_some()
-                    || try_parse_jianpu_pitch(stripped, key_base_midi).is_some()
-                    || matches!(stripped.to_ascii_lowercase().as_str(), "0" | "r" | "rest"));
+                    || try_parse_scientific_pitch(base_for_dot).is_some()
+                    || try_parse_jianpu_pitch(base_for_dot, key_base_midi).is_some()
+                    || extract_pitch_ornaments(base_for_dot, key_base_midi)
+                        .ok()
+                        .map_or(false, |(p, _)| {
+                            try_parse_scientific_pitch(p).is_some()
+                                || try_parse_jianpu_pitch(p, key_base_midi).is_some()
+                        })
+                    || matches!(
+                        base_for_dot.to_ascii_lowercase().as_str(),
+                        "0" | "r" | "rest"
+                    ));
             if treat_as_dot {
-                dots += 1;
+                dots += dot_count;
                 s = stripped;
                 continue;
             }
@@ -1162,20 +1453,7 @@ fn parse_bar_or_mml_dsl(
     default_bpm: Option<f64>,
     default_lang: Option<&str>,
 ) -> Result<VocalScore, String> {
-    let mut bpm = default_bpm.unwrap_or(92.0);
-    let mut initial_bpm: Option<f64> = None;
-    let mut cur_beat_pos = 0.0_f64;
-    let mut tempo_events: Vec<TempoEvent> = Vec::new();
-    let mut lang = default_lang
-        .and_then(normalize_lang_directive)
-        .unwrap_or_else(|| "auto".to_string());
-    let mut voice: Option<PhoneticsVoice> = None;
-    let mut style = SingingStyle::Pop;
-    let mut tone_mode = MandarinSingingToneMode::Neutral;
-    let mut f1_tracking = true;
-    let mut auto_dynamics: Option<bool> = None;
-    let mut transpose_semitones = 0.0;
-    let mut key_base_midi = 60.0;
+    let mut state = DslDirectiveState::new(default_bpm, default_lang);
     let mut beat_unit_den = 4.0;
     let mut mml_mode = false;
     let mut mml_octave = 4i32;
@@ -1222,115 +1500,14 @@ fn parse_bar_or_mml_dsl(
                 continue;
             }
             if tok.starts_with('@') {
-                let dir = tok[1..].to_ascii_lowercase();
-                let val = line_tokens.get(idx + 1).copied().unwrap_or("");
-                match dir.as_str() {
-                    "bpm" if !val.is_empty() => {
-                        if let Ok(n) = val.parse::<f64>() {
-                            if n.is_finite() && n > 20.0 && n <= 320.0 {
-                                if cur_beat_pos > 1e-9 && (n - bpm).abs() > 1e-6 {
-                                    tempo_events.push(TempoEvent {
-                                        beat: cur_beat_pos,
-                                        bpm: n,
-                                        curve: TempoCurve::Step,
-                                    });
-                                }
-                                bpm = n;
-                            }
-                        }
-                        idx += 2;
-                        continue;
-                    }
-                    "rit" | "ritardando" | "accel" | "accelerando" => {
-                        if let Some((start_b, end_b, span_b, consumed)) =
-                            parse_tempo_ramp_directive(&line_tokens, idx)
-                        {
-                            if initial_bpm.is_none() && cur_beat_pos <= 1e-9 {
-                                initial_bpm = Some(start_b);
-                            }
-                            tempo_events.push(TempoEvent {
-                                beat: cur_beat_pos,
-                                bpm: start_b,
-                                curve: TempoCurve::Linear,
-                            });
-                            tempo_events.push(TempoEvent {
-                                beat: cur_beat_pos + span_b,
-                                bpm: end_b,
-                                curve: TempoCurve::Step,
-                            });
-                            bpm = end_b;
-                            idx += consumed;
-                            continue;
-                        }
-                        idx += 1;
-                        continue;
-                    }
-                    "lang" if !val.is_empty() => {
-                        if let Some(norm) = normalize_lang_directive(val) {
-                            lang = norm;
-                        }
-                        idx += 2;
-                        continue;
-                    }
-                    "voice" if !val.is_empty() => {
-                        if let Ok(v) = val.parse::<PhoneticsVoice>() {
-                            voice = Some(v);
-                        }
-                        idx += 2;
-                        continue;
-                    }
-                    "style" if !val.is_empty() => {
-                        if let Ok(st) = val.parse::<SingingStyle>() {
-                            style = st;
-                        }
-                        idx += 2;
-                        continue;
-                    }
-                    "tone" | "tonemode" if !val.is_empty() => {
-                        if let Ok(tm) = val.parse::<MandarinSingingToneMode>() {
-                            tone_mode = tm;
-                        }
-                        idx += 2;
-                        continue;
-                    }
-                    "key" if !val.is_empty() => {
-                        if let Some(km) = parse_key_signature_midi(val) {
-                            key_base_midi = km;
-                        }
-                        idx += 2;
-                        continue;
-                    }
-                    "transpose" | "transposesemitones" if !val.is_empty() => {
-                        if let Ok(tr) = val.parse::<f64>() {
-                            if tr.is_finite() {
-                                transpose_semitones = tr;
-                            }
-                        }
-                        idx += 2;
-                        continue;
-                    }
-                    "autodynamics" | "auto-dynamics" | "autodyn" if !val.is_empty() => {
-                        let vlow = val.to_ascii_lowercase();
-                        auto_dynamics = Some(!matches!(vlow.as_str(), "false" | "off" | "0" | "no"));
-                        idx += 2;
-                        continue;
-                    }
-                    "f1track" | "f1tracking" if !val.is_empty() => {
-                        let vlow = val.to_ascii_lowercase();
-                        f1_tracking = !matches!(vlow.as_str(), "false" | "off" | "0");
-                        idx += 2;
-                        continue;
-                    }
-                    _ => {
-                        idx += 1;
-                        continue;
-                    }
-                }
+                let consumed = state.apply_at_directive(&line_tokens, idx)?;
+                idx += consumed;
+                continue;
             }
 
             if let Some(key_rhs) = tok.strip_prefix("1=") {
                 if let Some(km) = parse_key_signature_midi(key_rhs) {
-                    key_base_midi = km;
+                    state.key_base_midi = km;
                 }
                 idx += 1;
                 continue;
@@ -1350,14 +1527,14 @@ fn parse_bar_or_mml_dsl(
             if let Some(num_part) = low.strip_suffix("bpm") {
                 if let Ok(n) = num_part.parse::<f64>() {
                     if n.is_finite() && (20.0..=320.0).contains(&n) {
-                        if cur_beat_pos > 1e-9 && (n - bpm).abs() > 1e-6 {
-                            tempo_events.push(TempoEvent {
-                                beat: cur_beat_pos,
+                        if state.cur_beat_pos > 1e-9 && (n - state.bpm).abs() > 1e-6 {
+                            state.tempo_events.push(TempoEvent {
+                                beat: state.cur_beat_pos,
                                 bpm: n,
                                 curve: TempoCurve::Step,
                             });
                         }
-                        bpm = n;
+                        state.bpm = n;
                         idx += 1;
                         continue;
                     }
@@ -1375,29 +1552,29 @@ fn parse_bar_or_mml_dsl(
             }
 
             if mml_mode {
-                let prev_bpm = bpm;
+                let prev_bpm = state.bpm;
                 if let Some(mml_res) = try_parse_mml_token(
                     tok,
                     &mut mml_octave,
                     &mut mml_default_len,
-                    &mut bpm,
+                    &mut state.bpm,
                     &mut mml_dynamics,
                     beat_unit_den,
                 ) {
-                    if cur_beat_pos > 1e-9 && (bpm - prev_bpm).abs() > 1e-6 {
-                        tempo_events.push(TempoEvent {
-                            beat: cur_beat_pos,
-                            bpm,
+                    if state.cur_beat_pos > 1e-9 && (state.bpm - prev_bpm).abs() > 1e-6 {
+                        state.tempo_events.push(TempoEvent {
+                            beat: state.cur_beat_pos,
+                            bpm: state.bpm,
                             curve: TempoCurve::Step,
                         });
                     }
                     if let Some(item) = mml_res {
-                        if initial_bpm.is_none() {
-                            initial_bpm = Some(bpm);
+                        if state.initial_bpm.is_none() {
+                            state.initial_bpm = Some(state.bpm);
                         }
                         match item {
                             BarTokenItem::Note { beats, .. }
-                            | BarTokenItem::DashSustain { beats } => cur_beat_pos += beats,
+                            | BarTokenItem::DashSustain { beats } => state.cur_beat_pos += beats,
                         }
                         raw_items.push(item);
                     }
@@ -1406,13 +1583,13 @@ fn parse_bar_or_mml_dsl(
                 }
             }
 
-            if let Some(item) = try_parse_bare_jianpu_or_sci_note(tok, key_base_midi) {
-                if initial_bpm.is_none() {
-                    initial_bpm = Some(bpm);
+            if let Some(item) = try_parse_bare_jianpu_or_sci_note(tok, state.key_base_midi) {
+                if state.initial_bpm.is_none() {
+                    state.initial_bpm = Some(state.bpm);
                 }
                 match item {
                     BarTokenItem::Note { beats, .. } | BarTokenItem::DashSustain { beats } => {
-                        cur_beat_pos += beats
+                        state.cur_beat_pos += beats
                     }
                 }
                 raw_items.push(item);
@@ -1421,30 +1598,30 @@ fn parse_bar_or_mml_dsl(
             }
 
             {
-                let prev_bpm = bpm;
+                let prev_bpm = state.bpm;
                 if let Some(mml_res) = try_parse_mml_token(
                     tok,
                     &mut mml_octave,
                     &mut mml_default_len,
-                    &mut bpm,
+                    &mut state.bpm,
                     &mut mml_dynamics,
                     beat_unit_den,
                 ) {
                     mml_mode = true;
-                    if cur_beat_pos > 1e-9 && (bpm - prev_bpm).abs() > 1e-6 {
-                        tempo_events.push(TempoEvent {
-                            beat: cur_beat_pos,
-                            bpm,
+                    if state.cur_beat_pos > 1e-9 && (state.bpm - prev_bpm).abs() > 1e-6 {
+                        state.tempo_events.push(TempoEvent {
+                            beat: state.cur_beat_pos,
+                            bpm: state.bpm,
                             curve: TempoCurve::Step,
                         });
                     }
                     if let Some(item) = mml_res {
-                        if initial_bpm.is_none() {
-                            initial_bpm = Some(bpm);
+                        if state.initial_bpm.is_none() {
+                            state.initial_bpm = Some(state.bpm);
                         }
                         match item {
                             BarTokenItem::Note { beats, .. }
-                            | BarTokenItem::DashSustain { beats } => cur_beat_pos += beats,
+                            | BarTokenItem::DashSustain { beats } => state.cur_beat_pos += beats,
                         }
                         raw_items.push(item);
                     }
@@ -1457,9 +1634,9 @@ fn parse_bar_or_mml_dsl(
                 let mut ok_all = true;
                 let mut tmp_oct = mml_octave;
                 let mut tmp_len = mml_default_len;
-                let mut tmp_bpm = bpm;
+                let mut tmp_bpm = state.bpm;
                 let mut tmp_dyn = mml_dynamics;
-                let mut tmp_beat = cur_beat_pos;
+                let mut tmp_beat = state.cur_beat_pos;
                 let mut tmp_items = Vec::new();
                 let mut tmp_tempo_events = Vec::new();
                 for p in &compact_parts {
@@ -1495,12 +1672,12 @@ fn parse_bar_or_mml_dsl(
                     mml_mode = true;
                     mml_octave = tmp_oct;
                     mml_default_len = tmp_len;
-                    bpm = tmp_bpm;
+                    state.bpm = tmp_bpm;
                     mml_dynamics = tmp_dyn;
-                    cur_beat_pos = tmp_beat;
-                    tempo_events.extend(tmp_tempo_events);
-                    if initial_bpm.is_none() && !tmp_items.is_empty() {
-                        initial_bpm = Some(bpm);
+                    state.cur_beat_pos = tmp_beat;
+                    state.tempo_events.extend(tmp_tempo_events);
+                    if state.initial_bpm.is_none() && !tmp_items.is_empty() {
+                        state.initial_bpm = Some(state.bpm);
                     }
                     raw_items.extend(tmp_items);
                     idx += 1;
@@ -1613,24 +1790,7 @@ fn parse_bar_or_mml_dsl(
         }
     }
 
-    let report_bpm = initial_bpm.unwrap_or(bpm);
-    Ok(VocalScore {
-        bpm: Some(report_bpm),
-        lang: Some(lang),
-        voice,
-        style: Some(style),
-        tone_mode: Some(tone_mode),
-        f1_tracking: Some(f1_tracking),
-        auto_dynamics,
-        transpose_semitones: Some(transpose_semitones),
-        tempo_map: if tempo_events.is_empty() {
-            None
-        } else {
-            Some(tempo_events)
-        },
-        notes,
-        ..VocalScore::default()
-    })
+    Ok(state.into_vocal_score(notes))
 }
 
 /// Parse a human-readable singing DSL string (Slash-DSL, Jianpu bar-score with lyrics, or MML)
@@ -1667,27 +1827,13 @@ pub fn parse_singing_dsl(
         return parse_bar_or_mml_dsl(&cleaned_lines, default_bpm, default_lang);
     }
 
-    let mut bpm = default_bpm.unwrap_or(92.0);
-    let mut initial_bpm: Option<f64> = None;
-    let mut cur_beat_pos = 0.0_f64;
-    let mut tempo_events: Vec<TempoEvent> = Vec::new();
-    let mut lang = default_lang
-        .and_then(normalize_lang_directive)
-        .unwrap_or_else(|| "auto".to_string());
-    let mut voice: Option<PhoneticsVoice> = None;
-    let mut style = SingingStyle::Pop;
-    let mut tone_mode = MandarinSingingToneMode::Neutral;
-    let mut f1_tracking = true;
-    let mut auto_dynamics: Option<bool> = None;
-    let mut transpose_semitones = 0.0;
-    let mut key_base_midi = 60.0;
-    let mut lead_silence_sec: Option<f64> = None;
-    let mut tail_silence_sec: Option<f64> = None;
+    let mut state = DslDirectiveState::new(default_bpm, default_lang);
 
-    let mut tokens: Vec<&str> = Vec::new();
+    let mut owned_tokens: Vec<String> = Vec::new();
     for line in &cleaned_lines {
-        tokens.extend(line.split_whitespace());
+        owned_tokens.extend(tokenize_slash_dsl_line(line));
     }
+    let tokens: Vec<&str> = owned_tokens.iter().map(String::as_str).collect();
 
     let mut notes: Vec<SingingNote> = Vec::new();
     let mut i = 0usize;
@@ -1700,135 +1846,16 @@ pub fn parse_singing_dsl(
 
         if let Some(key_rhs) = tok.strip_prefix("1=") {
             if let Some(km) = parse_key_signature_midi(key_rhs) {
-                key_base_midi = km;
+                state.key_base_midi = km;
             }
             i += 1;
             continue;
         }
 
-        if let Some(directive_raw) = tok.strip_prefix('@') {
-            let directive = directive_raw.to_ascii_lowercase();
-            let val = tokens.get(i + 1).copied().unwrap_or("");
-            match directive.as_str() {
-                "bpm" if !val.is_empty() => {
-                    if let Ok(n) = val.parse::<f64>() {
-                        if n.is_finite() && n > 20.0 && n <= 320.0 {
-                            if cur_beat_pos > 1e-9 && (n - bpm).abs() > 1e-6 {
-                                tempo_events.push(TempoEvent {
-                                    beat: cur_beat_pos,
-                                    bpm: n,
-                                    curve: TempoCurve::Step,
-                                });
-                            }
-                            bpm = n;
-                        }
-                    }
-                    i += 2;
-                    continue;
-                }
-                "rit" | "ritardando" | "accel" | "accelerando" => {
-                    if let Some((start_b, end_b, span_b, consumed)) =
-                        parse_tempo_ramp_directive(&tokens, i)
-                    {
-                        if initial_bpm.is_none() && cur_beat_pos <= 1e-9 {
-                            initial_bpm = Some(start_b);
-                        }
-                        tempo_events.push(TempoEvent {
-                            beat: cur_beat_pos,
-                            bpm: start_b,
-                            curve: TempoCurve::Linear,
-                        });
-                        tempo_events.push(TempoEvent {
-                            beat: cur_beat_pos + span_b,
-                            bpm: end_b,
-                            curve: TempoCurve::Step,
-                        });
-                        bpm = end_b;
-                        i += consumed;
-                        continue;
-                    }
-                    i += 1;
-                    continue;
-                }
-                "lang" if !val.is_empty() => {
-                    if let Some(norm) = normalize_lang_directive(val) {
-                        lang = norm;
-                    }
-                    i += 2;
-                    continue;
-                }
-                "voice" if !val.is_empty() => {
-                    if let Ok(v) = val.parse::<PhoneticsVoice>() {
-                        voice = Some(v);
-                    }
-                    i += 2;
-                    continue;
-                }
-                "style" if !val.is_empty() => {
-                    if let Ok(st) = val.parse::<SingingStyle>() {
-                        style = st;
-                    }
-                    i += 2;
-                    continue;
-                }
-                "tone" | "tonemode" if !val.is_empty() => {
-                    if let Ok(tm) = val.parse::<MandarinSingingToneMode>() {
-                        tone_mode = tm;
-                    }
-                    i += 2;
-                    continue;
-                }
-                "key" if !val.is_empty() => {
-                    if let Some(km) = parse_key_signature_midi(val) {
-                        key_base_midi = km;
-                    }
-                    i += 2;
-                    continue;
-                }
-                "transpose" | "transposesemitones" if !val.is_empty() => {
-                    if let Ok(tr) = val.parse::<f64>() {
-                        if tr.is_finite() {
-                            transpose_semitones = tr;
-                        }
-                    }
-                    i += 2;
-                    continue;
-                }
-                "f1track" | "f1tracking" if !val.is_empty() => {
-                    let vlow = val.to_ascii_lowercase();
-                    f1_tracking = !matches!(vlow.as_str(), "false" | "off" | "0");
-                    i += 2;
-                    continue;
-                }
-                "autodynamics" | "auto-dynamics" | "autodyn" if !val.is_empty() => {
-                    let vlow = val.to_ascii_lowercase();
-                    auto_dynamics = Some(!matches!(vlow.as_str(), "false" | "off" | "0" | "no"));
-                    i += 2;
-                    continue;
-                }
-                "leadsilence" | "lead-silence" | "leadsilencesec" if !val.is_empty() => {
-                    if let Ok(ls) = val.parse::<f64>() {
-                        if ls.is_finite() && (0.0..=10.0).contains(&ls) {
-                            lead_silence_sec = Some(ls);
-                        }
-                    }
-                    i += 2;
-                    continue;
-                }
-                "tailsilence" | "tail-silence" | "tailsilencesec" if !val.is_empty() => {
-                    if let Ok(ts) = val.parse::<f64>() {
-                        if ts.is_finite() && (0.0..=10.0).contains(&ts) {
-                            tail_silence_sec = Some(ts);
-                        }
-                    }
-                    i += 2;
-                    continue;
-                }
-                _ => {
-                    i += 1;
-                    continue;
-                }
-            }
+        if tok.starts_with('@') {
+            let consumed = state.apply_at_directive(&tokens, i)?;
+            i += consumed;
+            continue;
         }
 
         if let Some(slash_idx) = tok.find('/') {
@@ -1844,7 +1871,13 @@ pub fn parse_singing_dsl(
                 let mut inline_lyric: Option<String> = parsed_rest.inline_lyric.map(|s| s.to_string());
                 if inline_lyric.is_none() && i + 1 < tokens.len() {
                     let peek = tokens[i + 1];
-                    if !peek.starts_with('@') && peek != "|" && !is_note_duration_token(peek) {
+                    let looks_like_malformed_slash_note =
+                        !peek.starts_with('/') && !peek.starts_with('[') && peek.contains('/');
+                    if !peek.starts_with('@')
+                        && peek != "|"
+                        && !is_note_duration_token(peek)
+                        && !looks_like_malformed_slash_note
+                    {
                         let mut acc_lyr = peek.to_string();
                         i += 1;
                         let close_delim = if acc_lyr.starts_with('[') && !acc_lyr.contains(']') {
@@ -1876,8 +1909,8 @@ pub fn parse_singing_dsl(
                 }
 
                 let (clean_pitch_part, mut ornaments_vec) =
-                    extract_pitch_ornaments(raw_pitch_part, key_base_midi)?;
-                let midi = parse_pitch_str_to_midi(clean_pitch_part, key_base_midi)?;
+                    extract_pitch_ornaments(raw_pitch_part, state.key_base_midi)?;
+                let midi = parse_pitch_str_to_midi(clean_pitch_part, state.key_base_midi)?;
                 let mut portamento = parsed_rest.mod_flags.contains('~');
                 let has_caret_flag = parsed_rest.mod_flags.contains('^');
                 let mut ornament = if parsed_rest.mod_flags.contains('*') {
@@ -1946,8 +1979,8 @@ pub fn parse_singing_dsl(
                     }
                 }
 
-                if initial_bpm.is_none() {
-                    initial_bpm = Some(bpm);
+                if state.initial_bpm.is_none() {
+                    state.initial_bpm = Some(state.bpm);
                 }
 
                 if let Some(m) = midi {
@@ -1989,36 +2022,17 @@ pub fn parse_singing_dsl(
                         ..SingingNote::default()
                     });
                 }
-                cur_beat_pos += parsed_rest.beats;
+                state.cur_beat_pos += parsed_rest.beats;
 
                 i += 1;
                 continue;
             }
         }
 
-        i += 1;
+        return Err(format!("Unrecognized token \"{tok}\" in singing DSL"));
     }
 
-    let report_bpm = initial_bpm.unwrap_or(bpm);
-    Ok(VocalScore {
-        bpm: Some(report_bpm),
-        lang: Some(lang),
-        voice,
-        style: Some(style),
-        tone_mode: Some(tone_mode),
-        f1_tracking: Some(f1_tracking),
-        auto_dynamics,
-        transpose_semitones: Some(transpose_semitones),
-        lead_silence_sec,
-        tail_silence_sec,
-        tempo_map: if tempo_events.is_empty() {
-            None
-        } else {
-            Some(tempo_events)
-        },
-        notes,
-        ..VocalScore::default()
-    })
+    Ok(state.into_vocal_score(notes))
 }
 
 #[cfg(test)]
@@ -2114,5 +2128,163 @@ mod tests {
         assert_eq!(kam.notes[0].pitch, NotePitchInput::Number(69.0));
         assert_eq!(parse_pitch_str_to_midi("F##4", 60.0).unwrap(), Some(67.0));
         assert_eq!(parse_pitch_str_to_midi("Bbb4", 60.0).unwrap(), Some(69.0));
+    }
+
+    #[test]
+    fn test_bar_and_mml_silence_directives_parity() {
+        let bar = parse_singing_dsl("@leadsilence 0.5 @tailsilence 0.25 | 1 2 3 4 |", None, None)
+            .expect("bar silence directives");
+        assert_eq!(bar.lead_silence_sec, Some(0.5));
+        assert_eq!(bar.tail_silence_sec, Some(0.25));
+        assert_eq!(bar.notes.len(), 4);
+        assert_eq!(bar.notes[0].pitch, NotePitchInput::Number(60.0));
+        assert_eq!(bar.notes[3].pitch, NotePitchInput::Number(65.0));
+
+        // Alias forms in MML mode
+        let mml = parse_singing_dsl(
+            "@lead-silence 0.4 @tail-silence 0.6\nt120 o4 l4 c d e f",
+            None,
+            Some("en"),
+        )
+        .expect("mml silence alias directives");
+        assert_eq!(mml.lead_silence_sec, Some(0.4));
+        assert_eq!(mml.tail_silence_sec, Some(0.6));
+        assert_eq!(mml.notes.len(), 4);
+
+        // Sec-suffix aliases in Bar mode
+        let bar_sec = parse_singing_dsl(
+            "@leadsilencesec 0.3 @tailsilencesec 0.7 | 1 2 |",
+            None,
+            None,
+        )
+        .expect("bar silencesec aliases");
+        assert_eq!(bar_sec.lead_silence_sec, Some(0.3));
+        assert_eq!(bar_sec.tail_silence_sec, Some(0.7));
+        assert_eq!(bar_sec.notes.len(), 2);
+    }
+
+    #[test]
+    fn test_unknown_and_missing_value_directives_return_err() {
+        // Unknown directive in Bar/MML mode must error instead of leaving 0.5 as MIDI 0.5
+        let err_bar = parse_singing_dsl("@unknown 0.5 | 1 2 |", None, None)
+            .expect_err("unknown directive in bar mode should error");
+        assert!(
+            err_bar.contains("@unknown"),
+            "error should name unknown directive: {err_bar}"
+        );
+
+        // Unknown directive in Slash-DSL mode
+        let err_slash = parse_singing_dsl("@unknown 0.5 C4/1 a", None, None)
+            .expect_err("unknown directive in slash mode should error");
+        assert!(
+            err_slash.contains("@unknown"),
+            "error should name unknown directive: {err_slash}"
+        );
+
+        // Missing value before barline or another directive
+        let err_missing_bar = parse_singing_dsl("@leadsilence | 1 2 |", None, None)
+            .expect_err("missing directive value in bar mode should error");
+        assert!(err_missing_bar.contains("@leadsilence"));
+
+        let err_missing_slash = parse_singing_dsl("@bpm @lang en C4/1 a", None, None)
+            .expect_err("missing directive value before next directive should error");
+        assert!(err_missing_slash.contains("@bpm"));
+
+        let err_missing_eof = parse_singing_dsl("C4/1 a @tailsilence", None, None)
+            .expect_err("missing directive value at EOF should error");
+        assert!(err_missing_eof.contains("@tailsilence"));
+
+        let err_bad_rit = parse_singing_dsl("@rit bad C4/1 a", None, None)
+            .expect_err("invalid @rit ramp should error");
+        assert!(err_bad_rit.contains("@rit"));
+    }
+
+    #[test]
+    fn test_double_dotted_jianpu_preserves_pitch_and_low_octave_comma() {
+        let score = parse_singing_dsl("1=C 4/4 | 5.. 3= |", None, Some("zh"))
+            .expect("double-dotted jianpu");
+        assert_eq!(score.notes.len(), 2);
+        assert_eq!(score.notes[0].pitch, NotePitchInput::Number(67.0));
+        assert!((score.notes[0].beats.unwrap() - 1.75).abs() < 1e-9);
+        assert_eq!(score.notes[1].pitch, NotePitchInput::Number(64.0));
+        assert!((score.notes[1].beats.unwrap() - 0.25).abs() < 1e-9);
+
+        // Low-octave `,`, high-octave `'`, eighth `_`, sixteenth `=`, scientific pitch, and rest with double dots
+        let complex = parse_singing_dsl(
+            "1=C 4/4 | 5,.. 1'.. 5_.. 5=.. C4.. 0.. |",
+            None,
+            Some("zh"),
+        )
+        .expect("complex double-dotted bar");
+        assert_eq!(complex.notes.len(), 6);
+        assert_eq!(complex.notes[0].pitch, NotePitchInput::Number(55.0)); // G3 (low octave `,`)
+        assert!((complex.notes[0].beats.unwrap() - 1.75).abs() < 1e-9);
+        assert_eq!(complex.notes[1].pitch, NotePitchInput::Number(72.0)); // C5 (high octave `'`)
+        assert!((complex.notes[1].beats.unwrap() - 1.75).abs() < 1e-9);
+        assert_eq!(complex.notes[2].pitch, NotePitchInput::Number(67.0)); // G4 double-dotted 8th
+        assert!((complex.notes[2].beats.unwrap() - 0.875).abs() < 1e-9);
+        assert_eq!(complex.notes[3].pitch, NotePitchInput::Number(67.0)); // G4 double-dotted 16th
+        assert!((complex.notes[3].beats.unwrap() - 0.4375).abs() < 1e-9);
+        assert_eq!(complex.notes[4].pitch, NotePitchInput::Number(60.0)); // C4 double-dotted quarter
+        assert!((complex.notes[4].beats.unwrap() - 1.75).abs() < 1e-9);
+        assert!(complex.notes[5].pitch.is_none()); // rest double-dotted quarter
+        assert!((complex.notes[5].beats.unwrap() - 1.75).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_slash_dsl_attached_barlines_and_strict_unrecognized_tokens() {
+        let attached = parse_singing_dsl("C4/1| D4/1", None, None).expect("attached barline");
+        assert_eq!(attached.notes.len(), 2);
+        assert_eq!(attached.notes[0].pitch, NotePitchInput::Number(60.0));
+        assert_eq!(attached.notes[1].pitch, NotePitchInput::Number(62.0));
+
+        // Attached barlines with bracketed/IPA multi-word lyrics containing spaces or `|`
+        let lyrics_bar = parse_singing_dsl(
+            "C4/1 [a | b]| D4/1 /tʰ aɪ m/| E4/1[dyn=0.8]|",
+            None,
+            Some("ipa"),
+        )
+        .expect("attached barlines with bracket and IPA lyrics");
+        assert_eq!(lyrics_bar.notes.len(), 3);
+        assert_eq!(lyrics_bar.notes[0].lyric.as_deref(), Some("[a | b]"));
+        assert_eq!(lyrics_bar.notes[1].lyric.as_deref(), Some("/tʰ aɪ m/"));
+        assert_eq!(lyrics_bar.notes[2].pitch, NotePitchInput::Number(64.0));
+        assert_eq!(lyrics_bar.notes[2].dynamics, Some(0.8));
+
+        // Unrecognized tokens in Slash-DSL must return Err naming the token
+        for bad_dsl in [
+            "C4/1 a BADTOKEN D4/1 b",
+            "C4/1 | BADTOKEN D4/1",
+            "BADTOKEN C4/1 D4/1",
+            "C4/1=a BADTOKEN D4/1=b",
+        ] {
+            let err = parse_singing_dsl(bad_dsl, None, None)
+                .expect_err(&format!("expected error for `{bad_dsl}`"));
+            assert!(
+                err.contains("BADTOKEN"),
+                "error for `{bad_dsl}` should name BADTOKEN: {err}"
+            );
+        }
+
+        // Malformed slash note right after a note without lyric should error, not become a lyric
+        let err_malformed = parse_singing_dsl("C4/1 C4/bad D4/1", None, None)
+            .expect_err("malformed slash note should error");
+        assert!(
+            err_malformed.contains("C4/bad"),
+            "error should name C4/bad: {err_malformed}"
+        );
+    }
+
+    #[test]
+    fn test_all_builtin_presets_parse_cleanly() {
+        for preset in crate::presets::SINGING_PRESETS {
+            let score = parse_singing_dsl(preset.dsl, Some(preset.bpm), None)
+                .unwrap_or_else(|e| panic!("preset {} failed to parse: {e}", preset.id));
+            assert!(
+                !score.notes.is_empty(),
+                "preset {} should produce non-empty notes",
+                preset.id
+            );
+        }
     }
 }
