@@ -1340,3 +1340,131 @@ fn test_p2_mora_timing_intrinsic_vowels_and_auto_breath_phrasing() {
         assert_eq!(shink.meta.mora_count, 6);
     }
 }
+
+#[cfg(feature = "jpreprocess")]
+#[test]
+fn test_surface_vu_mora_mask_and_alignment() {
+    // Digraph collapsing, geminates, long vowels, and Hiragana ゔ.
+    assert_eq!(
+        analyzer::surface_vu_mora_mask("ヴァイオリン"),
+        vec![true, false, false, false, false]
+    );
+    assert_eq!(
+        analyzer::surface_vu_mora_mask("ヴェルヴェット"),
+        vec![true, false, true, false, false]
+    );
+    assert_eq!(
+        analyzer::surface_vu_mora_mask("オーバーヴュー"),
+        vec![false, false, false, false, true, false]
+    );
+    assert_eq!(
+        analyzer::surface_vu_mora_mask("びゔぁーと"),
+        vec![false, true, false, false]
+    );
+    // Mixed kanji + trailing ヴ where pron_len (5: ボ ウ エ イ ブ) > surf_len (3: 防 衛 ヴ):
+    // right-aligned suffix fallback keeps earlier kanji-derived `b` as false and flags trailing `ヴ`.
+    let kanji_vu_mask = analyzer::surface_vu_mora_mask("防衛ヴ");
+    assert_eq!(kanji_vu_mask, vec![false, false, true]);
+    assert!(!analyzer::aligned_surface_is_vu(&kanji_vu_mask, 0, 5));
+    assert!(!analyzer::aligned_surface_is_vu(&kanji_vu_mask, 1, 5));
+    assert!(!analyzer::aligned_surface_is_vu(&kanji_vu_mask, 2, 5));
+    assert!(!analyzer::aligned_surface_is_vu(&kanji_vu_mask, 3, 5));
+    assert!(analyzer::aligned_surface_is_vu(&kanji_vu_mask, 4, 5));
+}
+
+#[cfg(feature = "jpreprocess-embedded")]
+#[test]
+fn test_jpreprocess_vu_surface_mora_alignment() {
+    let _guard = LEXICON_TEST_LOCK.lock().unwrap();
+    clear_japanese_lexicon();
+
+    let bv_consonants = |word: &str| -> Vec<String> {
+        let tokens = parse_japanese_sequence(word);
+        tokens
+            .iter()
+            .filter_map(|t| t.as_syllable())
+            .filter(|s| matches!(s.cons.as_str(), "b" | "bj" | "v"))
+            .map(|s| s.cons.clone())
+            .collect()
+    };
+
+    // Mixed b-row and ヴ words: genuine b-row moras must stay `b` while ヴ moras map to `v`.
+    for (word, expected_bv) in [
+        ("ビヴラート", vec!["b", "v"]),
+        ("リボルヴァー", vec!["b", "v"]),
+        ("オーバーヴュー", vec!["b", "v"]),
+    ] {
+        assert_eq!(
+            bv_consonants(word),
+            expected_bv,
+            "mixed b/vu consonant mismatch on `{word}`"
+        );
+        let compiled = compile_japanese_utterance(word, None);
+        assert_strict_ground_truth(&compiled.ground_truth, compiled.plan.duration, word);
+    }
+
+    // Verify `オーバーヴュー` preserves `vyu` romaji for `ヴュー`.
+    let overview_tokens = parse_japanese_sequence("オーバーヴュー");
+    let overview_romaji: Vec<&str> = overview_tokens
+        .iter()
+        .filter_map(|t| t.as_syllable())
+        .map(|s| s.romaji.as_str())
+        .collect();
+    assert!(
+        overview_romaji.iter().any(|r| r.starts_with("ba")),
+        "expected `ba` in `オーバーヴュー`, got {overview_romaji:?}"
+    );
+    assert!(
+        overview_romaji.iter().any(|r| r.starts_with("vyu")),
+        "expected `vyu` in `オーバーヴュー`, got {overview_romaji:?}"
+    );
+
+    // Repeated ヴ words: every ヴ mora must map to `v`.
+    for (word, expected_bv) in [
+        ("ヴェルヴェット", vec!["v", "v"]),
+        ("ヴォルヴォ", vec!["v", "v"]),
+    ] {
+        assert_eq!(
+            bv_consonants(word),
+            expected_bv,
+            "repeated vu consonant mismatch on `{word}`"
+        );
+        let compiled = compile_japanese_utterance(word, None);
+        assert_strict_ground_truth(&compiled.ground_truth, compiled.plan.duration, word);
+        assert_eq!(
+            compiled
+                .ground_truth
+                .phones
+                .iter()
+                .filter(|p| p.text == "v" && p.role == "voiced_fricative")
+                .count(),
+            2,
+            "expected two voiced_fricative `v` phones in `{word}`"
+        );
+    }
+
+    // Single-ヴ words: keep existing `v` behavior and labial nasal assimilation.
+    assert_eq!(bv_consonants("ヴァイオリン"), vec!["v"]);
+    let vio = compile_japanese_utterance("ヴァイオリン", None);
+    assert_strict_ground_truth(&vio.ground_truth, vio.plan.duration, "ヴァイオリン");
+    assert_eq!(
+        vio.ground_truth
+            .phones
+            .iter()
+            .filter(|p| p.text == "v" && p.role == "voiced_fricative")
+            .count(),
+        1
+    );
+
+    assert_eq!(bv_consonants("コンヴァート"), vec!["v"]);
+    let conv = compile_japanese_utterance("コンヴァート", None);
+    assert_strict_ground_truth(&conv.ground_truth, conv.plan.duration, "コンヴァート");
+    let conv_nasal = conv
+        .ground_truth
+        .phones
+        .iter()
+        .find(|p| p.role == "moraic_nasal")
+        .unwrap();
+    assert_eq!(conv_nasal.text, "m");
+}
+
