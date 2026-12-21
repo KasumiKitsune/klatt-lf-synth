@@ -1,10 +1,11 @@
 //! Zero-dependency Python <-> `serde_json` & PEP 3118 buffer conversion utilities.
 
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use klatt_types::{SynthesisCurves, VoicePrint, VoicePrintSetting, VoiceSliceInput};
 use pyo3::buffer::PyBuffer;
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
 use pyo3::ffi;
 use pyo3::gc::PyVisit;
 use pyo3::prelude::*;
@@ -36,6 +37,9 @@ pub fn snake_to_camel(s: &str) -> String {
     }
     out
 }
+
+const MAX_PCM_INITIAL_CAPACITY: usize = 65_536;
+const MAX_PY_JSON_DEPTH: usize = 64;
 
 /// Extract mono `f32` PCM samples from `AudioSamples`, any PEP 3118 buffer object
 /// (`memoryview`, `bytes`, `bytearray`, `array('f')`, `array('d')`, `np.ndarray`),
@@ -81,10 +85,16 @@ pub fn extract_f32_pcm(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Vec<f
             "pcm must implement the buffer protocol (AudioSamples, memoryview, bytes, array, ndarray) or be an iterable of floats",
         )
     })?;
-    let hint = obj.len().unwrap_or(0);
-    let mut out = Vec::with_capacity(hint);
+    let hint = obj.len().unwrap_or(0).min(MAX_PCM_INITIAL_CAPACITY);
+    let mut out = Vec::new();
+    out.try_reserve(hint)
+        .map_err(|e| PyMemoryError::new_err(format!("Failed to allocate PCM buffer: {e}")))?;
     for item in iter {
         let v: f32 = item?.extract()?;
+        if out.len() == out.capacity() {
+            out.try_reserve(1)
+                .map_err(|e| PyMemoryError::new_err(format!("Failed to grow PCM buffer: {e}")))?;
+        }
         out.push(v);
     }
     Ok(out)
@@ -119,6 +129,22 @@ pub fn py_to_json_value(
     obj: &Bound<'_, PyAny>,
     camelize_keys: bool,
 ) -> PyResult<Value> {
+    let mut active = HashSet::new();
+    py_to_json_value_inner(py, obj, camelize_keys, 0, &mut active)
+}
+
+fn py_to_json_value_inner(
+    py: Python<'_>,
+    obj: &Bound<'_, PyAny>,
+    camelize_keys: bool,
+    depth: usize,
+    active: &mut HashSet<usize>,
+) -> PyResult<Value> {
+    if depth > MAX_PY_JSON_DEPTH {
+        return Err(PyValueError::new_err(format!(
+            "Maximum nesting depth ({MAX_PY_JSON_DEPTH}) exceeded while converting Python object"
+        )));
+    }
     if obj.is_none() {
         return Ok(Value::Null);
     }
@@ -151,34 +177,64 @@ pub fn py_to_json_value(
         return Ok(Value::Array(arr));
     }
     if let Ok(dict) = obj.downcast::<PyDict>() {
-        let mut map = Map::with_capacity(dict.len());
-        for (k, v) in dict.iter() {
-            let raw_key: String = k.extract().map_err(|_| {
-                PyTypeError::new_err("dictionary option keys must be strings")
-            })?;
-            let key = if camelize_keys {
-                snake_to_camel(&raw_key)
-            } else {
-                raw_key
-            };
-            let json_v = py_to_json_value(py, &v, camelize_keys)?;
-            map.insert(key, json_v);
+        let ptr = obj.as_ptr() as usize;
+        if !active.insert(ptr) {
+            return Err(PyValueError::new_err(
+                "Circular reference detected while converting Python dictionary",
+            ));
         }
-        return Ok(Value::Object(map));
+        let res = (|| -> PyResult<Value> {
+            let mut map = Map::with_capacity(dict.len());
+            for (k, v) in dict.iter() {
+                let raw_key: String = k.extract().map_err(|_| {
+                    PyTypeError::new_err("dictionary option keys must be strings")
+                })?;
+                let key = if camelize_keys {
+                    snake_to_camel(&raw_key)
+                } else {
+                    raw_key
+                };
+                let json_v = py_to_json_value_inner(py, &v, camelize_keys, depth + 1, active)?;
+                map.insert(key, json_v);
+            }
+            Ok(Value::Object(map))
+        })();
+        active.remove(&ptr);
+        return res;
     }
     if let Ok(list) = obj.downcast::<PyList>() {
-        let mut arr = Vec::with_capacity(list.len());
-        for item in list.iter() {
-            arr.push(py_to_json_value(py, &item, camelize_keys)?);
+        let ptr = obj.as_ptr() as usize;
+        if !active.insert(ptr) {
+            return Err(PyValueError::new_err(
+                "Circular reference detected while converting Python list",
+            ));
         }
-        return Ok(Value::Array(arr));
+        let res = (|| -> PyResult<Value> {
+            let mut arr = Vec::with_capacity(list.len());
+            for item in list.iter() {
+                arr.push(py_to_json_value_inner(py, &item, camelize_keys, depth + 1, active)?);
+            }
+            Ok(Value::Array(arr))
+        })();
+        active.remove(&ptr);
+        return res;
     }
     if let Ok(tup) = obj.downcast::<PyTuple>() {
-        let mut arr = Vec::with_capacity(tup.len());
-        for item in tup.iter() {
-            arr.push(py_to_json_value(py, &item, camelize_keys)?);
+        let ptr = obj.as_ptr() as usize;
+        if !active.insert(ptr) {
+            return Err(PyValueError::new_err(
+                "Circular reference detected while converting Python tuple",
+            ));
         }
-        return Ok(Value::Array(arr));
+        let res = (|| -> PyResult<Value> {
+            let mut arr = Vec::with_capacity(tup.len());
+            for item in tup.iter() {
+                arr.push(py_to_json_value_inner(py, &item, camelize_keys, depth + 1, active)?);
+            }
+            Ok(Value::Array(arr))
+        })();
+        active.remove(&ptr);
+        return res;
     }
     if unsafe { ffi::PyObject_CheckBuffer(obj.as_ptr()) != 0 } {
         let pcm = extract_f32_pcm(py, obj)?;
@@ -197,11 +253,27 @@ pub fn py_to_json_value(
         return Ok(Value::Number(f64_to_json_number(f)?));
     }
     if let Ok(iter) = obj.try_iter() {
-        let mut arr = Vec::new();
-        for item in iter {
-            arr.push(py_to_json_value(py, &item?, camelize_keys)?);
+        let ptr = obj.as_ptr() as usize;
+        if !active.insert(ptr) {
+            return Err(PyValueError::new_err(
+                "Circular reference detected while converting Python iterable",
+            ));
         }
-        return Ok(Value::Array(arr));
+        let res = (|| -> PyResult<Value> {
+            let mut arr = Vec::new();
+            for item in iter {
+                arr.push(py_to_json_value_inner(
+                    py,
+                    &item?,
+                    camelize_keys,
+                    depth + 1,
+                    active,
+                )?);
+            }
+            Ok(Value::Array(arr))
+        })();
+        active.remove(&ptr);
+        return res;
     }
 
     Err(PyTypeError::new_err(format!(
@@ -224,6 +296,37 @@ fn dict_get_any<'py>(
     Ok(None)
 }
 
+fn parse_positive_sample_rate(obj: &Bound<'_, PyAny>, field_label: &str) -> PyResult<u32> {
+    let sr_f: f64 = obj.extract().map_err(|_| {
+        PyValueError::new_err(format!("{field_label} must be a positive finite number"))
+    })?;
+    if !sr_f.is_finite() {
+        return Err(PyValueError::new_err(format!(
+            "Invalid {field_label}: {sr_f}"
+        )));
+    }
+    let rounded = sr_f.round();
+    if !rounded.is_finite() || rounded < 1.0 || rounded > (u32::MAX as f64) {
+        return Err(PyValueError::new_err(format!(
+            "Invalid {field_label}: {sr_f} (must round to 1..={})",
+            u32::MAX
+        )));
+    }
+    Ok(rounded as u32)
+}
+
+fn extract_finite_f64(obj: &Bound<'_, PyAny>, field_name: &str) -> PyResult<f64> {
+    let val: f64 = obj.extract().map_err(|e| {
+        PyValueError::new_err(format!("Invalid voice_print '{field_name}': {e}"))
+    })?;
+    if !val.is_finite() {
+        return Err(PyValueError::new_err(format!(
+            "Non-finite voice_print '{field_name}': {val}"
+        )));
+    }
+    Ok(val)
+}
+
 /// Fast zero-JSON extractor for a Python `VoiceSliceInput` dict (`{"pcm": AudioSamples|ndarray|..., "sample_rate": 24000}`).
 pub fn extract_voice_slice_fast(
     py: Python<'_>,
@@ -236,17 +339,7 @@ pub fn extract_voice_slice_fast(
         .ok_or_else(|| PyValueError::new_err("voice_slice dictionary is missing required key 'pcm'"))?;
     let pcm = extract_f32_pcm(py, &pcm_obj)?;
     let sample_rate = match dict_get_any(dict, &["sampleRate", "sample_rate"])? {
-        Some(sr_obj) => {
-            let sr_f: f64 = sr_obj.extract().map_err(|_| {
-                PyValueError::new_err("voice_slice sample_rate must be a positive number")
-            })?;
-            if !sr_f.is_finite() || sr_f <= 0.0 {
-                return Err(PyValueError::new_err(format!(
-                    "Invalid voice_slice sample_rate: {sr_f}"
-                )));
-            }
-            sr_f.round() as u32
-        }
+        Some(sr_obj) => parse_positive_sample_rate(&sr_obj, "voice_slice sample_rate")?,
         None => 24000,
     };
     Ok(VoiceSliceInput { pcm, sample_rate })
@@ -278,31 +371,11 @@ pub fn extract_voice_print_setting_fast(
         None => "custom".to_string(),
     };
     let sample_rate: u32 = match dict_get_any(dict, &["sampleRate", "sample_rate"])? {
-        Some(v) => {
-            let sr_f: f64 = v.extract().map_err(|e| {
-                PyValueError::new_err(format!("Invalid voice_print 'sampleRate': {e}"))
-            })?;
-            if !sr_f.is_finite() || sr_f <= 0.0 {
-                return Err(PyValueError::new_err(format!(
-                    "Invalid voice_print 'sampleRate': {sr_f}"
-                )));
-            }
-            sr_f.round() as u32
-        }
+        Some(v) => parse_positive_sample_rate(&v, "voice_print 'sampleRate'")?,
         None => 24000,
     };
     let f0_median_hz: f64 = match dict_get_any(dict, &["f0MedianHz", "f0_median_hz"])? {
-        Some(v) => {
-            let f: f64 = v.extract().map_err(|e| {
-                PyValueError::new_err(format!("Invalid voice_print 'f0MedianHz': {e}"))
-            })?;
-            if !f.is_finite() {
-                return Err(PyValueError::new_err(format!(
-                    "Non-finite voice_print 'f0MedianHz': {f}"
-                )));
-            }
-            f
-        }
+        Some(v) => extract_finite_f64(&v, "f0MedianHz")?,
         None => {
             return Err(PyValueError::new_err(
                 "Invalid voice_print dictionary: missing required field 'f0MedianHz'",
@@ -327,21 +400,15 @@ pub fn extract_voice_print_setting_fast(
         })?;
     let cavity_fir64 = extract_f32_pcm(py, &cavity_obj)?;
     let residual_mix: f64 = match dict_get_any(dict, &["residualMix", "residual_mix"])? {
-        Some(v) => v.extract().map_err(|e| {
-            PyValueError::new_err(format!("Invalid voice_print 'residualMix': {e}"))
-        })?,
+        Some(v) => extract_finite_f64(&v, "residualMix")?,
         None => 0.15,
     };
     let cavity_mix: f64 = match dict_get_any(dict, &["cavityMix", "cavity_mix"])? {
-        Some(v) => v.extract().map_err(|e| {
-            PyValueError::new_err(format!("Invalid voice_print 'cavityMix': {e}"))
-        })?,
+        Some(v) => extract_finite_f64(&v, "cavityMix")?,
         None => 1.0,
     };
     let flutter_cents: f64 = match dict_get_any(dict, &["flutterCents", "flutter_cents"])? {
-        Some(v) => v.extract().map_err(|e| {
-            PyValueError::new_err(format!("Invalid voice_print 'flutterCents': {e}"))
-        })?,
+        Some(v) => extract_finite_f64(&v, "flutterCents")?,
         None => 3.8,
     };
 
