@@ -412,6 +412,124 @@ mod tests {
     }
 
     #[test]
+    fn test_arpabet_span_validation_and_alphanumeric_english_clauses() {
+        clear_english_g2p();
+
+        // English sentences containing alphanumeric tokens that end in 0/1/2 must parse as English
+        // and compile cleanly without panicking or dropping clauses.
+        for (label, sentence) in [
+            ("co2", "Check CO2 levels"),
+            ("ec2", "We use EC2 today"),
+            ("gpt2", "GPT2 generates text"),
+            ("sha1", "Verify the SHA1 hash"),
+            ("ps2", "Classic PS2 games"),
+            ("rc1", "Deploy rc1 tonight"),
+        ] {
+            let tokens = parse_english_sequence(sentence);
+            let syl_count = tokens.iter().filter(|t| t.is_syllable()).count();
+            assert!(
+                syl_count >= 3,
+                "expected English syllables for `{sentence}`, got {tokens:?}"
+            );
+            let comp = compile_english_utterance(sentence, None);
+            assert_strict_ground_truth(&comp.ground_truth, comp.plan.duration, label);
+        }
+
+        // Multi-clause sentence: trailing clause with alphanumeric token must not be dropped.
+        let multi = parse_english_sequence("Hello, we use EC2 today.");
+        let multi_words: Vec<&str> = multi
+            .iter()
+            .filter(|t| t.is_syllable() && t.word_initial)
+            .map(|t| t.word.as_str())
+            .collect();
+        assert!(
+            multi_words.iter().any(|w| w.eq_ignore_ascii_case("hello")),
+            "expected first clause word in {multi_words:?}"
+        );
+        assert!(
+            multi_words.iter().any(|w| w.eq_ignore_ascii_case("today")),
+            "expected trailing clause word in {multi_words:?}"
+        );
+
+        // Sentence with both alphanumeric token and incidental ARPAbet-like word ("ER")
+        // must parse all English words rather than only synthesizing "ER".
+        let co2_or_er = parse_english_sequence("Check CO2 or ER");
+        let co2_or_er_words: Vec<&str> = co2_or_er
+            .iter()
+            .filter(|t| t.is_syllable() && t.word_initial)
+            .map(|t| t.word.as_str())
+            .collect();
+        assert!(
+            co2_or_er_words
+                .iter()
+                .any(|w| w.eq_ignore_ascii_case("check")),
+            "expected `Check` to be parsed as English in {co2_or_er_words:?}"
+        );
+
+        // Mixed/partial ARPAbet spans must parse as English, not ARPAbet.
+        let mixed_run = parse_english_sequence("Run AA1 now");
+        let mixed_words: Vec<&str> = mixed_run
+            .iter()
+            .filter(|t| t.is_syllable() && t.word_initial)
+            .map(|t| t.word.as_str())
+            .collect();
+        assert!(
+            mixed_words.iter().any(|w| w.eq_ignore_ascii_case("run"))
+                && mixed_words.iter().any(|w| w.eq_ignore_ascii_case("now")),
+            "expected mixed clause `Run AA1 now` to parse as English, got {mixed_words:?}"
+        );
+
+        // Consonant-plus-digit tokens like K1 or S2 must not be classified as ARPAbet.
+        let cons_digit = parse_english_sequence("K1 S2");
+        assert!(
+            cons_digit.iter().all(|t| !t.word.is_empty()),
+            "expected consonant-plus-digit tokens to parse as English, got {cons_digit:?}"
+        );
+        let cons_digit_comp = compile_english_utterance("K1 S2", None);
+        assert_strict_ground_truth(
+            &cons_digit_comp.ground_truth,
+            cons_digit_comp.plan.duration,
+            "k1-s2",
+        );
+
+        // Lowercase stressed vowel must not be classified as ARPAbet.
+        let lower_arpa = parse_english_sequence("aa1");
+        assert!(
+            lower_arpa.iter().any(|t| t.is_syllable() && !t.word.is_empty()),
+            "expected lowercase `aa1` to parse as English, got {lower_arpa:?}"
+        );
+
+        // Pure ARPAbet spans must still pass through as ARPAbet:
+        // 1. Stressed multi-phone span
+        let pure_stressed: Vec<String> = parse_english_sequence("HH AH0 L OW1")
+            .into_iter()
+            .map(|t| t.arpabet)
+            .collect();
+        assert_eq!(pure_stressed, vec!["HH AX0", "L OW1"]);
+
+        // 2. Slash-separated stressed ARPAbet span
+        let slash_arpa: Vec<String> = parse_english_sequence("SH IY1 P / W AO1 DX AXR0")
+            .into_iter()
+            .filter(|t| t.is_syllable())
+            .map(|t| t.arpabet)
+            .collect();
+        assert_eq!(slash_arpa, vec!["SH IY1 P", "W AO1", "DX AXR0"]);
+
+        // 3. Unstressed multi-phone ARPAbet span
+        let pure_unstressed: Vec<String> = parse_english_sequence("HH AH L OW")
+            .into_iter()
+            .map(|t| t.arpabet)
+            .collect();
+        assert_eq!(pure_unstressed, vec!["HH AH1", "L OW1"]);
+
+        // 4. Standalone uppercase stressed vowel
+        let standalone_vowel = parse_english_sequence("AA1");
+        assert_eq!(standalone_vowel.len(), 1);
+        assert_eq!(standalone_vowel[0].arpabet, "AA1");
+        assert_eq!(standalone_vowel[0].word, "");
+    }
+
+    #[test]
     fn test_spy_vs_pie_aspiration_and_phone_ipa_formatting() {
         assert!(is_aspirated_onset_stop(&["P".to_string()], 0, 1));
         assert!(is_aspirated_onset_stop(&["T".to_string()], 0, 1));
