@@ -841,59 +841,63 @@ fn is_arpabet_span(words: &[&str]) -> bool {
     if words.is_empty() {
         return false;
     }
-    let has_stress_tok = words.iter().any(|w| {
-        let b = w.as_bytes();
-        (3..=4).contains(&b.len())
-            && matches!(b[b.len() - 1], b'0' | b'1' | b'2')
-            && b[..b.len() - 1].iter().all(|c| c.is_ascii_alphabetic())
-    });
-    if has_stress_tok {
-        return true;
-    }
-    if words.len() >= 2 && words.iter().all(|w| !w.chars().any(|c| c.is_ascii_lowercase())) {
-        let all_valid = words.iter().all(|w| {
-            if let Some((base, _)) = split_arpabet_phone_stress(w) {
-                base.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
-                    && (is_arpabet_vowel(base) || is_arpabet_consonant(base))
-            } else {
-                false
+    let mut has_stressed_vowel = false;
+    let mut has_distinctive = false;
+
+    for &w in words {
+        let Some((base, stress)) = split_arpabet_phone_stress(w) else {
+            return false;
+        };
+        if !base.bytes().all(|b| b.is_ascii_uppercase() || b == b'_') {
+            return false;
+        }
+        let is_vowel = is_arpabet_vowel(base);
+        let is_consonant = is_arpabet_consonant(base);
+        if !is_vowel && !is_consonant {
+            return false;
+        }
+        if stress.is_some() {
+            if !is_vowel {
+                return false;
             }
-        });
-        let has_distinctive = words.iter().any(|&w| {
-            matches!(
-                w,
-                "SH" | "ZH"
-                    | "TH"
-                    | "DH"
-                    | "HH"
-                    | "NG"
-                    | "IY"
-                    | "IH"
-                    | "IX"
-                    | "EY"
-                    | "EH"
-                    | "AE"
-                    | "AA"
-                    | "AO"
-                    | "OW"
-                    | "OY"
-                    | "AW"
-                    | "AY"
-                    | "UH"
-                    | "UW"
-                    | "ER"
-                    | "AX"
-                    | "AXR"
-                    | "CH"
-                    | "JH"
-                    | "DX"
-            )
-        });
-        if all_valid && has_distinctive {
-            return true;
+            has_stressed_vowel = true;
+        }
+        if matches!(
+            base,
+            "SH" | "ZH"
+                | "TH"
+                | "DH"
+                | "HH"
+                | "NG"
+                | "IY"
+                | "IH"
+                | "IX"
+                | "EY"
+                | "EH"
+                | "AE"
+                | "AA"
+                | "AO"
+                | "OW"
+                | "OY"
+                | "AW"
+                | "AY"
+                | "UH"
+                | "UW"
+                | "ER"
+                | "AX"
+                | "AXR"
+                | "CH"
+                | "JH"
+                | "DX"
+        ) {
+            has_distinctive = true;
         }
     }
-    false
+
+    if has_stressed_vowel {
+        return true;
+    }
+    words.len() >= 2 && has_distinctive
 }
 
 fn is_wh_question_word(w: &str) -> bool {
@@ -2210,17 +2214,22 @@ fn parse_english_internal(
             continue;
         }
 
-        if force_arpabet_mode || (!force_ipa_mode && is_arpabet_span(&raw_piece_words)) {
+        let is_auto_arpabet =
+            !force_arpabet_mode && !force_ipa_mode && is_arpabet_span(&raw_piece_words);
+        if force_arpabet_mode || is_auto_arpabet {
             let hint: Vec<&str> = if hint_word_cursor < display_words_hint.len() {
-                let h = display_words_hint[hint_word_cursor];
-                hint_word_cursor += 1;
-                vec![h]
+                vec![display_words_hint[hint_word_cursor]]
             } else {
                 Vec::new()
             };
             let syls = parse_arpabet_tokens(&raw_piece_words, &hint);
-            tokens.extend(syls);
-            continue;
+            if force_arpabet_mode || !syls.is_empty() {
+                if !hint.is_empty() {
+                    hint_word_cursor += 1;
+                }
+                tokens.extend(syls);
+                continue;
+            }
         }
 
         let is_ipa_clause = force_ipa_mode
