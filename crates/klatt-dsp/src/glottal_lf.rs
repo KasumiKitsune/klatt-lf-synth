@@ -281,7 +281,40 @@ pub fn get_lf_lut() -> &'static LfLut {
     })
 }
 
+#[inline]
+fn sanitize_av(v: f64) -> f64 {
+    if v.is_finite() && v > 0.0 {
+        v
+    } else {
+        0.0
+    }
+}
+
+#[inline]
+fn sanitize_res_entry(v: f32) -> f64 {
+    let vf = v as f64;
+    if vf.is_finite() {
+        vf
+    } else {
+        0.0
+    }
+}
+
 pub fn design_lowpass_sinc_fir(taps: usize, cutoff_norm: f64) -> Vec<f64> {
+    if taps == 0 {
+        return Vec::new();
+    }
+    if !cutoff_norm.is_finite() || cutoff_norm <= 0.0 {
+        return vec![0.0; taps];
+    }
+    if taps == 1 {
+        return vec![1.0];
+    }
+    if cutoff_norm >= 0.5 {
+        let mut h = vec![0.0; taps];
+        h[(taps - 1) >> 1] = 1.0;
+        return h;
+    }
     let half = ((taps - 1) >> 1) as isize;
     let mut h = vec![0.0; taps];
     let mut sum = 0.0;
@@ -298,6 +331,9 @@ pub fn design_lowpass_sinc_fir(taps: usize, cutoff_norm: f64) -> Vec<f64> {
             - 0.01168 * (3.0 * x).cos();
         *slot = sinc * win;
         sum += *slot;
+    }
+    if !sum.is_finite() || sum.abs() <= 1e-15 {
+        return vec![0.0; taps];
     }
     let inv_sum = 1.0 / sum;
     for slot in h.iter_mut() {
@@ -391,12 +427,36 @@ pub fn generate_glottal_source_with_ext(
     let lf_stride = lut.stride;
 
     let res_table: Option<&[f32]> = voice_print.and_then(|vp| {
-        if vp.glottal_residual256.len() == 256 && vp.residual_mix > 1e-5 {
+        if vp.glottal_residual256.len() == 256
+            && vp.residual_mix.is_finite()
+            && vp.residual_mix > 1e-5
+        {
             Some(vp.glottal_residual256.as_slice())
         } else {
             None
         }
     });
+    let (res_open_integral, res_ret_integral) = if let Some(rt) = res_table {
+        // Exact integrals of the piecewise-linear 256-entry residual over [0, 0.6] and [0.6, 1.0]
+        // (split index 0.6 * 256 = 153.6) so warped lookup stays zero-mean for any te != 0.6.
+        let mut open_area = 0.0;
+        for k in 0..153 {
+            open_area += 0.5 * (sanitize_res_entry(rt[k]) + sanitize_res_entry(rt[k + 1]));
+        }
+        let r153 = sanitize_res_entry(rt[153]);
+        let r154 = sanitize_res_entry(rt[154]);
+        let r_split = r153 + 0.6 * (r154 - r153);
+        open_area += 0.6 * 0.5 * (r153 + r_split);
+
+        let mut ret_area = 0.4 * 0.5 * (r_split + r154);
+        for k in 154..256 {
+            ret_area +=
+                0.5 * (sanitize_res_entry(rt[k]) + sanitize_res_entry(rt[(k + 1) & 255]));
+        }
+        (open_area / 256.0, ret_area / 256.0)
+    } else {
+        (0.0, 0.0)
+    };
     let base_res_mix = if let (Some(_), Some(vp)) = (res_table, voice_print) {
         clamp(vp.residual_mix, 0.0, 0.45) * LF_RESIDUAL_RMS_REF
     } else {
@@ -520,7 +580,7 @@ pub fn generate_glottal_source_with_ext(
                            rd_drift_cur: f64,
                            av_slow_cur: f64,
                            voiced_dur_sec: f64| {
-        let av = av_arr[base_idx];
+        let av = sanitize_av(av_arr[base_idx]);
         let rd_base = rd_arr[base_idx];
         let creak = creak_arr
             .and_then(|c| c.get(base_idx).copied())
@@ -700,7 +760,7 @@ pub fn generate_glottal_source_with_ext(
                     fl_re3 = n_r3;
                 }
 
-                let av = av_arr[base_idx];
+                let av = sanitize_av(av_arr[base_idx]);
 
                 let av_slow_cur = if av <= 1e-6 && av_slow_z1.abs() < 1e-12 && av_slow_z2.abs() < 1e-12 {
                     av_slow_z1 = 0.0;
@@ -821,7 +881,8 @@ pub fn generate_glottal_source_with_ext(
 
                         if base_res_gate > 0.0 {
                             if let Some(rt) = res_table {
-                                let te = lf_te[r_idx] + r_frac * (lf_te[r_idx + 1] - lf_te[r_idx]);
+                                let te = (lf_te[r_idx] + r_frac * (lf_te[r_idx + 1] - lf_te[r_idx]))
+                                    .clamp(1e-6, 1.0 - 1e-6);
                                 let uw = if phase < te {
                                     0.6 * (phase / te)
                                 } else {
@@ -831,8 +892,11 @@ pub fn generate_glottal_source_with_ext(
                                 let r_int = r_pos as usize;
                                 let r_i0 = r_int & 255;
                                 let r_f = r_pos - (r_int as f64);
-                                let res_val = (rt[r_i0] as f64)
-                                    + r_f * ((rt[(r_i0 + 1) & 255] as f64) - (rt[r_i0] as f64));
+                                let r0 = sanitize_res_entry(rt[r_i0]);
+                                let r1 = sanitize_res_entry(rt[(r_i0 + 1) & 255]);
+                                let res_dc = (te / 0.6) * res_open_integral
+                                    + ((1.0 - te) / 0.4) * res_ret_integral;
+                                let res_val = (r0 + r_f * (r1 - r0)) - res_dc;
                                 let rd_inst = LF_RD_MIN + smooth_rd_f * rd_step_scale;
                                 let rd_gate = clamp(1.25 - 0.55 * (rd_inst - 1.0), 0.25, 1.15);
                                 glot_wave += base_res_gate * rd_gate * res_val;
@@ -944,7 +1008,7 @@ pub fn generate_glottal_source_with_ext(
         {
             let mut block_all_silent = true;
             for &av_v in &av_arr[clamped_gen_start..clamped_gen_end] {
-                if av_v > 1e-6 {
+                if sanitize_av(av_v) > 1e-6 {
                     block_all_silent = false;
                     break;
                 }

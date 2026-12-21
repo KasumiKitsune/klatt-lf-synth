@@ -674,6 +674,59 @@ mod imp {
         }
     }
 
+    fn is_small_combining_kana(c: char) -> bool {
+        matches!(
+            c,
+            'ァ' | 'ィ'
+                | 'ゥ'
+                | 'ェ'
+                | 'ォ'
+                | 'ャ'
+                | 'ュ'
+                | 'ョ'
+                | 'ヮ'
+                | 'ぁ'
+                | 'ぃ'
+                | 'ぅ'
+                | 'ぇ'
+                | 'ぉ'
+                | 'ゃ'
+                | 'ゅ'
+                | 'ょ'
+                | 'ゎ'
+        )
+    }
+
+    pub(crate) fn surface_vu_mora_mask(surf: &str) -> Vec<bool> {
+        let mut mask = Vec::new();
+        for ch in surf.chars() {
+            if is_small_combining_kana(ch) && !mask.is_empty() {
+                continue;
+            }
+            mask.push(matches!(ch, 'ヴ' | 'ゔ'));
+        }
+        mask
+    }
+
+    pub(crate) fn aligned_surface_is_vu(
+        vu_mask: &[bool],
+        mora_idx: usize,
+        pron_len: usize,
+    ) -> bool {
+        if vu_mask.len() == pron_len {
+            return vu_mask.get(mora_idx).copied().unwrap_or(false);
+        }
+        let Some(from_end) = pron_len.checked_sub(mora_idx + 1) else {
+            return false;
+        };
+        vu_mask
+            .len()
+            .checked_sub(from_end + 1)
+            .and_then(|idx| vu_mask.get(idx))
+            .copied()
+            .unwrap_or(false)
+    }
+
     fn njd_to_tokens(nodes: &[NJDNode]) -> Vec<ParsedJapaneseToken> {
         let mut tokens: Vec<ParsedJapaneseToken> = Vec::new();
         let mut current_aps: Vec<NjdAp> = Vec::new();
@@ -719,13 +772,16 @@ mod imp {
                 continue;
             }
 
-            let mut mapped_moras = Vec::with_capacity(pron.moras().len());
+            let pron_moras = pron.moras();
+            let pron_len = pron_moras.len();
+            let mut mapped_moras = Vec::with_capacity(pron_len);
             let surf_has_vu = surf.contains('ヴ') || surf.contains('ゔ');
-            for (m_i, m) in pron.moras().iter().enumerate() {
+            let vu_mask = surf_has_vu.then(|| surface_vu_mora_mask(surf));
+            for (m_i, m) in pron_moras.iter().enumerate() {
                 if let Some(mut rm) = map_jpreprocess_mora(m) {
-                    // NAIST-JDIC normalizes Katakana `ヴ` (`ヴァ/ヴィ/ヴェ/ヴォ/ヴ`) to `b`,
+                    // NAIST-JDIC normalizes Katakana `ヴ` (`ヴァ/ヴィ/ヴェ/ヴォ/ヴ/ヴュ`) to `b`/`bj`,
                     // whereas `klatt-japanese` has a dedicated voiced labiodental `v` spec.
-                    if surf_has_vu {
+                    if let Some(ref mask) = vu_mask {
                         if let NjdRawMoraKind::Cv {
                             ref mut cons,
                             ref mut romaji,
@@ -733,12 +789,16 @@ mod imp {
                             ..
                         } = rm
                         {
-                            if cons == "b" {
-                                let vu_pos = surf.chars().position(|c| c == 'ヴ' || c == 'ゔ');
-                                if vu_pos.map(|p| m_i <= p + 1).unwrap_or(false) {
-                                    *cons = "v".to_string();
-                                    *romaji = format!("v{vowel}");
-                                }
+                            if (cons == "b" || cons == "bj")
+                                && aligned_surface_is_vu(mask, m_i, pron_len)
+                            {
+                                let is_palatal = cons == "bj";
+                                *cons = "v".to_string();
+                                *romaji = if is_palatal {
+                                    format!("vy{vowel}")
+                                } else {
+                                    format!("v{vowel}")
+                                };
                             }
                         }
                     }
@@ -822,3 +882,6 @@ pub(crate) fn analyze_sequence_with_jpreprocess(
 ) -> Option<Result<Vec<ParsedJapaneseToken>, String>> {
     imp::analyze_sequence_with_jpreprocess(input)
 }
+
+#[cfg(all(test, feature = "jpreprocess"))]
+pub(crate) use imp::{aligned_surface_is_vu, surface_vu_mora_mask};
