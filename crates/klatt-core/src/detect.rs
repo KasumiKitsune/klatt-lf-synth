@@ -439,45 +439,152 @@ fn is_delimited_phonetic_text(s: &str) -> bool {
         || (s.starts_with('[') && s.ends_with(']') && s.len() >= 2)
 }
 
+#[inline]
+fn is_xsampa_backslash_base(b: u8) -> bool {
+    matches!(
+        b,
+        b'p' | b'B'
+            | b's'
+            | b'z'
+            | b'j'
+            | b'G'
+            | b'X'
+            | b'?'
+            | b'h'
+            | b'r'
+            | b'K'
+            | b'J'
+            | b'N'
+            | b'R'
+            | b'L'
+            | b'v'
+            | b'M'
+            | b'H'
+            | b'<'
+            | b'>'
+            | b'@'
+            | b'3'
+            | b':'
+            | b'O'
+            | b'|'
+            | b'!'
+            | b'='
+            | b'x'
+    )
+}
+
+#[inline]
+fn is_xsampa_affricate_cluster(pair: &[u8]) -> bool {
+    matches!(
+        pair,
+        b"ts" | b"dz" | b"tS" | b"dZ" | b"kp" | b"gb" | b"pf" | b"bv"
+    )
+}
+
+#[inline]
+fn is_windows_path_token(tok: &str) -> bool {
+    let b = tok.as_bytes();
+    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' {
+        return true;
+    }
+    if b.len() >= 2 && b[0] == b'\\' && b[1] == b'\\' {
+        return true;
+    }
+    false
+}
+
 fn has_unambiguous_xsampa_marker(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    let n = bytes.len();
-    for i in 0..n {
-        if bytes[i] == b'\\' && i > 0 {
-            let prev = bytes[i - 1];
-            if prev.is_ascii_alphabetic() || matches!(prev, b'?' | b':' | b'<' | b'>' | b'@') {
-                return true;
-            }
+    for raw_tok in s.split(|c: char| {
+        c.is_whitespace() || matches!(c, '/' | '[' | ']' | '|' | ',' | ';' | '(' | ')')
+    }) {
+        if raw_tok.is_empty() || is_windows_path_token(raw_tok) {
+            continue;
         }
-        if bytes[i] == b'_' && i > 0 && i + 1 < n {
-            let prev = bytes[i - 1];
-            if prev == b'_' || (!prev.is_ascii_alphabetic() && !matches!(prev, b':' | b'\\' | b'}'))
-            {
-                continue;
-            }
-            let c1 = bytes[i + 1];
-            let next_after_c1 = if i + 2 < n { Some(bytes[i + 2]) } else { None };
-            let boundary_after_1 = next_after_c1
-                .map_or(true, |b| !b.is_ascii_alphanumeric() && b != b'_');
-            if boundary_after_1
-                && matches!(
-                    c1,
-                    b'T' | b'H' | b'M' | b'L' | b'B' | b'R' | b'F' | b'h' | b'w' | b'j' | b'G'
-                        | b'}' | b'=' | b'~' | b'<' | b'0'
-                )
-            {
+        let bytes = raw_tok.as_bytes();
+        let n = bytes.len();
+        for i in 0..n {
+            if bytes[i] == b'\\' && i > 0 {
+                let prev = bytes[i - 1];
+                if !is_xsampa_backslash_base(prev) {
+                    continue;
+                }
+                // Count contiguous ASCII letters immediately preceding `\`
+                let mut alpha_start = i;
+                while alpha_start > 0 && bytes[alpha_start - 1].is_ascii_alphabetic() {
+                    alpha_start -= 1;
+                }
+                let alpha_run = i - alpha_start;
+                if alpha_run >= 3 {
+                    continue;
+                }
+                // Reject TitleCase path segment immediately after `\` (e.g. `\Users`)
+                if i + 3 < n
+                    && bytes[i + 1].is_ascii_uppercase()
+                    && bytes[i + 2].is_ascii_lowercase()
+                    && bytes[i + 3].is_ascii_lowercase()
+                {
+                    continue;
+                }
                 return true;
             }
-            if matches!(c1, b'1'..=b'5') && i + 2 < n && matches!(bytes[i + 2], b'1'..=b'5') {
-                let end = if i + 3 < n && matches!(bytes[i + 3], b'1'..=b'5') {
-                    i + 4
-                } else {
-                    i + 3
-                };
-                let boundary_ok =
-                    end >= n || (!bytes[end].is_ascii_alphanumeric() && bytes[end] != b'_');
-                if boundary_ok {
-                    return true;
+            if bytes[i] == b'_' && i > 0 && i + 1 < n {
+                let prev = bytes[i - 1];
+                if prev == b'_'
+                    || (!prev.is_ascii_alphabetic()
+                        && !matches!(prev, b':' | b'\\' | b'}' | b'`'))
+                {
+                    continue;
+                }
+                // Count contiguous ASCII letters immediately preceding `_`
+                let mut alpha_start = i;
+                while alpha_start > 0 && bytes[alpha_start - 1].is_ascii_alphabetic() {
+                    alpha_start -= 1;
+                }
+                let alpha_run = i - alpha_start;
+                // Multi-character words (>= 3 letters) before `_` are snake_case identifiers
+                // (e.g. `stage_0`, `layer_12`, `width_w`), not X-SAMPA segments.
+                if alpha_run >= 3 {
+                    continue;
+                }
+
+                let c1 = bytes[i + 1];
+                let next_after_c1 = if i + 2 < n { Some(bytes[i + 2]) } else { None };
+                let boundary_after_1 = next_after_c1
+                    .map_or(true, |b| !b.is_ascii_alphanumeric() && b != b'_');
+
+                if boundary_after_1 {
+                    let is_tone_letter =
+                        matches!(c1, b'T' | b'H' | b'M' | b'L' | b'B' | b'R' | b'F');
+                    let is_seg_diacritic = matches!(
+                        c1,
+                        b'h' | b'w' | b'j' | b'G' | b'}' | b'=' | b'~' | b'<' | b'0'
+                    );
+                    if is_tone_letter {
+                        return true;
+                    }
+                    if is_seg_diacritic {
+                        if alpha_run <= 1 {
+                            return true;
+                        }
+                        if alpha_run == 2
+                            && c1 != b'0'
+                            && is_xsampa_affricate_cluster(&bytes[alpha_start..i])
+                        {
+                            return true;
+                        }
+                    }
+                }
+                if matches!(c1, b'1'..=b'5') && i + 2 < n && matches!(bytes[i + 2], b'1'..=b'5') {
+                    let end = if i + 3 < n && matches!(bytes[i + 3], b'1'..=b'5') {
+                        i + 4
+                    } else {
+                        i + 3
+                    };
+                    let boundary_ok =
+                        end >= n || (!bytes[end].is_ascii_alphanumeric() && bytes[end] != b'_');
+                    if boundary_ok {
+                        return true;
+                    }
                 }
             }
         }
@@ -515,14 +622,9 @@ pub(crate) fn is_inline_phonetic_span_candidate(span: &str) -> bool {
         {
             return false;
         }
-        return is_universal_ipa_string(span)
-            || has_unambiguous_xsampa_marker(inner)
+        return has_unambiguous_xsampa_marker(inner)
             || inner.chars().any(is_inline_english_ipa_char)
-            || inner.chars().all(|c| {
-                c.is_ascii_alphabetic()
-                    || c.is_whitespace()
-                    || matches!(c, 'ˈ' | 'ˌ' | 'ː' | '.' | '|')
-            });
+            || (!inner.is_ascii() && is_universal_ipa_string(span));
     }
     if span.starts_with('[') && span.ends_with(']') && span.len() >= 2 {
         let inner = span[1..span.len() - 1].trim();
@@ -552,6 +654,7 @@ fn contains_arpabet_token(text: &str) -> bool {
     let bytes = text.as_bytes();
     let n = bytes.len();
     let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut arpabet_count = 0usize;
     let mut i = 0;
     while i < n {
         if !is_word(bytes[i]) {
@@ -563,14 +666,21 @@ fn contains_arpabet_token(text: &str) -> bool {
             i += 1;
         }
         let word = &text[start..i];
-        let base = if word.len() >= 3 && matches!(word.as_bytes()[word.len() - 1], b'0' | b'1' | b'2')
-        {
+        let has_stress_digit =
+            word.len() >= 3 && matches!(word.as_bytes()[word.len() - 1], b'0' | b'1' | b'2');
+        let base = if has_stress_digit {
             &word[..word.len() - 1]
         } else {
             word
         };
         if ARPABET_VOWELS_AND_DIGRAPHS.contains(&base) {
-            return true;
+            if has_stress_digit {
+                return true;
+            }
+            arpabet_count += 1;
+            if arpabet_count >= 2 {
+                return true;
+            }
         }
     }
     false
@@ -667,12 +777,9 @@ pub fn detect_language(input: &str, hint: Option<&str>) -> PhoneticsLanguage {
             && trimmed.ends_with('/')
             && trimmed.len() >= 3
             && !trimmed.contains('\n')
-            && !trimmed.bytes().any(|b| matches!(b, b'1'..=b'5')))
+            && (trimmed[1..trimmed.len() - 1].contains('/')
+                || !trimmed.bytes().any(|b| matches!(b, b'1'..=b'5'))))
     {
-        return PhoneticsLanguage::En;
-    }
-
-    if contains_arpabet_token(input) {
         return PhoneticsLanguage::En;
     }
 
@@ -681,12 +788,15 @@ pub fn detect_language(input: &str, hint: Option<&str>) -> PhoneticsLanguage {
     }
 
     let latin_words = extract_latin_pinyin_or_word_tokens(trimmed);
+    let mut non_pinyin_count = 0usize;
+    let mut english_lexicon_count = 0usize;
     if !latin_words.is_empty() {
         let mut tone_marked_pinyin_count = 0usize;
-        let mut non_pinyin_count = 0usize;
-        let mut english_lexicon_count = 0usize;
+        let mut non_pinyin_non_acronym_count = 0usize;
 
         for tok in &latin_words {
+            let is_uppercase_acronym =
+                tok.len() >= 2 && tok.bytes().all(|b| b.is_ascii_uppercase());
             let lower = tok.to_ascii_lowercase();
             let bytes = lower.as_bytes();
             if bytes.len() >= 2
@@ -700,6 +810,9 @@ pub fn detect_language(input: &str, hint: Option<&str>) -> PhoneticsLanguage {
                     tone_marked_pinyin_count += 1;
                 } else {
                     non_pinyin_count += 1;
+                    if !is_uppercase_acronym {
+                        non_pinyin_non_acronym_count += 1;
+                    }
                 }
                 continue;
             }
@@ -710,15 +823,23 @@ pub fn detect_language(input: &str, hint: Option<&str>) -> PhoneticsLanguage {
             }
             if !is_valid_mandarin_pinyin_base(&lower) {
                 non_pinyin_count += 1;
+                if !is_uppercase_acronym {
+                    non_pinyin_non_acronym_count += 1;
+                }
             }
         }
 
-        if tone_marked_pinyin_count > 0 && non_pinyin_count == 0 {
+        if tone_marked_pinyin_count > 0 && non_pinyin_non_acronym_count == 0 {
             return PhoneticsLanguage::Zh;
         }
-        if non_pinyin_count > 0 || english_lexicon_count > 0 {
-            return PhoneticsLanguage::En;
-        }
+    }
+
+    if contains_arpabet_token(input) {
+        return PhoneticsLanguage::En;
+    }
+
+    if non_pinyin_count > 0 || english_lexicon_count > 0 {
+        return PhoneticsLanguage::En;
     }
 
     PhoneticsLanguage::Zh
@@ -747,5 +868,90 @@ mod tests {
             detect_language("hello", Some("zh-CN")),
             PhoneticsLanguage::Zh
         );
+    }
+
+    #[test]
+    fn test_hardened_phonetic_heuristics_and_pinyin_precedence() {
+        // Windows paths, snake_case identifiers, Unix paths, dates, version tags, and bracketed English words -> En
+        for en_input in [
+            r"C:\Users\name",
+            r"Please check C:\Users\name, stage_0, layer_12, and /api/v1/users/",
+            "Please check stage_0 and layer_12",
+            "stage_0",
+            "layer_12",
+            "width_w",
+            "/api/v1/users/",
+            "/2026/05/01/",
+            "[v1.2]",
+            "[query]",
+            "SH IY1 P",
+            "/ˈʃiːp / ˈʃɪp/",
+        ] {
+            assert_eq!(
+                detect_language(en_input, None),
+                PhoneticsLanguage::En,
+                "expected En for {en_input:?}"
+            );
+        }
+
+        // Acronym-prefixed Pinyin -> Zh (Pinyin diacritics & tone digits ahead of bare ARPAbet)
+        for zh_input in ["ZH ni3 hao3", "SH nǐ hǎo", "SH ni3 hao3", "ZH nǐ hǎo"] {
+            assert_eq!(
+                detect_language(zh_input, None),
+                PhoneticsLanguage::Zh,
+                "expected Zh for {zh_input:?}"
+            );
+        }
+
+        // Valid X-SAMPA and universal IPA must remain Ipa
+        for ipa_input in [
+            "p_h a_55",
+            "p_h a_55 t_h a_35",
+            "k_wO:N_M_T",
+            "t_s_h",
+            "[sakɯɾa]",
+            "/ly/",
+            "[maʔ5]",
+            "/kʷɔːŋ˧˥/",
+        ] {
+            assert_eq!(
+                detect_language(ipa_input, None),
+                PhoneticsLanguage::Ipa,
+                "expected Ipa for {ipa_input:?}"
+            );
+        }
+
+        // X-SAMPA marker guard unit checks
+        assert!(!has_unambiguous_xsampa_marker(r"C:\Users\name"));
+        assert!(!has_unambiguous_xsampa_marker(r"\\server\share"));
+        assert!(!has_unambiguous_xsampa_marker("stage_0"));
+        assert!(!has_unambiguous_xsampa_marker("layer_12"));
+        assert!(!has_unambiguous_xsampa_marker("width_w"));
+        assert!(has_unambiguous_xsampa_marker("p_h a_55"));
+        assert!(has_unambiguous_xsampa_marker("k_wO:N_M_T"));
+        assert!(has_unambiguous_xsampa_marker(r"s\i"));
+        assert!(has_unambiguous_xsampa_marker(r"ts\in"));
+
+        // Inline phonetic span candidate guard unit checks
+        assert!(!is_inline_phonetic_span_candidate("/etc/"));
+        assert!(!is_inline_phonetic_span_candidate("/py/"));
+        assert!(!is_inline_phonetic_span_candidate("/v1/"));
+        assert!(!is_inline_phonetic_span_candidate("[query]"));
+        assert!(!is_inline_phonetic_span_candidate("[v2]"));
+        assert!(!is_inline_phonetic_span_candidate("[v1.2]"));
+        assert!(is_inline_phonetic_span_candidate("/kʷɔːŋ˧˥/"));
+        assert!(is_inline_phonetic_span_candidate("/ˈʃiːp/"));
+        assert!(is_inline_phonetic_span_candidate("/p_h a_55/"));
+        assert!(is_inline_phonetic_span_candidate("[sakɯɾa]"));
+        assert!(is_inline_phonetic_span_candidate("[maʔ5]"));
+
+        // ARPAbet guard unit checks: single bare digraphs do not trigger; multi-token or stress digits do
+        assert!(!contains_arpabet_token("ZH"));
+        assert!(!contains_arpabet_token("SH"));
+        assert!(!contains_arpabet_token("ZH ni3 hao3"));
+        assert!(!contains_arpabet_token("SH nǐ hǎo"));
+        assert!(contains_arpabet_token("SH IY1 P"));
+        assert!(contains_arpabet_token("IY1"));
+        assert!(contains_arpabet_token("DH AH"));
     }
 }

@@ -50,12 +50,24 @@ fn strip_or_protect_inline_phonetic_spans(s: &str) -> (String, String, Vec<Saved
         }
     };
 
+    let is_path_cont = |c: char| {
+        c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '~' | ':' | '/')
+    };
+    let is_path_stop = |c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                ',' | '，' | '、' | ';' | '；' | '。' | '?' | '!' | '？' | '！' | ')' | ']' | '}'
+                    | '"' | '\'' | '\r' | '\n'
+            )
+    };
+
     let mut i = 0;
     while i < n {
         let ch = chars[i].1;
         if ch == '/' {
-            let prev_alnum = i > 0 && chars[i - 1].1.is_ascii_alphanumeric();
-            if !prev_alnum && i + 2 <= n {
+            let prev_path_cont = i > 0 && is_path_cont(chars[i - 1].1);
+            if !prev_path_cont && i + 2 <= n {
                 let first_inner = chars[i + 1].1;
                 if !first_inner.is_whitespace()
                     && first_inner != '/'
@@ -63,6 +75,7 @@ fn strip_or_protect_inline_phonetic_spans(s: &str) -> (String, String, Vec<Saved
                     && first_inner != '\n'
                 {
                     let mut close_idx = None;
+                    let mut is_multi_segment_path = false;
                     let mut j = i + 1;
                     while j < n {
                         let cj = chars[j].1;
@@ -71,14 +84,28 @@ fn strip_or_protect_inline_phonetic_spans(s: &str) -> (String, String, Vec<Saved
                         }
                         if cj == '/' {
                             let prev_inner = chars[j - 1].1;
-                            let next_alnum =
-                                j + 1 < n && chars[j + 1].1.is_ascii_alphanumeric();
-                            if !prev_inner.is_whitespace() && prev_inner != '/' && !next_alnum {
-                                close_idx = Some(j);
+                            let next_path_cont =
+                                j + 1 < n && is_path_cont(chars[j + 1].1);
+                            if !prev_inner.is_whitespace() && prev_inner != '/' {
+                                if next_path_cont {
+                                    is_multi_segment_path = true;
+                                } else {
+                                    close_idx = Some(j);
+                                }
                             }
                             break;
                         }
                         j += 1;
+                    }
+                    if is_multi_segment_path {
+                        let mut k = i;
+                        while k < n && !is_path_stop(chars[k].1) {
+                            stripped.push(chars[k].1);
+                            protected.push(chars[k].1);
+                            k += 1;
+                        }
+                        i = k;
+                        continue;
                     }
                     if let Some(end_j) = close_idx {
                         let span_str = &s[chars[i].0..byte_end(end_j + 1)];
@@ -1941,4 +1968,58 @@ pub fn compile_multilingual_utterance(
     }
 
     compile_single_frontend(lang, input, &effective_ov)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_strip_or_protect_inline_phonetic_spans_skips_paths_tags_and_plain_words() {
+        // English prose with multi-segment paths, plain slashed dirs, version tags, and bracketed words
+        let en = "Please check /api/v1/users/, /etc/, /v1/, /py/, [v2], and [query] today.";
+        let (stripped_en, _protected_en, saved_en) = strip_or_protect_inline_phonetic_spans(en);
+        assert!(
+            saved_en.is_empty(),
+            "expected no inline phonetic spans in English technical prose, got {saved_en:?}"
+        );
+        assert!(stripped_en.contains("/api/v1/users/"));
+        assert!(stripped_en.contains("/etc/"));
+        assert!(stripped_en.contains("[query]"));
+        assert!(stripped_en.contains("[v2]"));
+
+        // Chinese prose with [query], [v2], /v1/, /py/, /etc/, /api/v1/users/ -> none extracted
+        let zh_plain = "请查看 [query]、[v2]、/v1/、/py/、/etc/ 和 /api/v1/users/。";
+        let (stripped_zh, _protected_zh, saved_zh) =
+            strip_or_protect_inline_phonetic_spans(zh_plain);
+        assert!(
+            saved_zh.is_empty(),
+            "expected no inline phonetic spans in Chinese technical prose, got {saved_zh:?}"
+        );
+        assert!(stripped_zh.contains("[query]"));
+        assert!(stripped_zh.contains("[v2]"));
+        assert!(stripped_zh.contains("/v1/"));
+        assert!(stripped_zh.contains("/py/"));
+        assert!(stripped_zh.contains("/etc/"));
+        assert!(stripped_zh.contains("/api/v1/users/"));
+
+        // Chinese prose with [v2], [query], /py/ AND real inline IPA /kʷɔːŋ˧˥/
+        let zh_mixed = "请看 [v2] 和 [query] 还有 /py/ 以及粤语 /kʷɔːŋ˧˥/。";
+        let (stripped_mix, _protected_mix, saved_mix) =
+            strip_or_protect_inline_phonetic_spans(zh_mixed);
+        assert_eq!(saved_mix.len(), 1, "expected exactly 1 IPA span, got {saved_mix:?}");
+        assert_eq!(saved_mix[0].lang, PhoneticsLanguage::Ipa);
+        assert_eq!(saved_mix[0].text, "/kʷɔːŋ˧˥/");
+        assert!(stripped_mix.contains("[v2]"));
+        assert!(stripped_mix.contains("[query]"));
+        assert!(stripped_mix.contains("/py/"));
+
+        // Multi-segment path containing even IPA-like chars must still be skipped as a path
+        let path_with_ipa = "Check /api/v1/users/ and /ˈʃiːp/ here.";
+        let (_stripped_p, _protected_p, saved_p) =
+            strip_or_protect_inline_phonetic_spans(path_with_ipa);
+        assert_eq!(saved_p.len(), 1);
+        assert_eq!(saved_p[0].lang, PhoneticsLanguage::En);
+        assert_eq!(saved_p[0].text, "/ˈʃiːp/");
+    }
 }

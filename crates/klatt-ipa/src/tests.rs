@@ -72,6 +72,48 @@ fn test_is_universal_ipa_string_routing_guards() {
 }
 
 #[test]
+fn test_is_universal_ipa_string_rejects_paths_versions_dates_and_plain_words() {
+    // Multi-segment Unix paths & dates
+    assert!(!is_universal_ipa_string("/api/v1/users/"));
+    assert!(!is_universal_ipa_string("/2026/05/01/"));
+    assert!(!is_universal_ipa_string("/etc/hosts/"));
+
+    // Version tags & numeric/date brackets
+    assert!(!is_universal_ipa_string("[v1.2]"));
+    assert!(!is_universal_ipa_string("[v2]"));
+    assert!(!is_universal_ipa_string("/v1/"));
+    assert!(!is_universal_ipa_string("[2026-05-01]"));
+    assert!(!is_universal_ipa_string("[2026.05.01]"));
+    assert!(!is_universal_ipa_string("[01]"));
+
+    // Plain ASCII English words containing `q` or `y`
+    assert!(!is_universal_ipa_string("[query]"));
+    assert!(!is_universal_ipa_string("[python]"));
+    assert!(!is_universal_ipa_string("[system]"));
+    assert!(!is_universal_ipa_string("[happy]"));
+    assert!(!is_universal_ipa_string("[very]"));
+    assert!(!is_universal_ipa_string("[they]"));
+    assert!(!is_universal_ipa_string("[day]"));
+    assert!(!is_universal_ipa_string("[yes]"));
+    assert!(!is_universal_ipa_string("[you]"));
+    assert!(!is_universal_ipa_string("[Query]"));
+
+    // Mismatched delimiters
+    assert!(!is_universal_ipa_string("/ly]"));
+    assert!(!is_universal_ipa_string("[ly/"));
+
+    // Valid positive IPA cases must still pass
+    assert!(is_universal_ipa_string("/ly/"));
+    assert!(is_universal_ipa_string("[y]"));
+    assert!(is_universal_ipa_string("/qa/"));
+    assert!(is_universal_ipa_string("[maʔ5]"));
+    assert!(is_universal_ipa_string("[ma55]"));
+    assert!(is_universal_ipa_string("[sakɯɾa]"));
+    assert!(is_universal_ipa_string("/kʷɔːŋ˧˥/"));
+    assert!(is_universal_ipa_string("/lǚ mǎ/"));
+}
+
+#[test]
 fn test_xsampa_to_ipa_conversion() {
     assert_eq!(xsampa_to_ipa(r#""pe.4o | "pe.ro"#), "ˈpe.ɾo | ˈpe.ro");
     assert_eq!(xsampa_to_ipa("t_s_h"), "t͡sʰ");

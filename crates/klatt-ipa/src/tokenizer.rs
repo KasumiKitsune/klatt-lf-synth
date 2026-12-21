@@ -335,6 +335,163 @@ fn is_ipa_en_core_glyph(c: char) -> bool {
     )
 }
 
+#[inline]
+fn is_ipa_vowel_char(c: char) -> bool {
+    let mut tmp = [0u8; 4];
+    let s = c.encode_utf8(&mut tmp);
+    is_vowel_base(s)
+}
+
+#[inline]
+fn is_valid_bracketed_ipa_char(c: char) -> bool {
+    if c.is_whitespace() || matches!(c, '|' | '\u{2016}' | ',' | '.' | 'ˈ' | 'ˌ' | 'ː' | 'ˑ' | 'g')
+    {
+        return true;
+    }
+    if ('0'..='5').contains(&c) {
+        return true;
+    }
+    if is_combining_mark(c)
+        || is_strong_universal_ipa_marker(c)
+        || is_non_en_universal_ipa_glyph(c)
+        || is_ipa_en_core_glyph(c)
+    {
+        return true;
+    }
+    let mut tmp = [0u8; 4];
+    let s = c.encode_utf8(&mut tmp);
+    is_vowel_base(s) || is_consonant_base(s)
+}
+
+fn is_valid_ascii_ipa_qy_syllable(stem: &str) -> bool {
+    let b = stem.as_bytes();
+    if b.is_empty() || b.len() > 4 {
+        return false;
+    }
+    // Reject English orthographic digraphs (IPA uses θ, ʃ, tʃ, ʍ, f, k)
+    if stem.contains("th")
+        || stem.contains("sh")
+        || stem.contains("ch")
+        || stem.contains("wh")
+        || stem.contains("ph")
+        || stem.contains("ck")
+        || stem.contains("gh")
+    {
+        return false;
+    }
+    // Reject English/Latin `qu` + vowel spelling (e.g. `query`, `qua`, `que`, `qui`, `quo`)
+    if b.len() >= 3
+        && b[0] == b'q'
+        && b[1] == b'u'
+        && matches!(b[2], b'a' | b'e' | b'i' | b'o' | b'y')
+    {
+        return false;
+    }
+    // In IPA, `y` is the close front rounded vowel [y], not the palatal glide [j].
+    // Reject English glide spellings like `yes`, `yet`, `you`, `day`, `key`, `boy`, `buy`.
+    for i in 0..b.len() {
+        if b[i] == b'y' {
+            if i + 1 < b.len() && matches!(b[i + 1], b'a' | b'e' | b'i' | b'o' | b'u') {
+                return false;
+            }
+            if i > 0 && matches!(b[i - 1], b'a' | b'e' | b'o' | b'u') {
+                return false;
+            }
+        }
+    }
+    // Require a single vowel nucleus group per syllable token (rejects multi-syllable words
+    // like `query`, `very`, `only`, `copy`, `many`, `type`, `any`).
+    let mut vowel_groups = 0usize;
+    let mut in_vowel = false;
+    for &ch in b {
+        let is_v = matches!(ch, b'a' | b'e' | b'i' | b'o' | b'u' | b'y');
+        if is_v && !in_vowel {
+            vowel_groups += 1;
+            in_vowel = true;
+        } else if !is_v {
+            in_vowel = false;
+        }
+    }
+    vowel_groups == 1
+}
+
+fn is_valid_bracketed_ipa_inner(inner: &str) -> bool {
+    if inner.is_empty() || inner.contains('/') || inner.contains('\\') {
+        return false;
+    }
+    // Reject dots used in version tags/dates (leading/trailing dot, `..`, or dot adjacent to a digit)
+    let raw_chars: Vec<char> = inner.chars().collect();
+    for (idx, &ch) in raw_chars.iter().enumerate() {
+        if ch == '.' {
+            if idx == 0 || idx + 1 == raw_chars.len() {
+                return false;
+            }
+            let prev = raw_chars[idx - 1];
+            let next = raw_chars[idx + 1];
+            if prev == '.' || next == '.' || prev.is_ascii_digit() || next.is_ascii_digit() {
+                return false;
+            }
+        }
+    }
+
+    let inner_nfd = to_nfd(inner).replace("c\u{0327}", "ç");
+    if !inner_nfd.chars().all(is_valid_bracketed_ipa_char) {
+        return false;
+    }
+
+    let mut has_token = false;
+    let mut has_valid_tone_digit = false;
+    let mut has_combining_tone_diacritic = false;
+    let mut has_valid_qy_syllable = false;
+
+    for tok in inner_nfd.split(|c: char| c.is_whitespace() || matches!(c, '|' | '\u{2016}' | ',' | '.'))
+    {
+        if tok.is_empty() {
+            continue;
+        }
+        has_token = true;
+
+        if tok.chars().any(|c| {
+            ('\u{0300}'..='\u{0304}').contains(&c)
+                || matches!(c, '\u{030B}' | '\u{030C}' | '\u{030F}')
+                || ('\u{1DC4}'..='\u{1DC9}').contains(&c)
+        }) {
+            has_combining_tone_diacritic = true;
+        }
+
+        let digit_start = tok
+            .rfind(|c: char| !('0'..='5').contains(&c))
+            .map(|idx| idx + tok[idx..].chars().next().unwrap().len_utf8())
+            .unwrap_or(0);
+        let stem = &tok[..digit_start];
+        let trailing_digits = &tok[digit_start..];
+
+        // Reject bare numeric tokens (e.g. `05`, `01`) or digits inside a stem (e.g. `v1a`)
+        if stem.is_empty() || stem.chars().any(|c| ('0'..='5').contains(&c)) {
+            return false;
+        }
+
+        if !trailing_digits.is_empty() {
+            if trailing_digits.len() > 3 || !stem.chars().any(is_ipa_vowel_char) {
+                return false;
+            }
+            has_valid_tone_digit = true;
+        }
+
+        if stem.contains('q') || stem.contains('y') {
+            if stem.is_ascii() {
+                if is_valid_ascii_ipa_qy_syllable(stem) {
+                    has_valid_qy_syllable = true;
+                }
+            } else {
+                has_valid_qy_syllable = true;
+            }
+        }
+    }
+
+    has_token && (has_valid_tone_digit || has_combining_tone_diacritic || has_valid_qy_syllable)
+}
+
 /// Heuristic detector distinguishing universal tonal/cross-linguistic IPA strings from plain English/Pinyin/Japanese text.
 pub fn is_universal_ipa_string(input: &str) -> bool {
     let s = input.trim();
@@ -374,23 +531,12 @@ pub fn is_universal_ipa_string(input: &str) -> bool {
     // 4. Bracketed `/.../` or `[...]` checks
     let first_ch = s.chars().next().unwrap();
     let last_ch = s.chars().last().unwrap();
-    let is_bracketed = matches!(first_ch, '/' | '[')
-        && matches!(last_ch, '/' | ']')
-        && s.len() > first_ch.len_utf8() + last_ch.len_utf8() - 1
+    let is_bracketed = ((first_ch == '/' && last_ch == '/')
+        || (first_ch == '[' && last_ch == ']'))
         && s.chars().count() >= 3;
     if is_bracketed {
-        let inner = &s[first_ch.len_utf8()..s.len() - last_ch.len_utf8()];
-        let inner_nfd = to_nfd(inner);
-        if inner.chars().any(|c| ('0'..='5').contains(&c))
-            || inner_nfd.chars().any(|c| {
-                ('\u{0300}'..='\u{0304}').contains(&c)
-                    || matches!(c, '\u{030B}' | '\u{030C}' | '\u{030F}')
-                    || ('\u{1DC4}'..='\u{1DC9}').contains(&c)
-            })
-        {
-            return true;
-        }
-        if inner.chars().any(|c| c == 'y' || c == 'q') {
+        let inner = s[first_ch.len_utf8()..s.len() - last_ch.len_utf8()].trim();
+        if is_valid_bracketed_ipa_inner(inner) {
             return true;
         }
     }
