@@ -64,6 +64,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Sync PyPI README with absolute GitHub URLs
+        run: python crates/klatt-py/scripts/sync_readme.py
       - name: Build abi3 wheel via maturin
         uses: PyO3/maturin-action@v1
         with:
@@ -87,6 +89,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Sync PyPI README with absolute GitHub URLs
+        run: python3 crates/klatt-py/scripts/sync_readme.py
       - name: Build sdist via maturin
         uses: PyO3/maturin-action@v1
         with:
@@ -179,6 +183,10 @@ jobs:
             crates/klatt-wasm/dist/browser-runtime.js
             crates/klatt-wasm/dist/browser-wasm.js
             crates/klatt-wasm/dist/browser-wasm.d.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-readme
+          path: crates/klatt-wasm/README.md
 
   publish-npm:
     name: Publish to npm (Trusted Publisher OIDC)
@@ -195,10 +203,12 @@ jobs:
         with:
           name: npm-dist
           path: crates/klatt-wasm/dist
-      - name: Sync README & LICENSE into package directory
-        run: |
-          cp README.md crates/klatt-wasm/README.md
-          cp LICENSE crates/klatt-wasm/LICENSE
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-readme
+          path: crates/klatt-wasm
+      - name: Sync LICENSE into package directory
+        run: cp LICENSE crates/klatt-wasm/LICENSE
       - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
         run: |
           npm install -g npm@latest
