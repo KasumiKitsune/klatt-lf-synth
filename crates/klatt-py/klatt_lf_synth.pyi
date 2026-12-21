@@ -33,7 +33,7 @@ SingingStyleId: TypeAlias = Literal[
     "choir",
 ]
 MandarinToneMode: TypeAlias = Literal["neutral", "ornamental"]
-IpaFormatId: TypeAlias = Literal["ipa", "xsampa"]
+IpaFormatId: TypeAlias = Literal["auto", "ipa", "xsampa"]
 PcmInput: TypeAlias = AudioSamples | _Buffer | Sequence[float] | Iterable[float]
 
 class VibratoConfigDict(TypedDict, total=False):
@@ -262,12 +262,21 @@ class AssExportOptionsDict(TypedDict, total=False):
 class VoicePrintDict(TypedDict, total=False):
     id: str
     sampleRate: int
+    sample_rate: int
     f0MedianHz: float
+    f0_median_hz: float
     glottalResidual256: PcmInput
+    glottal_residual256: PcmInput
+    glottal_residual_256: PcmInput
     cavityFir64: PcmInput
+    cavity_fir64: PcmInput
+    cavity_fir_64: PcmInput
     residualMix: float
+    residual_mix: float
     cavityMix: float
+    cavity_mix: float
     flutterCents: float
+    flutter_cents: float
 
 class VoiceSliceInputDict(TypedDict, total=False):
     pcm: PcmInput

@@ -384,3 +384,47 @@ def test_gate5_voice_print_closed_loop_and_buffer_inputs() -> None:
     assert decoded_sr == ref.sample_rate
     assert len(decoded_pcm) == len(ref.pcm)
     assert decoded_pcm[100] == pytest.approx(ref.pcm[100], abs=1e-6)
+
+
+def test_ipa_format_auto_and_snake_case_voice_print_keys() -> None:
+    # format="auto" across IPA synthesis and compile APIs
+    ipa_auto = klatt.synthesize_ipa("/sɪk5 fɐn55/", format="auto", sample_rate=24000)
+    assert ipa_auto.duration > 0.1
+    assert len(ipa_auto.pcm) > 0
+
+    ipa_wav_auto = klatt.synthesize_ipa_to_wav("p_h a_55", format="auto", sample_rate=24000)
+    assert ipa_wav_auto.wav[:4] == b"RIFF"
+
+    compiled_auto = klatt.compile_ipa_utterance("/sɪk5 fɐn55/", format="auto")
+    assert compiled_auto["meta"]["lang"] == "ipa"
+
+    # snake_case VoicePrintDict keys (both compact and underscore-separated variants)
+    ref = klatt.speak("你好世界", voice="female", sample_rate=24000)
+    vp = klatt.extract_voice_print(ref.pcm, ref.sample_rate, id="snake_test")
+
+    vp_snake_compact: klatt.VoicePrintDict = {
+        "id": "snake_compact",
+        "sample_rate": int(vp["sampleRate"]),
+        "f0_median_hz": float(vp["f0MedianHz"]),
+        "glottal_residual256": vp["glottalResidual256"],
+        "cavity_fir64": vp["cavityFir64"],
+        "residual_mix": float(vp["residualMix"]),
+        "cavity_mix": float(vp["cavityMix"]),
+        "flutter_cents": float(vp["flutterCents"]),
+    }
+    res_compact = klatt.speak("这是蛇形命名声纹测试。", voice_print=vp_snake_compact, sample_rate=24000)
+    assert len(res_compact.pcm) > 2400
+
+    vp_snake_full: klatt.VoicePrintDict = {
+        "id": "snake_full",
+        "sample_rate": int(vp["sampleRate"]),
+        "f0_median_hz": float(vp["f0MedianHz"]),
+        "glottal_residual_256": vp["glottalResidual256"],
+        "cavity_fir_64": vp["cavityFir64"],
+        "residual_mix": float(vp["residualMix"]),
+        "cavity_mix": float(vp["cavityMix"]),
+        "flutter_cents": float(vp["flutterCents"]),
+    }
+    res_full = klatt.speak("这是蛇形命名声纹测试。", voice_print=vp_snake_full, sample_rate=24000)
+    assert len(res_full.pcm) == len(res_compact.pcm)
+

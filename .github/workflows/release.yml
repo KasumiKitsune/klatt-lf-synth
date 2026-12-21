@@ -97,12 +97,28 @@ jobs:
           name: sdist
           path: dist_pypi/*.tar.gz
 
+  check-python-stubs:
+    name: Type-Check Python Stubs (pyright)
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish_npm) }}
+    needs: test-rust-core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install pyright
+        run: python -m pip install pyright
+      - name: Type-check klatt_lf_synth.pyi fixtures
+        run: pyright -p crates/klatt-py/pyrightconfig.json
+
   publish-pypi:
     name: Publish to PyPI (Trusted Publisher)
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - build-wheels
       - build-sdist
+      - check-python-stubs
     runs-on: ubuntu-latest
     environment: pypi
     steps:
@@ -143,6 +159,8 @@ jobs:
         run: node crates/klatt-wasm/scripts/bundle.mjs
       - name: Run Node ESM & /browser verification tests
         run: npm --prefix crates/klatt-wasm test
+      - name: Type-check TypeScript declarations (tsc --noEmit)
+        run: npx --yes -p typescript tsc --noEmit -p crates/klatt-wasm/test/tsconfig.json
       - name: Verify npm pack contents
         working-directory: crates/klatt-wasm
         run: npm pack --dry-run
@@ -152,6 +170,7 @@ jobs:
           path: |
             crates/klatt-wasm/dist/index.js
             crates/klatt-wasm/dist/index.d.ts
+            crates/klatt-wasm/dist/types.d.ts
             crates/klatt-wasm/dist/wasm.js
             crates/klatt-wasm/dist/wasm.d.ts
             crates/klatt-wasm/dist/klatt_lf_synth.wasm

@@ -1,0 +1,9 @@
+{
+  "include": ["tests/typecheck_fixture.py"],
+  "stubPath": ".",
+  "extraPaths": ["."],
+  "pythonVersion": "3.11",
+  "typeCheckingMode": "standard",
+  "reportMissingModuleSource": "none",
+  "reportUnnecessaryTypeIgnoreComment": "error"
+}
