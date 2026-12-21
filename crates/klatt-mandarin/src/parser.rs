@@ -1,5 +1,5 @@
 use crate::acoustic_tables::consonant_spec_female;
-use crate::builtin_hanzi::trad_to_simp_char;
+use crate::builtin_hanzi::trad_to_simp_str;
 use crate::hanzi::{
     contains_hanzi, convert_arabic_number_to_syllables,
     convert_arabic_number_to_syllables_with_next, is_hanzi_char, is_non_erhua_context,
@@ -210,11 +210,12 @@ pub(crate) fn normalize_syllable_token(raw_token: &str) -> Option<ParsedPinyinTo
         return None;
     }
 
-    let (hanzi_opt, body) = if let Some((hz, py)) = split_annotated_token(trimmed) {
-        (Some(hz.to_string()), py)
-    } else {
-        (None, trimmed)
-    };
+    let (hanzi_opt, hanzi_simplified_opt, body) =
+        if let Some((hz, py)) = split_annotated_token(trimmed) {
+            (Some(hz.to_string()), Some(trad_to_simp_str(hz)), py)
+        } else {
+            (None, None, trimmed)
+        };
 
     let mut tone = 0;
     let mut ascii = String::new();
@@ -293,6 +294,7 @@ pub(crate) fn normalize_syllable_token(raw_token: &str) -> Option<ParsedPinyinTo
         downstep_level: None,
         overridden: false,
         word_final: false,
+        hanzi_simplified: hanzi_simplified_opt,
     })
 }
 
@@ -393,7 +395,7 @@ pub fn classify_mandarin_prosodic_syntax(
         for i in 0..len {
             let tok_idx = grp[i];
             let tok = &tokens[tok_idx];
-            let hz = tok.hanzi.as_deref().unwrap_or("");
+            let hz = tok.simplified_hanzi();
             let sb = boundary_strengths[i];
             let is_verb_bridge_before_boundary = len >= 6
                 && i + 1 < len
@@ -404,11 +406,11 @@ pub fn classify_mandarin_prosodic_syntax(
                 && i < len - 1
                 && sb == 0
                 && !hz.is_empty()
-                && MANDARIN_BRIDGE_FUNC_HANZI.contains(&hz);
+                && MANDARIN_BRIDGE_FUNC_HANZI.contains(&hz.as_ref());
             let is_final_modal_particle = len >= 2
                 && i + 1 == len
                 && !hz.is_empty()
-                && MANDARIN_MODAL_PARTICLE_HANZI.contains(&hz);
+                && MANDARIN_MODAL_PARTICLE_HANZI.contains(&hz.as_ref());
 
             out[tok_idx] = Some(MandarinProsodicSyntaxInfo {
                 syl_idx_in_phrase: i,
@@ -440,29 +442,29 @@ fn coalesce_erhua_tokens(tokens: Vec<ParsedPinyinToken>) -> Vec<ParsedPinyinToke
                 && !cur_fin.ends_with('r')
                 && nxt_fin == "er"
                 && nxt_ini.is_empty()
-                && (nxt_tok.hanzi.as_deref() == Some("儿")
+                && (nxt_tok.simplified_hanzi() == "儿"
                     || nxt_tok.tone == Some(5)
                     || nxt_tok.raw.as_deref() == Some("er5"))
             {
-                let cur_hz = cur.hanzi.as_deref().unwrap_or("");
-                let nxt_hz = nxt_tok.hanzi.as_deref().unwrap_or("");
-                let pair_hz = format!("{cur_hz}{nxt_hz}");
-                let mut blocked_non_erhua = pair_hz.chars().count() == 2
-                    && NON_ERHUA_DISYLLABLES.contains(&pair_hz.as_str());
-                if !blocked_non_erhua && nxt_hz == "儿" && !cur_hz.is_empty() {
+                let cur_hz_simp = cur.simplified_hanzi();
+                let nxt_hz_simp = nxt_tok.simplified_hanzi();
+                let pair_hz_simp = format!("{cur_hz_simp}{nxt_hz_simp}");
+                let mut blocked_non_erhua = pair_hz_simp.chars().count() == 2
+                    && NON_ERHUA_DISYLLABLES.contains(&pair_hz_simp.as_str());
+                if !blocked_non_erhua && nxt_hz_simp == "儿" && !cur_hz_simp.is_empty() {
                     let mut ctx_chars: Vec<char> = Vec::with_capacity(4);
-                    if let Some(c0) = cur_hz.chars().next() {
-                        ctx_chars.push(trad_to_simp_char(c0));
+                    if let Some(c0) = cur_hz_simp.chars().next() {
+                        ctx_chars.push(c0);
                     }
                     ctx_chars.push('儿');
                     if let Some(t2) = tokens.get(i + 2) {
-                        if let Some(c2) = t2.hanzi.as_deref().and_then(|s| s.chars().next()) {
-                            ctx_chars.push(trad_to_simp_char(c2));
+                        if let Some(c2) = t2.simplified_hanzi().chars().next() {
+                            ctx_chars.push(c2);
                         }
                     }
                     if let Some(t3) = tokens.get(i + 3) {
-                        if let Some(c3) = t3.hanzi.as_deref().and_then(|s| s.chars().next()) {
-                            ctx_chars.push(trad_to_simp_char(c3));
+                        if let Some(c3) = t3.simplified_hanzi().chars().next() {
+                            ctx_chars.push(c3);
                         }
                     }
                     if ctx_chars.len() >= 2 && is_non_erhua_context(&ctx_chars, 1) {
@@ -476,15 +478,25 @@ fn coalesce_erhua_tokens(tokens: Vec<ParsedPinyinToken>) -> Vec<ParsedPinyinToke
                         .as_deref()
                         .unwrap_or("")
                         .trim_end_matches(|c: char| ('0'..='5').contains(&c));
-                    let merged_hz = if !cur_hz.is_empty() && !nxt_hz.is_empty() {
-                        Some(pair_hz)
+                    let cur_hz_raw = cur.hanzi.as_deref().unwrap_or("");
+                    let nxt_hz_raw = nxt_tok.hanzi.as_deref().unwrap_or("");
+                    let merged_hz = if !cur_hz_raw.is_empty() && !nxt_hz_raw.is_empty() {
+                        Some(format!("{cur_hz_raw}{nxt_hz_raw}"))
                     } else {
                         cur.hanzi.clone()
+                    };
+                    let merged_hz_simp = if !cur_hz_simp.is_empty() && !nxt_hz_simp.is_empty() {
+                        Some(pair_hz_simp)
+                    } else if !cur_hz_simp.is_empty() {
+                        Some(cur_hz_simp.into_owned())
+                    } else {
+                        None
                     };
                     let cur_fin_safe = if cur_fin.is_empty() { "a" } else { cur_fin };
                     let cur_marked = cur.marked.as_deref().unwrap_or(base_no_tone);
                     let mut merged = cur.clone();
                     merged.hanzi = merged_hz;
+                    merged.hanzi_simplified = merged_hz_simp;
                     merged.final_str = Some(format!("{cur_fin_safe}r"));
                     merged.pinyin = Some(format!("{base_no_tone}r{stem_tone}"));
                     merged.marked = Some(format!("{cur_marked}r"));
@@ -638,13 +650,14 @@ pub(crate) fn finalize_clause_boundaries(
                 let span_len = i - grp_start;
                 if span_len >= 2 {
                     let last_tok = &mut merged[i - 1];
+                    let is_modal_particle = {
+                        let hz = last_tok.simplified_hanzi();
+                        !hz.is_empty() && MANDARIN_MODAL_PARTICLE_HANZI.contains(&hz.as_ref())
+                    };
                     if last_tok.kind == PinyinTokenKind::Syllable
                         && !last_tok.overridden
                         && last_tok.tone != Some(5)
-                        && last_tok
-                            .hanzi
-                            .as_deref()
-                            .map_or(false, |hz| MANDARIN_MODAL_PARTICLE_HANZI.contains(&hz))
+                        && is_modal_particle
                     {
                         let stem = last_tok
                             .pinyin
@@ -729,7 +742,7 @@ pub fn parse_tokens_from_resolution(
                     && k == 0
                     && !it.char_str.is_empty()
                 {
-                    parsed.hanzi = Some(it.char_str.clone());
+                    parsed.set_hanzi(it.char_str.clone());
                 }
                 if it.overridden {
                     parsed.overridden = true;
@@ -841,7 +854,7 @@ fn resolve_hanzi_mixed_to_tokens(raw_str: &str, lexical_neutral_tone: bool) -> V
                 convert_arabic_number_to_syllables_with_next(&num_text, is_year, next_ch);
             for ns in num_syls {
                 if let Some(mut parsed) = normalize_syllable_token(&ns.pinyin_num) {
-                    parsed.hanzi = Some(ns.char_str);
+                    parsed.set_hanzi(ns.char_str);
                     tokens.push(parsed);
                 }
             }
@@ -862,7 +875,7 @@ fn resolve_hanzi_mixed_to_tokens(raw_str: &str, lexical_neutral_tone: bool) -> V
                     continue;
                 }
                 if let Some(mut parsed) = normalize_syllable_token(&py) {
-                    parsed.hanzi = Some(run_chars[k].to_string());
+                    parsed.set_hanzi(run_chars[k].to_string());
                     parsed.word_final = word_finals[k];
                     tokens.push(parsed);
                 }
@@ -1006,7 +1019,7 @@ pub fn parse_pinyin_sequence(raw_input: &str, lexical_neutral_tone: bool) -> Vec
             let num_syls = convert_arabic_number_to_syllables(&part, false);
             for ns in num_syls {
                 if let Some(mut parsed) = normalize_syllable_token(&ns.pinyin_num) {
-                    parsed.hanzi = Some(ns.char_str);
+                    parsed.set_hanzi(ns.char_str);
                     tokens.push(parsed);
                 }
             }

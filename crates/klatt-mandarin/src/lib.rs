@@ -1284,4 +1284,185 @@ mod tests {
             "Expected intrinsic duration kai ({d_kai}) > ka ({d_ka}) > ti ({d_ti})"
         );
     }
+
+    #[test]
+    fn test_traditional_simplified_compile_parity_and_display_preservation() {
+        let pairs: &[(&str, &str, &[&str])] = &[
+            ("花兒", "花儿", &["花兒"]),
+            ("女兒", "女儿", &["女", "兒"]),
+            ("選雨傘", "选雨伞", &["選", "雨", "傘"]),
+            ("展覽館", "展览馆", &["展", "覽", "館"]),
+            ("一個", "一个", &["一", "個"]),
+            ("你好嗎", "你好吗", &["你", "好", "嗎"]),
+        ];
+
+        for &(trad, simp, expected_trad_gt) in pairs {
+            let res_t = compile_mandarin_utterance(trad, None);
+            let res_s = compile_mandarin_utterance(simp, None);
+            assert_plan_and_ground_truth_invariants(&res_t, trad);
+            assert_plan_and_ground_truth_invariants(&res_s, simp);
+
+            assert_eq!(
+                res_t.tokens.len(),
+                res_s.tokens.len(),
+                "{trad} vs {simp}: token count mismatch"
+            );
+            for (idx, (tt, ts)) in res_t.tokens.iter().zip(res_s.tokens.iter()).enumerate() {
+                assert_eq!(
+                    tt.surface_tone, ts.surface_tone,
+                    "{trad} vs {simp} tok[{idx}]: surface_tone mismatch"
+                );
+                assert_eq!(
+                    tt.foot_role, ts.foot_role,
+                    "{trad} vs {simp} tok[{idx}]: foot_role mismatch"
+                );
+                assert_eq!(
+                    tt.final_str, ts.final_str,
+                    "{trad} vs {simp} tok[{idx}]: final_str mismatch"
+                );
+                assert_eq!(
+                    tt.pinyin, ts.pinyin,
+                    "{trad} vs {simp} tok[{idx}]: pinyin mismatch"
+                );
+                assert_eq!(
+                    tt.downstep_level, ts.downstep_level,
+                    "{trad} vs {simp} tok[{idx}]: downstep_level/prosody flags mismatch"
+                );
+            }
+
+            let syntax_t = classify_mandarin_prosodic_syntax(&res_t.tokens);
+            let syntax_s = classify_mandarin_prosodic_syntax(&res_s.tokens);
+            assert_eq!(
+                syntax_t, syntax_s,
+                "{trad} vs {simp}: prosodic syntax mismatch"
+            );
+
+            let gt_texts: Vec<&str> = res_t
+                .ground_truth
+                .syllables
+                .iter()
+                .filter(|s| s.tone > 0)
+                .map(|s| s.text.as_str())
+                .collect();
+            assert_eq!(
+                gt_texts, expected_trad_gt,
+                "{trad}: GroundTruthSyllable.text must preserve original Traditional characters"
+            );
+        }
+
+        // Spot-check specific linguistic behaviors on Traditional inputs
+        let huar = compile_mandarin_utterance("花兒", None);
+        assert_eq!(huar.tokens.len(), 1, "花兒 must coalesce into one erhua syllable");
+        assert_eq!(huar.tokens[0].final_str.as_deref(), Some("uar"));
+        assert_eq!(huar.tokens[0].hanzi.as_deref(), Some("花兒"));
+        assert_eq!(huar.tokens[0].simplified_hanzi(), "花儿");
+
+        let nver = compile_mandarin_utterance("女兒", None);
+        assert_eq!(nver.tokens.len(), 2, "女兒 must NOT coalesce as erhua");
+        assert_eq!(nver.tokens[1].final_str.as_deref(), Some("er"));
+
+        let xys = compile_mandarin_utterance("選雨傘", None);
+        let xys_roles: Vec<Option<&str>> = xys.tokens.iter().map(|t| t.foot_role.as_deref()).collect();
+        assert_eq!(
+            xys_roles,
+            vec![Some("foot_mono"), Some("foot_ini"), Some("foot_fin")],
+            "選雨傘 must group as 1+2"
+        );
+
+        let zlg = compile_mandarin_utterance("展覽館", None);
+        let zlg_roles: Vec<Option<&str>> = zlg.tokens.iter().map(|t| t.foot_role.as_deref()).collect();
+        assert_eq!(
+            zlg_roles,
+            vec![Some("foot_ini"), Some("foot_fin"), Some("foot_mono")],
+            "展覽館 must group as 2+1"
+        );
+
+        let yige = compile_mandarin_utterance("一個", None);
+        assert_eq!(
+            yige.tokens[0].surface_tone,
+            Some(2),
+            "一個 must raise 一 to T2 before post-T4 clitic 個"
+        );
+
+        let nhm = compile_mandarin_utterance("你好嗎", None);
+        let nhm_simp = compile_mandarin_utterance("你好吗", None);
+        let nh_decl = compile_mandarin_utterance("你好啊", None);
+        let nhm_last = nhm.tokens.last().unwrap();
+        assert_eq!(nhm_last.surface_tone, Some(5));
+        assert_eq!(
+            nhm_last.downstep_level,
+            nhm_simp.tokens.last().unwrap().downstep_level,
+            "你好嗎 must match 你好吗 question prosody flags"
+        );
+        assert_ne!(
+            nhm_last.downstep_level,
+            nh_decl.tokens.last().unwrap().downstep_level,
+            "你好嗎 must differ from declarative 你好啊 in question prosody flags"
+        );
+    }
+
+    #[test]
+    fn test_deserialized_traditional_tokens_without_internal_field_fallback() {
+        // 1. Serialized JSON schema must omit internal hanziSimplified field and keep raw Traditional hanzi
+        let parsed = parse_pinyin_sequence("你好嗎", true);
+        let serialized = serde_json::to_string(&parsed).expect("serialize tokens");
+        assert!(
+            !serialized.contains("hanziSimplified") && !serialized.contains("hanzi_simplified"),
+            "Serialized ParsedPinyinToken JSON must not expose internal simplified field: {serialized}"
+        );
+        assert!(
+            serialized.contains("\"hanzi\":\"嗎\""),
+            "Serialized ParsedPinyinToken JSON must preserve raw Traditional hanzi: {serialized}"
+        );
+
+        // 2. Deserialized tokens without hanziSimplified must still trigger Simplified rule lookups
+        let json_nhm = r#"[
+            {"kind":"syllable","hanzi":"你","pinyin":"ni3","initial":"n","final":"i","tone":3},
+            {"kind":"syllable","hanzi":"好","pinyin":"hao3","initial":"h","final":"ao","tone":3},
+            {"kind":"syllable","hanzi":"嗎","pinyin":"ma5","initial":"m","final":"a","tone":5}
+        ]"#;
+        let mut toks_nhm: Vec<ParsedPinyinToken> =
+            serde_json::from_str(json_nhm).expect("deserialize 你好嗎");
+        assert!(toks_nhm.iter().all(|t| t.hanzi_simplified.is_none()));
+        assert_eq!(toks_nhm[2].simplified_hanzi(), "吗");
+
+        apply_tone_sandhi(&mut toks_nhm, true, true);
+        let nhm_simp = compile_mandarin_utterance("你好吗", None);
+        assert_eq!(
+            toks_nhm[2].downstep_level,
+            nhm_simp.tokens[2].downstep_level,
+            "Deserialized Traditional 你好嗎 must trigger question prosody via fallback accessor"
+        );
+        let syntax = classify_mandarin_prosodic_syntax(&toks_nhm);
+        assert!(
+            syntax[2].map_or(false, |s| s.is_final_modal_particle),
+            "Deserialized Traditional 嗎 must be recognized as final modal particle"
+        );
+
+        // 3. Deserialized Traditional 選雨傘 and 一個 without hanziSimplified
+        let json_xys = r#"[
+            {"kind":"syllable","hanzi":"選","pinyin":"xuan3","initial":"x","final":"van","tone":3},
+            {"kind":"syllable","hanzi":"雨","pinyin":"yu3","initial":"y","final":"v","tone":3},
+            {"kind":"syllable","hanzi":"傘","pinyin":"san3","initial":"s","final":"an","tone":3}
+        ]"#;
+        let mut toks_xys: Vec<ParsedPinyinToken> =
+            serde_json::from_str(json_xys).expect("deserialize 選雨傘");
+        apply_tone_sandhi(&mut toks_xys, true, true);
+        assert_eq!(toks_xys[0].foot_role.as_deref(), Some("foot_mono"));
+        assert_eq!(toks_xys[1].foot_role.as_deref(), Some("foot_ini"));
+        assert_eq!(toks_xys[2].foot_role.as_deref(), Some("foot_fin"));
+
+        let json_yige = r#"[
+            {"kind":"syllable","hanzi":"一","pinyin":"yi1","initial":"y","final":"i","tone":1},
+            {"kind":"syllable","hanzi":"個","pinyin":"ge5","initial":"g","final":"e","tone":5}
+        ]"#;
+        let mut toks_yige: Vec<ParsedPinyinToken> =
+            serde_json::from_str(json_yige).expect("deserialize 一個");
+        apply_tone_sandhi(&mut toks_yige, true, true);
+        assert_eq!(
+            toks_yige[0].surface_tone,
+            Some(2),
+            "Deserialized Traditional 一個 must trigger post-T4 clitic sandhi via fallback accessor"
+        );
+    }
 }
