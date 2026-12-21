@@ -7,7 +7,7 @@
  *   4) Emit BOTH:
  *        - `dist/index.js`: Base64-inlined single-file synchronous ESM (lazy `ensureInit()`)
  *        - `dist/wasm.js`: External `.wasm` ESM (zero Base64, loads `./klatt_lf_synth.wasm` via `await init()` or `initSync()`)
- *   5) Copy TypeScript declarations (`index.d.ts`, `wasm.d.ts`) and `/browser` + `/browser-wasm` WebAudio runtimes
+ *   5) Copy TypeScript declarations (`types.d.ts`, `index.d.ts`, `wasm.d.ts`) and `/browser` + `/browser-wasm` WebAudio runtimes
  *   6) Sync `README.md` / `LICENSE` and run `npm pack --pack-destination <repo_root>/dist_npm`
  */
 
@@ -34,6 +34,7 @@ const CRATE_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(CRATE_DIR, '../..');
 const DIST_DIR = path.join(CRATE_DIR, 'dist');
 const PKG_JSON_PATH = path.join(CRATE_DIR, 'package.json');
+const SRC_TYPES_DTS_PATH = path.join(CRATE_DIR, 'src', 'types.d.ts');
 const SRC_DTS_PATH = path.join(CRATE_DIR, 'src', 'index.d.ts');
 const SRC_WASM_DTS_PATH = path.join(CRATE_DIR, 'src', 'wasm.d.ts');
 const SRC_BROWSER_JS_PATH = path.join(CRATE_DIR, 'src', 'browser.js');
@@ -356,12 +357,14 @@ function main() {
     writeFileSync(wasmJsPath, externalWasmJs, 'utf8');
 
     console.log('[5/6] Emitting TypeScript declarations & /browser + /browser-wasm WebAudio runtimes...');
+    const typesDtsPath = path.join(distDir, 'types.d.ts');
     const dtsPath = path.join(distDir, 'index.d.ts');
     const wasmDtsPath = path.join(distDir, 'wasm.d.ts');
     const browserJsPath = path.join(distDir, 'browser.js');
     const browserDtsPath = path.join(distDir, 'browser.d.ts');
     const browserWasmJsPath = path.join(distDir, 'browser-wasm.js');
     const browserWasmDtsPath = path.join(distDir, 'browser-wasm.d.ts');
+    copyFileSync(SRC_TYPES_DTS_PATH, typesDtsPath);
     copyFileSync(SRC_DTS_PATH, dtsPath);
     copyFileSync(SRC_WASM_DTS_PATH, wasmDtsPath);
     copyFileSync(SRC_BROWSER_JS_PATH, browserJsPath);

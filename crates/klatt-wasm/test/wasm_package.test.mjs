@@ -25,6 +25,7 @@ import {
   VOICE_PRINT_FIR_TAPS,
   VOICE_PRINT_GCI_PHASE,
   VOICE_PRINT_RESIDUAL_LEN,
+  compileIpaUtterance,
   compileMultilingualUtterance,
   compileSinging,
   decodeWav,
@@ -529,6 +530,7 @@ test('/browser async synthesis, WebAudio playback runtime & v0.5.x subpath expor
   for (const fileEntry of [
     'dist/index.js',
     'dist/index.d.ts',
+    'dist/types.d.ts',
     'dist/wasm.js',
     'dist/wasm.d.ts',
     'dist/klatt_lf_synth.wasm',
@@ -539,6 +541,14 @@ test('/browser async synthesis, WebAudio playback runtime & v0.5.x subpath expor
   ]) {
     assert.ok(pkgJson.files.includes(fileEntry), `Missing files entry: ${fileEntry}`);
   }
+  assert.ok(existsSync(path.resolve(__dirname, '../dist/types.d.ts')), 'Missing dist/types.d.ts');
+
+  const indexDts = readFileSync(path.resolve(__dirname, '../src/index.d.ts'), 'utf8');
+  const wasmDts = readFileSync(path.resolve(__dirname, '../src/wasm.d.ts'), 'utf8');
+  assert.ok(indexDts.includes("export * from './types.js';"), 'index.d.ts must re-export ./types.js');
+  assert.ok(wasmDts.includes("export * from './types.js';"), 'wasm.d.ts must re-export ./types.js');
+  assert.ok(!indexDts.includes('export interface '), 'index.d.ts must not duplicate interfaces');
+  assert.ok(!wasmDts.includes('export interface '), 'wasm.d.ts must not duplicate interfaces');
 });
 
 test('/wasm external .wasm entry point: zero Base64, explicit init()/initSync() & parity with index.js', async () => {
@@ -813,4 +823,108 @@ test('WASM FFI hardening: sampleRate validation, synthesizeFromPlan guards & Voi
     () => speak('Hello', { lang: 'en', voiceSlice: { pcm, sampleRate: 5e9 }, sampleRate: 24000 }),
     RangeError
   );
+});
+
+test('TypeScript-declared IPA enums, prosodyContext, and TSV tier aliases deserialize cleanly in WASM', () => {
+  const prosodyContext = {
+    isClauseInitial: true,
+    isClauseFinal: false,
+    declinationOffsetSt: -1.2,
+    inQuestion: true,
+    isWhQuestion: false,
+  };
+
+  for (const format of ['auto', 'ipa', 'xsampa']) {
+    const sample = format === 'xsampa' ? 'p_h a_55 t_h a_51' : '/sɪk5 fɐn55/';
+    const compiled = compileIpaUtterance(sample, {
+      format,
+      prosodyContext,
+    });
+    assert.equal(compiled.meta.lang, 'ipa');
+    assert.ok(compiled.plan.knots.length > 0);
+
+    const synth = synthesizeIpa(sample, {
+      format,
+      prosodyContext,
+      sampleRate: 24000,
+    });
+    assert.ok(synth.pcm instanceof Float32Array && synth.pcm.length > 0);
+
+    const multi = compileMultilingualUtterance(sample, {
+      lang: 'ipa',
+      format,
+      prosodyContext,
+    });
+    assert.equal(multi.meta.lang, 'ipa');
+    assert.ok(multi.plan.knots.length > 0);
+  }
+
+  for (const toneDiacriticMode of ['ipa', 'pinyin']) {
+    const compiled = compileIpaUtterance('/ma55/', { toneDiacriticMode });
+    assert.ok(compiled.plan.knots.length > 0);
+  }
+
+  for (const toneNumberMode of ['chao', 'mandarin']) {
+    const compiled = compileIpaUtterance('/ma55/', { toneNumberMode });
+    assert.ok(compiled.plan.knots.length > 0);
+  }
+
+  for (const concaveCircumflexMode of ['sinological', 'strict-ipa', 'strict_ipa']) {
+    const ipaCompiled = compileIpaUtterance('/mâ/', {
+      format: 'auto',
+      concaveCircumflexMode,
+      prosodyContext,
+    });
+    assert.ok(ipaCompiled.plan.knots.length > 0);
+
+    const multiCompiled = compileMultilingualUtterance('/mâ/', {
+      lang: 'ipa',
+      format: 'auto',
+      concaveCircumflexMode,
+      prosodyContext,
+    });
+    assert.ok(multiCompiled.plan.knots.length > 0);
+  }
+
+  for (const sandhiMode of ['none', 'auto']) {
+    const ipaCompiled = compileIpaUtterance('/ni214 xau214/', {
+      format: 'auto',
+      sandhiMode,
+      prosodyContext,
+    });
+    assert.ok(ipaCompiled.plan.knots.length > 0);
+
+    const multiSynth = synthesize('/ni214 xau214/', {
+      lang: 'ipa',
+      format: 'auto',
+      sandhiMode,
+      prosodyContext,
+      sampleRate: 24000,
+    });
+    assert.ok(multiSynth.pcm instanceof Float32Array && multiSynth.pcm.length > 0);
+  }
+
+  // Formerly-mismatched enum values must fail serde-wasm-bindgen deserialization
+  for (const badConcave of ['auto', 'dipping', 'rising_falling']) {
+    assert.throws(() => compileIpaUtterance('/mâ/', { concaveCircumflexMode: badConcave }));
+  }
+  assert.throws(() => compileIpaUtterance('/ni214 xau214/', { sandhiMode: 'explicit' }));
+
+  // All 6 documented TsvExportOptions.tier aliases
+  const baseWav = synthesizeIpaToWav('/sɪk5 fɐn55/', {
+    format: 'auto',
+    sampleRate: 24000,
+    tsvOptions: { tier: 'syllables' },
+  });
+  assert.ok(baseWav.tsv.trim().length > 0);
+
+  const unitsTsv = groundTruthToTsv(baseWav.groundTruth, { tier: 'units' });
+  const phonesTsv = groundTruthToTsv(baseWav.groundTruth, { tier: 'phones' });
+  assert.ok(unitsTsv.trim().length > 0);
+  assert.ok(phonesTsv.trim().length > 0);
+
+  for (const tier of ['units', 'syllables', 'notes', 'moras', 'words']) {
+    const tsv = groundTruthToTsv(baseWav.groundTruth, { tier });
+    assert.equal(tsv, unitsTsv, `Expected TSV tier '${tier}' to match 'units'`);
+  }
 });
