@@ -27,6 +27,92 @@ pub(crate) fn clamp_num(v: f64, lo: f64, hi: f64, fallback: f64) -> f64 {
     v.clamp(lo, hi)
 }
 
+/// Normalize fullwidth Latin letters (`Ａ-Ｚ`, `ａ-ｚ`), fullwidth digits (`０-９`),
+/// and fullwidth minus (`－`) to their standard ASCII equivalents.
+fn normalize_fullwidth_for_code_switch(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        let mapped = match ch {
+            '０'..='９' => char::from_u32(ch as u32 - 0xFEE0).unwrap_or(ch),
+            'Ａ'..='Ｚ' => char::from_u32(ch as u32 - 0xFEE0).unwrap_or(ch),
+            'ａ'..='ｚ' => char::from_u32(ch as u32 - 0xFEE0).unwrap_or(ch),
+            '－' => '-',
+            other => other,
+        };
+        out.push(mapped);
+    }
+    out
+}
+
+/// Match ASCII and Unicode Latin letters with diacritics (Latin-1 Supplement letters,
+/// Latin Extended-A/B, Latin Extended Additional) without matching CJK or IPA Extensions.
+#[inline]
+fn is_latin_letter(c: char) -> bool {
+    c.is_ascii_alphabetic()
+        || matches!(
+            c,
+            '\u{00C0}'..='\u{00D6}'
+                | '\u{00D8}'..='\u{00F6}'
+                | '\u{00F8}'..='\u{00FF}'
+                | '\u{0100}'..='\u{024F}'
+                | '\u{1E00}'..='\u{1EFF}'
+        )
+}
+
+#[inline]
+fn is_combining_diacritic(c: char) -> bool {
+    matches!(c, '\u{0300}'..='\u{036F}')
+}
+
+#[inline]
+fn is_currency_symbol(c: char) -> bool {
+    matches!(c, '$' | '€' | '£' | '¥' | '￥')
+}
+
+#[inline]
+fn is_minus_char(c: char) -> bool {
+    matches!(c, '-' | '−')
+}
+
+#[inline]
+fn is_unsigned_number(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        && s.bytes().any(|b| b.is_ascii_digit())
+}
+
+fn parse_currency_token(tok: &str) -> Option<char> {
+    let rest = tok
+        .strip_prefix('-')
+        .or_else(|| tok.strip_prefix('−'))
+        .unwrap_or(tok);
+    let mut chars = rest.chars();
+    let sym = chars.next()?;
+    if is_currency_symbol(sym) && is_unsigned_number(chars.as_str()) {
+        Some(sym)
+    } else {
+        None
+    }
+}
+
+fn is_signed_or_unsigned_number(tok: &str) -> bool {
+    let rest = tok
+        .strip_prefix('-')
+        .or_else(|| tok.strip_prefix('−'))
+        .unwrap_or(tok);
+    is_unsigned_number(rest)
+}
+
+fn contains_western_currency_amount(s: &str) -> bool {
+    let chars: Vec<char> = s.chars().collect();
+    for i in 0..chars.len().saturating_sub(1) {
+        if matches!(chars[i], '$' | '€' | '£') && chars[i + 1].is_ascii_digit() {
+            return true;
+        }
+    }
+    false
+}
+
 #[derive(Debug, Clone)]
 struct SavedInlineSpan {
     lang: PhoneticsLanguage,
@@ -224,10 +310,13 @@ fn split_into_clauses(protected_text: &str) -> Vec<(String, String)> {
     clauses
 }
 
-/// Extract `[A-Za-z][A-Za-z0-9'+#.-]*(?:\s+[A-Za-z][A-Za-z0-9'+#.-]*)*` chunks.
+/// Extract Latin word chunks (including Unicode Latin letters with diacritics).
 fn extract_latin_chunks(text: &str) -> Vec<&str> {
     let is_word_tail = |c: char| {
-        c.is_ascii_alphanumeric() || matches!(c, '\'' | '+' | '#' | '.' | '-' | ':' | 'ü' | 'Ü')
+        is_latin_letter(c)
+            || is_combining_diacritic(c)
+            || c.is_ascii_digit()
+            || matches!(c, '\'' | '+' | '#' | '.' | '-' | ':')
     };
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let n = chars.len();
@@ -242,7 +331,7 @@ fn extract_latin_chunks(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < n {
-        if !chars[i].1.is_ascii_alphabetic() {
+        if !is_latin_letter(chars[i].1) {
             i += 1;
             continue;
         }
@@ -256,7 +345,7 @@ fn extract_latin_chunks(text: &str) -> Vec<&str> {
             while i < n && chars[i].1.is_whitespace() {
                 i += 1;
             }
-            if i > ws_start && i < n && chars[i].1.is_ascii_alphabetic() {
+            if i > ws_start && i < n && is_latin_letter(chars[i].1) {
                 i += 1;
                 while i < n && is_word_tail(chars[i].1) {
                     i += 1;
@@ -376,9 +465,10 @@ pub fn should_segment_as_mixed_string(raw_text: &str) -> bool {
     }
 
     let (text_without_spans, _protected, inline_spans) = strip_or_protect_inline_phonetic_spans(s);
+    let text_without_spans = normalize_fullwidth_for_code_switch(&text_without_spans);
     let outside_has_content = text_without_spans
         .chars()
-        .any(|c| is_script_han(c) || is_kana_char(c) || c.is_ascii_alphabetic());
+        .any(|c| is_script_han(c) || is_kana_char(c) || is_latin_letter(c));
 
     if !inline_spans.is_empty() && outside_has_content {
         return true;
@@ -392,9 +482,13 @@ pub fn should_segment_as_mixed_string(raw_text: &str) -> bool {
 
     let has_kana = contains_kana(&text_without_spans);
     let has_han = contains_script_han(&text_without_spans);
-    let has_latin = text_without_spans.bytes().any(|b| b.is_ascii_alphabetic());
+    let has_latin = text_without_spans.chars().any(is_latin_letter);
 
     if has_kana && has_latin {
+        return true;
+    }
+
+    if (has_han || has_kana) && contains_western_currency_amount(&text_without_spans) {
         return true;
     }
 
@@ -448,8 +542,12 @@ fn scan_clause_tokens(body: &str) -> Vec<&str> {
         }
     };
 
-    let is_word_tail =
-        |c: char| c.is_ascii_alphanumeric() || matches!(c, '\'' | '+' | '#' | '.' | '-');
+    let is_word_tail = |c: char| {
+        is_latin_letter(c)
+            || is_combining_diacritic(c)
+            || c.is_ascii_digit()
+            || matches!(c, '\'' | '+' | '#' | '.' | '-')
+    };
 
     let mut out = Vec::new();
     let mut i = 0usize;
@@ -529,10 +627,31 @@ fn scan_clause_tokens(body: &str) -> Vec<&str> {
             }
         }
 
-        // 3 & 6. `\d+(?:\.\d+)?\s*[%％]` or `\d+(?:\.\d+)?`
+        // 3 & 6. Optional leading minus (`-`, `−`) and/or currency prefix (`$`, `€`, `£`, `¥`, `￥`)
+        // attached to `\d+(?:\.\d+)?` (with optional `\s*[%％]` when no currency prefix is present).
+        let can_start_signed = i == 0 || !chars[i - 1].1.is_ascii_alphanumeric();
+        let mut num_digit_start = None;
+        let mut has_currency_prefix = false;
         if ch.is_ascii_digit() {
+            num_digit_start = Some(i);
+        } else if is_currency_symbol(ch) && i + 1 < n && chars[i + 1].1.is_ascii_digit() {
+            num_digit_start = Some(i + 1);
+            has_currency_prefix = true;
+        } else if can_start_signed && is_minus_char(ch) {
+            if i + 1 < n && chars[i + 1].1.is_ascii_digit() {
+                num_digit_start = Some(i + 1);
+            } else if i + 2 < n
+                && is_currency_symbol(chars[i + 1].1)
+                && chars[i + 2].1.is_ascii_digit()
+            {
+                num_digit_start = Some(i + 2);
+                has_currency_prefix = true;
+            }
+        }
+
+        if let Some(d_start) = num_digit_start {
             let start = i;
-            let mut j = i + 1;
+            let mut j = d_start + 1;
             while j < n && chars[j].1.is_ascii_digit() {
                 j += 1;
             }
@@ -543,23 +662,25 @@ fn scan_clause_tokens(body: &str) -> Vec<&str> {
                 }
             }
             let num_end = j;
-            let mut k = j;
-            while k < n && chars[k].1.is_whitespace() {
-                k += 1;
+            if !has_currency_prefix {
+                let mut k = j;
+                while k < n && chars[k].1.is_whitespace() {
+                    k += 1;
+                }
+                if k < n && matches!(chars[k].1, '%' | '％') {
+                    k += 1;
+                    out.push(body[byte_end(start)..byte_end(k)].trim());
+                    i = k;
+                    continue;
+                }
             }
-            if k < n && matches!(chars[k].1, '%' | '％') {
-                k += 1;
-                out.push(body[byte_end(start)..byte_end(k)].trim());
-                i = k;
-            } else {
-                out.push(body[byte_end(start)..byte_end(num_end)].trim());
-                i = num_end;
-            }
+            out.push(body[byte_end(start)..byte_end(num_end)].trim());
+            i = num_end;
             continue;
         }
 
-        // 5. `[A-Za-z][A-Za-z0-9'+#.-]*(?:\s+[A-Za-z][A-Za-z0-9'+#.-]*)*`
-        if ch.is_ascii_alphabetic() {
+        // 5. Latin word runs (including Unicode Latin letters with diacritics)
+        if is_latin_letter(ch) {
             let start = i;
             let mut j = i + 1;
             while j < n && is_word_tail(chars[j].1) {
@@ -570,7 +691,7 @@ fn scan_clause_tokens(body: &str) -> Vec<&str> {
                 while j < n && chars[j].1.is_whitespace() {
                     j += 1;
                 }
-                if j > ws_start && j < n && chars[j].1.is_ascii_alphabetic() {
+                if j > ws_start && j < n && is_latin_letter(chars[j].1) {
                     j += 1;
                     while j < n && is_word_tail(chars[j].1) {
                         j += 1;
@@ -632,8 +753,11 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
 
     let (stripped, protected_text, saved_phonetic_spans) =
         strip_or_protect_inline_phonetic_spans(s);
-    let utterance_ja_dominant =
-        contains_kana(&stripped) && !has_high_confidence_zh_context(&stripped);
+    let stripped = normalize_fullwidth_for_code_switch(&stripped);
+    let protected_text = normalize_fullwidth_for_code_switch(&protected_text);
+    let utterance_ja_dominant = (contains_kana(&stripped)
+        || contains_strictly_japanese_kanji(&stripped))
+        && !has_high_confidence_zh_context(&stripped);
     let clauses = split_into_clauses(&protected_text);
     let mut spans: Vec<CodeSwitchSpan> = Vec::new();
 
@@ -705,9 +829,7 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
             if tok.ends_with('%') || tok.ends_with('％') {
                 let num_val = tok
                     .trim_end_matches(|c: char| c == '%' || c == '％' || c.is_whitespace());
-                if !num_val.is_empty()
-                    && num_val.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-                {
+                if is_signed_or_unsigned_number(num_val) {
                     let mut num_lang = match prev_lang {
                         Some(l) if l != PhoneticsLanguage::Ipa => l,
                         _ => PhoneticsLanguage::En,
@@ -716,17 +838,29 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
                         && m_idx + 1 < matches.len()
                     {
                         let next_tok = matches[m_idx + 1];
-                        if contains_kana(next_tok) {
+                        if contains_kana(next_tok)
+                            || (contains_script_han(next_tok)
+                                && (contains_strictly_japanese_kanji(next_tok)
+                                    || (utterance_ja_dominant
+                                        && !contains_strictly_simplified_zh(next_tok))))
+                        {
                             num_lang = PhoneticsLanguage::Ja;
                         } else if contains_script_han(next_tok) {
                             num_lang = PhoneticsLanguage::Zh;
                         }
                     }
                     if num_lang == PhoneticsLanguage::Zh {
-                        let zh_pct = if num_val == "100" {
-                            "百分之百".to_string()
+                        let (is_neg, unsigned) =
+                            if let Some(u) = num_val.strip_prefix('-').or_else(|| num_val.strip_prefix('−')) {
+                                (true, u)
+                            } else {
+                                (false, num_val)
+                            };
+                        let prefix = if is_neg { "负" } else { "" };
+                        let zh_pct = if unsigned == "100" {
+                            format!("{prefix}百分之百")
                         } else {
-                            format!("百分之{num_val}")
+                            format!("{prefix}百分之{unsigned}")
                         };
                         clause_chunks.push((PhoneticsLanguage::Zh, zh_pct));
                     } else {
@@ -736,12 +870,55 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
                 }
             }
 
-            if tok.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-                && tok.bytes().any(|b| b.is_ascii_digit())
-            {
+            if let Some(cur_sym) = parse_currency_token(tok) {
+                let cur_lang = match cur_sym {
+                    '$' | '€' | '£' => PhoneticsLanguage::En,
+                    '¥' | '￥' => {
+                        let mut lang = match prev_lang {
+                            Some(l) if l != PhoneticsLanguage::Ipa => Some(l),
+                            _ => None,
+                        };
+                        if lang.is_none() && m_idx + 1 < matches.len() {
+                            let next_tok = matches[m_idx + 1];
+                            if contains_kana(next_tok)
+                                || (contains_script_han(next_tok)
+                                    && (contains_strictly_japanese_kanji(next_tok)
+                                        || (utterance_ja_dominant
+                                            && !contains_strictly_simplified_zh(next_tok))))
+                            {
+                                lang = Some(PhoneticsLanguage::Ja);
+                            } else if contains_script_han(next_tok) {
+                                lang = Some(PhoneticsLanguage::Zh);
+                            } else if next_tok.chars().any(is_latin_letter) {
+                                lang = Some(PhoneticsLanguage::En);
+                            }
+                        }
+                        lang.unwrap_or_else(|| {
+                            if utterance_ja_dominant {
+                                PhoneticsLanguage::Ja
+                            } else if contains_script_han(&stripped) {
+                                PhoneticsLanguage::Zh
+                            } else {
+                                PhoneticsLanguage::En
+                            }
+                        })
+                    }
+                    _ => PhoneticsLanguage::En,
+                };
+                clause_chunks.push((cur_lang, tok.to_string()));
+                continue;
+            }
+
+            if is_signed_or_unsigned_number(tok) {
                 let mut num_lang = match prev_lang {
                     Some(l) if l != PhoneticsLanguage::Ipa => l,
-                    _ => PhoneticsLanguage::Zh,
+                    _ => {
+                        if utterance_ja_dominant {
+                            PhoneticsLanguage::Ja
+                        } else {
+                            PhoneticsLanguage::Zh
+                        }
+                    }
                 };
                 if m_idx + 1 < matches.len() {
                     let next_tok = matches[m_idx + 1];
@@ -755,10 +932,15 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
                             && !is_cjk_number_unit_token(next_tok)
                         {
                             num_lang = PhoneticsLanguage::En;
+                        } else if contains_strictly_japanese_kanji(next_tok)
+                            || (utterance_ja_dominant
+                                && !contains_strictly_simplified_zh(next_tok))
+                        {
+                            num_lang = PhoneticsLanguage::Ja;
                         } else {
                             num_lang = PhoneticsLanguage::Zh;
                         }
-                    } else if next_tok.bytes().any(|b| b.is_ascii_alphabetic()) {
+                    } else if next_tok.chars().any(is_latin_letter) {
                         num_lang = PhoneticsLanguage::En;
                     }
                 }
@@ -775,10 +957,18 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
                     clause_chunks.push((PhoneticsLanguage::Ja, tok.to_string()));
                     continue;
                 }
-                let clause_has_kana = contains_kana(body);
-                let next_is_kana =
-                    m_idx + 1 < matches.len() && contains_kana(matches[m_idx + 1]);
-                if clause_has_kana && (prev_lang == Some(PhoneticsLanguage::Ja) || next_is_kana) {
+                let clause_has_ja_cue = contains_kana(body)
+                    || (contains_strictly_japanese_kanji(body)
+                        && !has_high_confidence_zh_context(body));
+                let next_is_ja_cue = m_idx + 1 < matches.len()
+                    && (contains_kana(matches[m_idx + 1])
+                        || (contains_strictly_japanese_kanji(matches[m_idx + 1])
+                            && !contains_strictly_simplified_zh(matches[m_idx + 1])));
+                if clause_has_ja_cue
+                    && !contains_strictly_simplified_zh(tok)
+                    && !has_high_confidence_zh_context(tok)
+                    && (prev_lang == Some(PhoneticsLanguage::Ja) || next_is_ja_cue)
+                {
                     if has_prior_zh
                         && !contains_strictly_japanese_kanji(tok)
                         && try_parse_japanese_sequence(tok).is_err()
@@ -815,7 +1005,7 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
                         prev.1 = format!("/{clean_prev} | {clean_next}/");
                     } else {
                         let prev_ends_alnum_pct = prev.1.chars().last().is_some_and(|c| {
-                            c.is_ascii_alphanumeric() || matches!(c, '%' | '％')
+                            is_latin_letter(c) || c.is_ascii_digit() || matches!(c, '%' | '％')
                         });
                         let prev_ends_digit_pct = prev.1.chars().last().is_some_and(|c| {
                             c.is_ascii_digit() || matches!(c, '%' | '％')
@@ -823,7 +1013,7 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
                         let next_starts_alnum = ch_text
                             .chars()
                             .next()
-                            .is_some_and(|c| c.is_ascii_alphanumeric());
+                            .is_some_and(|c| is_latin_letter(c) || c.is_ascii_digit());
                         let next_starts_cjk = ch_text
                             .chars()
                             .next()
@@ -850,18 +1040,36 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
             continue;
         }
 
-        if punct.chars().any(|c| matches!(c, '?' | '？')) {
+        let has_question = punct.chars().any(|c| matches!(c, '?' | '？'));
+        let has_exclamation = punct.chars().any(|c| matches!(c, '!' | '！'));
+        if has_question || has_exclamation {
             if let Some(last_chunk) = merged_clause.last_mut() {
                 if last_chunk.0 == PhoneticsLanguage::Ipa {
                     let clean_ipa = last_chunk
                         .1
                         .trim_matches(|c: char| matches!(c, '/' | '[' | ']'))
                         .trim();
-                    last_chunk.1 = format!("/{clean_ipa} ?/");
+                    let mark = match (has_question, has_exclamation) {
+                        (true, true) => "?!",
+                        (true, false) => "?",
+                        (false, true) => "!",
+                        (false, false) => unreachable!(),
+                    };
+                    last_chunk.1 = format!("/{clean_ipa} {mark}/");
                 } else if last_chunk.0 == PhoneticsLanguage::En {
-                    last_chunk.1.push('?');
+                    if has_question {
+                        last_chunk.1.push('?');
+                    }
+                    if has_exclamation {
+                        last_chunk.1.push('!');
+                    }
                 } else {
-                    last_chunk.1.push('？');
+                    if has_question {
+                        last_chunk.1.push('？');
+                    }
+                    if has_exclamation {
+                        last_chunk.1.push('！');
+                    }
                 }
             }
         }
@@ -1902,9 +2110,10 @@ pub fn compile_multilingual_utterance(
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    if (req_lang.is_empty() || matches!(req_lang.as_str(), "auto" | "mix" | "mixed"))
-        && should_segment_as_mixed_string(input)
-    {
+    let is_auto_or_mix =
+        req_lang.is_empty() || matches!(req_lang.as_str(), "auto" | "mix" | "mixed");
+
+    if is_auto_or_mix && should_segment_as_mixed_string(input) {
         let spans = segment_code_switched_utterance(input);
         let distinct_langs: HashSet<PhoneticsLanguage> = spans.iter().map(|s| s.lang).collect();
         if spans.len() >= 2 && distinct_langs.len() >= 2 {
@@ -1912,12 +2121,10 @@ pub fn compile_multilingual_utterance(
         }
     }
 
-    let lang = if req_lang == "auto" {
+    let lang = if is_auto_or_mix {
         detect_language(input, None)
-    } else if !req_lang.is_empty() {
-        normalize_language_code(&req_lang).unwrap_or(PhoneticsLanguage::Zh)
     } else {
-        PhoneticsLanguage::Zh
+        normalize_language_code(&req_lang).unwrap_or(PhoneticsLanguage::Zh)
     };
 
     let mut effective_ov = ov.clone();
@@ -1941,4 +2148,217 @@ pub fn compile_multilingual_utterance(
     }
 
     compile_single_frontend(lang, input, &effective_ov)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_fullwidth_normalization_preserves_inline_phonetic_spans() {
+        assert!(should_segment_as_mixed_string("你好 ＡＰＩ"));
+        assert!(should_segment_as_mixed_string("東京で ＡＰＩ を使う"));
+
+        let spans = segment_code_switched_utterance("你好 ＡＰＩ １２３ －５");
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0].lang, PhoneticsLanguage::Zh);
+        assert_eq!(spans[0].text, "你好");
+        assert_eq!(spans[1].lang, PhoneticsLanguage::En);
+        assert_eq!(spans[1].text, "API 123 -5");
+
+        // Protected inline phonetic spans must remain untouched by fullwidth normalization.
+        let ipa_spans = segment_code_switched_utterance("ＡＰＩ /tɕin˥/ ［test］");
+        assert_eq!(ipa_spans[0].lang, PhoneticsLanguage::En);
+        assert_eq!(ipa_spans[0].text, "API");
+        assert_eq!(ipa_spans[1].lang, PhoneticsLanguage::Ipa);
+        assert_eq!(ipa_spans[1].text, "/tɕin˥/");
+
+        let untouched_ipa = segment_code_switched_utterance("Hello [pʰa １２３] ＡＰＩ");
+        assert_eq!(untouched_ipa.len(), 3);
+        assert_eq!(untouched_ipa[0].lang, PhoneticsLanguage::En);
+        assert_eq!(untouched_ipa[0].text, "Hello");
+        assert_eq!(untouched_ipa[1].lang, PhoneticsLanguage::Ipa);
+        assert_eq!(untouched_ipa[1].text, "[pʰa １２３]");
+        assert_eq!(untouched_ipa[2].lang, PhoneticsLanguage::En);
+        assert_eq!(untouched_ipa[2].text, "API");
+    }
+
+    #[test]
+    fn test_accented_latin_and_diacritic_pinyin_routing() {
+        let cafe_spans = segment_code_switched_utterance("東京の café は naïve です");
+        assert_eq!(cafe_spans.len(), 5);
+        assert_eq!(cafe_spans[0].lang, PhoneticsLanguage::Ja);
+        assert_eq!(cafe_spans[0].text, "東京の");
+        assert_eq!(cafe_spans[1].lang, PhoneticsLanguage::En);
+        assert_eq!(cafe_spans[1].text, "café");
+        assert_eq!(cafe_spans[2].lang, PhoneticsLanguage::Ja);
+        assert_eq!(cafe_spans[2].text, "わ");
+        assert_eq!(cafe_spans[3].lang, PhoneticsLanguage::En);
+        assert_eq!(cafe_spans[3].text, "naïve");
+        assert_eq!(cafe_spans[4].lang, PhoneticsLanguage::Ja);
+        assert_eq!(cafe_spans[4].text, "です");
+    }
+
+    #[test]
+    fn test_accented_latin_vs_diacritic_pinyin_exact() {
+        let cafe_spans = segment_code_switched_utterance("在 café 喝咖啡");
+        assert_eq!(cafe_spans.len(), 3);
+        assert_eq!(cafe_spans[0].lang, PhoneticsLanguage::Zh);
+        assert_eq!(cafe_spans[0].text, "在");
+        assert_eq!(cafe_spans[1].lang, PhoneticsLanguage::En);
+        assert_eq!(cafe_spans[1].text, "café");
+        assert_eq!(cafe_spans[2].lang, PhoneticsLanguage::Zh);
+        assert_eq!(cafe_spans[2].text, "喝咖啡");
+
+        let naive_spans = segment_code_switched_utterance("これは naïve です");
+        assert_eq!(naive_spans.len(), 3);
+        assert_eq!(naive_spans[0].lang, PhoneticsLanguage::Ja);
+        assert_eq!(naive_spans[1].lang, PhoneticsLanguage::En);
+        assert_eq!(naive_spans[1].text, "naïve");
+        assert_eq!(naive_spans[2].lang, PhoneticsLanguage::Ja);
+
+        // Diacritic Pinyin stays Zh and does not trigger false EN split.
+        assert!(!should_segment_as_mixed_string("你好 nǐ hǎo"));
+        let py_spans = segment_code_switched_utterance("nǐ hǎo, Hello");
+        assert_eq!(py_spans.len(), 2);
+        assert_eq!(py_spans[0].lang, PhoneticsLanguage::Zh);
+        assert_eq!(py_spans[0].text, "nǐ hǎo");
+        assert_eq!(py_spans[1].lang, PhoneticsLanguage::En);
+        assert_eq!(py_spans[1].text, "Hello");
+
+        let ja_py_spans = segment_code_switched_utterance("さくら nǐ hǎo");
+        assert_eq!(ja_py_spans.len(), 2);
+        assert_eq!(ja_py_spans[0].lang, PhoneticsLanguage::Ja);
+        assert_eq!(ja_py_spans[0].text, "さくら");
+        assert_eq!(ja_py_spans[1].lang, PhoneticsLanguage::Zh);
+        assert_eq!(ja_py_spans[1].text, "nǐ hǎo");
+    }
+
+    #[test]
+    fn test_currency_signed_numbers_and_exclamation_marks() {
+        let scenario = "今日 I paid $100 at a café, temperature -5, ＡＰＩ!";
+        assert!(should_segment_as_mixed_string(scenario));
+        let spans = segment_code_switched_utterance(scenario);
+        let joined: String = spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" | ");
+        assert!(joined.contains("$100"), "missing $100 in {spans:?}");
+        assert!(joined.contains("café"), "missing café in {spans:?}");
+        assert!(joined.contains("-5"), "missing -5 in {spans:?}");
+        assert!(joined.contains("API!"), "missing API! in {spans:?}");
+
+        // End-to-end compilation of the mixed scenario must succeed cleanly.
+        let compiled = compile_multilingual_utterance(scenario, None)
+            .expect("mixed scenario with currency/accented/signed/fullwidth/! should compile");
+        assert!(compiled.plan.duration > 0.5);
+
+        // Western currency affinity -> En even in CJK context
+        assert!(should_segment_as_mixed_string("我花了 $100"));
+        let usd = segment_code_switched_utterance("我花了 $100");
+        assert_eq!(usd.len(), 2);
+        assert_eq!(usd[0].lang, PhoneticsLanguage::Zh);
+        assert_eq!(usd[1].lang, PhoneticsLanguage::En);
+        assert_eq!(usd[1].text, "$100");
+
+        let eur_gbp = segment_code_switched_utterance("价格 €25.50 和 -£20");
+        assert!(eur_gbp.iter().any(|s| s.lang == PhoneticsLanguage::En && s.text == "€25.50"));
+        assert!(eur_gbp.iter().any(|s| s.lang == PhoneticsLanguage::En && s.text == "-£20"));
+
+        // Yen/Yuan follows surrounding context
+        let ja_yen = segment_code_switched_utterance("東京で ¥500 払った");
+        assert_eq!(ja_yen.len(), 1);
+        assert_eq!(ja_yen[0].lang, PhoneticsLanguage::Ja);
+        assert!(ja_yen[0].text.contains("¥500"));
+
+        let zh_yuan = segment_code_switched_utterance("花了 ￥500");
+        assert_eq!(zh_yuan.len(), 1);
+        assert_eq!(zh_yuan[0].lang, PhoneticsLanguage::Zh);
+        assert!(zh_yuan[0].text.contains("￥500"));
+
+        let en_yen = segment_code_switched_utterance("I paid ¥500 in Tokyo");
+        assert_eq!(en_yen.len(), 1);
+        assert_eq!(en_yen[0].lang, PhoneticsLanguage::En);
+        assert!(en_yen[0].text.contains("¥500"));
+
+        // Unicode minus sign U+2212 and negative percentages
+        let minus_zh = segment_code_switched_utterance("今天温度 −5度, 下降 -10% Hello");
+        assert_eq!(minus_zh[0].lang, PhoneticsLanguage::Zh);
+        assert_eq!(minus_zh[0].text, "今天温度−5度");
+        assert_eq!(minus_zh[1].lang, PhoneticsLanguage::Zh);
+        assert_eq!(minus_zh[1].text, "下降负百分之10");
+        assert_eq!(minus_zh[2].lang, PhoneticsLanguage::En);
+        assert_eq!(minus_zh[2].text, "Hello");
+
+        // Preserve exclamation marks alongside question marks
+        let exclam_zh = segment_code_switched_utterance("Hello 世界！");
+        assert_eq!(exclam_zh[0].lang, PhoneticsLanguage::En);
+        assert_eq!(exclam_zh[0].text, "Hello");
+        assert_eq!(exclam_zh[1].lang, PhoneticsLanguage::Zh);
+        assert_eq!(exclam_zh[1].text, "世界！");
+
+        let exclam_en = segment_code_switched_utterance("你好 world!");
+        assert_eq!(exclam_en[0].lang, PhoneticsLanguage::Zh);
+        assert_eq!(exclam_en[1].lang, PhoneticsLanguage::En);
+        assert_eq!(exclam_en[1].text, "world!");
+
+        let q_and_exclam = segment_code_switched_utterance("你好 really?!");
+        assert_eq!(q_and_exclam[1].lang, PhoneticsLanguage::En);
+        assert_eq!(q_and_exclam[1].text, "really?!");
+    }
+
+    #[test]
+    fn test_compile_multilingual_utterance_auto_detects_when_none_or_mix() {
+        let cases: &[(&str, PhoneticsLanguage)] = &[
+            ("Hello world", PhoneticsLanguage::En),
+            ("さくら", PhoneticsLanguage::Ja),
+            ("你好世界", PhoneticsLanguage::Zh),
+            ("/kʷɔːŋ˧˥/", PhoneticsLanguage::Ipa),
+        ];
+
+        for &(text, expected) in cases {
+            let res_none = compile_multilingual_utterance(text, None)
+                .unwrap_or_else(|e| panic!("compile({text:?}, None) failed: {e}"));
+            assert_eq!(res_none.meta.lang, expected, "None override for {text:?}");
+
+            for lang_opt in ["", "auto", "mix", "mixed"] {
+                let ov = MultilingualCompileOverrides {
+                    lang: Some(lang_opt.to_string()),
+                    ..Default::default()
+                };
+                let res = compile_multilingual_utterance(text, Some(&ov))
+                    .unwrap_or_else(|e| panic!("compile({text:?}, {lang_opt:?}) failed: {e}"));
+                assert_eq!(
+                    res.meta.lang, expected,
+                    "lang={lang_opt:?} override for {text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_strictly_japanese_kanji_dominance() {
+        let spans = segment_code_switched_utterance("東京駅 新幹線 Hello");
+        assert_eq!(spans.len(), 2, "expected [Ja, En], got {spans:?}");
+        assert_eq!(spans[0].lang, PhoneticsLanguage::Ja);
+        assert!(spans[0].text.contains("東京駅"));
+        assert!(spans[0].text.contains("新幹線"));
+        assert_eq!(spans[1].lang, PhoneticsLanguage::En);
+        assert_eq!(spans[1].text, "Hello");
+
+        // Across clauses as well
+        let multi_clause = segment_code_switched_utterance("東京駅, 新幹線, Hello");
+        assert_eq!(multi_clause.len(), 3);
+        assert_eq!(multi_clause[0].lang, PhoneticsLanguage::Ja);
+        assert_eq!(multi_clause[0].text, "東京駅");
+        assert_eq!(multi_clause[1].lang, PhoneticsLanguage::Ja);
+        assert_eq!(multi_clause[1].text, "新幹線");
+        assert_eq!(multi_clause[2].lang, PhoneticsLanguage::En);
+        assert_eq!(multi_clause[2].text, "Hello");
+
+        // Existing Mandarin-Japanese disambiguation must remain intact
+        let zh_ja = segment_code_switched_utterance("今天去東京タワー");
+        assert_eq!(zh_ja.len(), 2);
+        assert_eq!(zh_ja[0].lang, PhoneticsLanguage::Zh);
+        assert_eq!(zh_ja[0].text, "今天去");
+        assert_eq!(zh_ja[1].lang, PhoneticsLanguage::Ja);
+        assert_eq!(zh_ja[1].text, "東京タワー");
+    }
 }
