@@ -580,14 +580,7 @@ fn render_textgrid(
     } else {
         0.0
     };
-    let mut max_obs = {
-        let end = xmin + safe_duration;
-        if end.is_finite() {
-            xmin.max(end)
-        } else {
-            xmin
-        }
-    };
+    let mut max_obs = xmin.max(safe_duration);
     for u in units {
         if u.end.is_finite() && u.end > max_obs {
             max_obs = u.end;
@@ -695,16 +688,8 @@ fn render_textgrid(
 }
 
 fn render_tsv(units: &[RawInterval], phones: &[GroundTruthPhone], options: &TsvExportOptions) -> String {
-    let use_units = options.tier.as_deref().is_some_and(|t| {
-        matches!(
-            t.trim().to_ascii_lowercase().as_str(),
-            "units" | "syllables" | "notes" | "moras" | "words"
-        )
-    });
     let include_empty = options.include_empty.unwrap_or(false);
-    let raw: Vec<RawInterval> = if use_units {
-        units.to_vec()
-    } else if !phones.is_empty() {
+    let phones_to_raw = |phones: &[GroundTruthPhone]| -> Vec<RawInterval> {
         phones
             .iter()
             .map(|p| RawInterval {
@@ -713,15 +698,30 @@ fn render_tsv(units: &[RawInterval], phones: &[GroundTruthPhone], options: &TsvE
                 text: p.text.clone(),
             })
             .collect()
-    } else {
-        units.to_vec()
+    };
+    let raw: Vec<RawInterval> = match options.tier.as_deref() {
+        Some(tier) => match tier.trim().to_ascii_lowercase().as_str() {
+            "phones" => phones_to_raw(phones),
+            "units" | "syllables" | "notes" | "moras" | "words" => units.to_vec(),
+            _ => return String::new(),
+        },
+        None => {
+            if !phones.is_empty() {
+                phones_to_raw(phones)
+            } else {
+                units.to_vec()
+            }
+        }
     };
 
     let mut extracted: Vec<RawInterval> = raw
         .into_iter()
         .filter_map(|b| {
-            let s = round_time(b.start);
-            let e = round_time(b.end);
+            if !b.start.is_finite() || !b.end.is_finite() {
+                return None;
+            }
+            let s = round_time(b.start.max(0.0));
+            let e = round_time(b.end.max(0.0));
             if e <= s + 1e-7 {
                 return None;
             }
@@ -1655,5 +1655,485 @@ mod tests {
         );
         assert_eq!(ivs.len(), 1);
         assert!(ivs[0].start.is_finite() && ivs[0].end.is_finite() && ivs[0].start < ivs[0].end);
+    }
+
+    #[test]
+    fn test_normalize_intervals_gaps_overlaps_snapping_and_filtering() {
+        // Empty input produces a single silent interval spanning [xmin, xmax]
+        let empty = normalize_intervals(&[], 0.25, 1.25);
+        assert_eq!(empty.len(), 1);
+        assert_eq!(empty[0].start, 0.25);
+        assert_eq!(empty[0].end, 1.25);
+        assert_eq!(empty[0].text, "");
+
+        // Unsorted, non-finite, zero-length, overlapping, and near-boundary intervals
+        let raw = vec![
+            RawInterval {
+                start: f64::NAN,
+                end: 0.5,
+                text: "nan".to_string(),
+            },
+            RawInterval {
+                start: 0.1,
+                end: f64::INFINITY,
+                text: "inf".to_string(),
+            },
+            RawInterval {
+                start: 0.5,
+                end: 0.5,
+                text: "zero".to_string(),
+            },
+            RawInterval {
+                start: 0.6,
+                end: 0.4,
+                text: "reversed".to_string(),
+            },
+            // Second valid interval placed before first to verify sorting; also overlaps with next
+            RawInterval {
+                start: 0.5,
+                end: 0.8,
+                text: "b".to_string(),
+            },
+            RawInterval {
+                start: 0.2,
+                end: 0.6,
+                text: "a".to_string(),
+            },
+            // Within snap_eps (1e-5) of xmax = 1.0
+            RawInterval {
+                start: 0.800005,
+                end: 0.999995,
+                text: "c".to_string(),
+            },
+        ];
+
+        let ivs = normalize_intervals(&raw, 0.0, 1.0);
+        // Expected contiguous partition:
+        // [0.0, 0.2] "" (leading gap)
+        // [0.2, 0.6] "a"
+        // [0.6, 0.8] "b" (overlap clamped to cursor = 0.6)
+        // [0.8, 1.0] "c" (start snapped to 0.8, end snapped to 1.0)
+        assert_eq!(ivs.len(), 4);
+        assert_eq!((ivs[0].start, ivs[0].end, ivs[0].text.as_str()), (0.0, 0.2, ""));
+        assert_eq!((ivs[1].start, ivs[1].end, ivs[1].text.as_str()), (0.2, 0.6, "a"));
+        assert_eq!((ivs[2].start, ivs[2].end, ivs[2].text.as_str()), (0.6, 0.8, "b"));
+        assert_eq!((ivs[3].start, ivs[3].end, ivs[3].text.as_str()), (0.8, 1.0, "c"));
+
+        // Verify contiguity invariant
+        for w in ivs.windows(2) {
+            assert_eq!(w[0].end, w[1].start);
+        }
+    }
+
+    #[test]
+    fn test_escape_praat_and_textgrid_escaping() {
+        assert_eq!(escape_praat("hello"), "hello");
+        assert_eq!(escape_praat("say \"hi\""), "say \"\"hi\"\"");
+        assert_eq!(escape_praat("a\0b\"c\0"), "ab\"\"c");
+
+        let gt = GroundTruth {
+            duration: 1.0,
+            syllables: vec![GroundTruthSyllable {
+                xmin: 0.0,
+                xmax: 1.0,
+                text: "say \"yo\"\0".to_string(),
+                pinyin: String::new(),
+                ..Default::default()
+            }],
+            phones: vec![GroundTruthPhone {
+                xmin: 0.0,
+                xmax: 1.0,
+                text: "\"a\"".to_string(),
+                role: "vowel".to_string(),
+            }],
+            events: vec![GroundTruthEvent {
+                t: 0.5,
+                kind: "mark".to_string(),
+                label: "ev\"1\"\0".to_string(),
+            }],
+            target_guide: Default::default(),
+        };
+
+        let tg = ground_truth_to_textgrid(
+            &gt,
+            TextGridExportOptions {
+                include_events_tier: Some(true),
+                syllable_tier_name: Some("tier\"1\"".to_string()),
+                ..Default::default()
+            },
+        );
+        assert!(tg.contains("name = \"tier\"\"1\"\"\""));
+        assert!(tg.contains("text = \"say \"\"yo\"\"\""));
+        assert!(tg.contains("text = \"\"\"a\"\"\""));
+        assert!(tg.contains("mark = \"ev\"\"1\"\"\""));
+        assert!(!tg.contains('\0'));
+    }
+
+    #[test]
+    fn test_render_textgrid_cropping_bounds() {
+        let gt = GroundTruth {
+            duration: 2.0,
+            syllables: vec![
+                GroundTruthSyllable {
+                    xmin: 0.0,
+                    xmax: 0.4,
+                    text: "pre".to_string(),
+                    pinyin: String::new(),
+                    ..Default::default()
+                },
+                GroundTruthSyllable {
+                    xmin: 0.4,
+                    xmax: 1.2,
+                    text: "mid".to_string(),
+                    pinyin: String::new(),
+                    ..Default::default()
+                },
+                GroundTruthSyllable {
+                    xmin: 1.2,
+                    xmax: 2.0,
+                    text: "end".to_string(),
+                    pinyin: String::new(),
+                    ..Default::default()
+                },
+            ],
+            phones: vec![
+                GroundTruthPhone {
+                    xmin: 0.0,
+                    xmax: 1.0,
+                    text: "p1".to_string(),
+                    role: "vowel".to_string(),
+                },
+                GroundTruthPhone {
+                    xmin: 1.0,
+                    xmax: 2.0,
+                    text: "p2".to_string(),
+                    role: "vowel".to_string(),
+                },
+            ],
+            events: vec![],
+            target_guide: Default::default(),
+        };
+
+        // Cropping with xmin = 0.5 and xmax = None must keep xmax = 2 (no phantom trailing silence)
+        let cropped = ground_truth_to_textgrid(
+            &gt,
+            TextGridExportOptions {
+                xmin: Some(0.5),
+                xmax: None,
+                ..Default::default()
+            },
+        );
+        assert!(cropped.contains("xmin = 0.5\nxmax = 2\n"), "got:\n{cropped}");
+        assert!(!cropped.contains("xmax = 2.5"), "must not add xmin to duration:\n{cropped}");
+        assert!(!cropped.contains("text = \"pre\""), "interval before xmin must be excluded");
+        assert!(cropped.contains("xmin = 0.5\n            xmax = 1.2\n            text = \"mid\""));
+        assert!(cropped.contains("xmin = 1.2\n            xmax = 2\n            text = \"end\""));
+        assert!(cropped.contains("xmin = 0.5\n            xmax = 1\n            text = \"p1\""));
+        assert!(cropped.contains("xmin = 1\n            xmax = 2\n            text = \"p2\""));
+
+        // Explicit xmax crops the right boundary as well
+        let both_cropped = ground_truth_to_textgrid(
+            &gt,
+            TextGridExportOptions {
+                xmin: Some(0.5),
+                xmax: Some(1.5),
+                ..Default::default()
+            },
+        );
+        assert!(both_cropped.contains("xmin = 0.5\nxmax = 1.5\n"));
+        assert!(both_cropped.contains("xmin = 1.2\n            xmax = 1.5\n            text = \"end\""));
+
+        // xmin past duration safely bumps xmax via ensure_valid_time_bounds
+        let past_end = ground_truth_to_textgrid(
+            &gt,
+            TextGridExportOptions {
+                xmin: Some(2.5),
+                xmax: None,
+                ..Default::default()
+            },
+        );
+        assert!(past_end.contains("xmin = 2.5\nxmax = 2.501\n"), "got:\n{past_end}");
+    }
+
+    #[test]
+    fn test_render_textgrid_include_events_tier_point_merging() {
+        let gt = GroundTruth {
+            duration: 1.0,
+            syllables: vec![GroundTruthSyllable {
+                xmin: 0.0,
+                xmax: 1.0,
+                text: "a".to_string(),
+                pinyin: String::new(),
+                ..Default::default()
+            }],
+            phones: vec![],
+            events: vec![
+                GroundTruthEvent {
+                    t: f64::NAN,
+                    kind: "bad".to_string(),
+                    label: "nan".to_string(),
+                },
+                GroundTruthEvent {
+                    t: f64::INFINITY,
+                    kind: "bad".to_string(),
+                    label: "inf".to_string(),
+                },
+                GroundTruthEvent {
+                    t: 0.5,
+                    kind: "k".to_string(),
+                    label: String::new(),
+                },
+                GroundTruthEvent {
+                    t: 0.5,
+                    kind: "k".to_string(),
+                    label: "burst".to_string(),
+                },
+                GroundTruthEvent {
+                    t: 0.5,
+                    kind: "k".to_string(),
+                    label: "burst".to_string(),
+                },
+                GroundTruthEvent {
+                    t: 0.5,
+                    kind: "k".to_string(),
+                    label: "release".to_string(),
+                },
+                GroundTruthEvent {
+                    t: -0.2,
+                    kind: "k".to_string(),
+                    label: "early".to_string(),
+                },
+                GroundTruthEvent {
+                    t: 0.25,
+                    kind: "k".to_string(),
+                    label: "mid".to_string(),
+                },
+            ],
+            target_guide: Default::default(),
+        };
+
+        // Omitted by default
+        let tg_default = ground_truth_to_textgrid(&gt, TextGridExportOptions::default());
+        assert!(tg_default.contains("size = 2\n"));
+        assert!(!tg_default.contains("class = \"TextTier\""));
+
+        // Enabled merges coincident points, deduplicates identical labels, and clamps bounds
+        let tg_events = ground_truth_to_textgrid(
+            &gt,
+            TextGridExportOptions {
+                include_events_tier: Some(true),
+                event_tier_name: Some("landmarks".to_string()),
+                ..Default::default()
+            },
+        );
+        assert!(tg_events.contains("size = 3\n"));
+        assert!(tg_events.contains("    item [3]:\n        class = \"TextTier\"\n        name = \"landmarks\""));
+        assert!(tg_events.contains("        points: size = 3\n"), "got:\n{tg_events}");
+        assert!(tg_events.contains("        points [1]:\n            number = 0\n            mark = \"early\""));
+        assert!(tg_events.contains("        points [2]:\n            number = 0.25\n            mark = \"mid\""));
+        assert!(tg_events.contains("        points [3]:\n            number = 0.5\n            mark = \"burst / release\""));
+        assert!(!tg_events.contains("nan"));
+        assert!(!tg_events.contains("inf"));
+    }
+
+    #[test]
+    fn test_render_tsv_control_characters_and_include_empty() {
+        let gt = GroundTruth {
+            duration: 1.5,
+            syllables: vec![],
+            phones: vec![
+                GroundTruthPhone {
+                    xmin: 0.5,
+                    xmax: 1.0,
+                    text: "a\tb\rc\nd\0".to_string(),
+                    role: "vowel".to_string(),
+                },
+                GroundTruthPhone {
+                    xmin: 0.0,
+                    xmax: 0.5,
+                    text: " \t\r\n\0 ".to_string(),
+                    role: "silence".to_string(),
+                },
+                GroundTruthPhone {
+                    xmin: 1.0,
+                    xmax: 1.5,
+                    text: String::new(),
+                    role: "silence".to_string(),
+                },
+            ],
+            events: vec![],
+            target_guide: Default::default(),
+        };
+
+        // Default (include_empty = false): empty/whitespace-only rows are omitted and control chars become spaces
+        let tsv_no_empty = ground_truth_to_tsv(&gt, TsvExportOptions::default());
+        assert_eq!(tsv_no_empty, "0.500000\t1.000000\ta b c d\n");
+
+        // include_empty = true: empty rows are preserved and sorted by (start, end)
+        let tsv_with_empty = ground_truth_to_tsv(
+            &gt,
+            TsvExportOptions {
+                tier: Some("phones".to_string()),
+                include_empty: Some(true),
+            },
+        );
+        assert_eq!(
+            tsv_with_empty,
+            "0.000000\t0.500000\t\n0.500000\t1.000000\ta b c d\n1.000000\t1.500000\t\n"
+        );
+    }
+
+    #[test]
+    fn test_render_tsv_non_finite_and_negative_timestamps() {
+        let units = vec![
+            RawInterval {
+                start: f64::NAN,
+                end: 0.5,
+                text: "nan_start".to_string(),
+            },
+            RawInterval {
+                start: 0.0,
+                end: f64::NAN,
+                text: "nan_end".to_string(),
+            },
+            RawInterval {
+                start: f64::INFINITY,
+                end: 1.0,
+                text: "inf_start".to_string(),
+            },
+            RawInterval {
+                start: 0.0,
+                end: f64::INFINITY,
+                text: "inf_end".to_string(),
+            },
+            RawInterval {
+                start: f64::NEG_INFINITY,
+                end: 0.5,
+                text: "neg_inf".to_string(),
+            },
+            RawInterval {
+                start: -0.5,
+                end: -0.1,
+                text: "both_neg".to_string(),
+            },
+            RawInterval {
+                start: -0.2,
+                end: 0.5,
+                text: "a".to_string(),
+            },
+            RawInterval {
+                start: 0.5,
+                end: 0.5 + 1e-8,
+                text: "tiny".to_string(),
+            },
+            RawInterval {
+                start: 0.8,
+                end: 0.6,
+                text: "inverted".to_string(),
+            },
+        ];
+
+        let tsv = render_tsv(
+            &units,
+            &[],
+            &TsvExportOptions {
+                tier: Some("units".to_string()),
+                include_empty: Some(false),
+            },
+        );
+        assert_eq!(tsv, "0.000000\t0.500000\ta\n");
+    }
+
+    #[test]
+    fn test_render_tsv_strict_tier_matching_and_default_fallback() {
+        let units = vec![RawInterval {
+            start: 0.0,
+            end: 0.5,
+            text: "u1".to_string(),
+        }];
+        let phones = vec![GroundTruthPhone {
+            xmin: 0.0,
+            xmax: 0.5,
+            text: "p1".to_string(),
+            role: "vowel".to_string(),
+        }];
+
+        // Explicit "phones" reads only phones, never falls back to units
+        assert_eq!(
+            render_tsv(
+                &units,
+                &phones,
+                &TsvExportOptions {
+                    tier: Some(" PHONES ".to_string()),
+                    include_empty: Some(false),
+                },
+            ),
+            "0.000000\t0.500000\tp1\n"
+        );
+        assert_eq!(
+            render_tsv(
+                &units,
+                &[],
+                &TsvExportOptions {
+                    tier: Some("phones".to_string()),
+                    include_empty: Some(false),
+                },
+            ),
+            ""
+        );
+
+        // Explicit unit aliases read only units, never fall back to phones
+        for alias in ["units", "syllables", "notes", "moras", "words", " Units "] {
+            assert_eq!(
+                render_tsv(
+                    &units,
+                    &phones,
+                    &TsvExportOptions {
+                        tier: Some(alias.to_string()),
+                        include_empty: Some(false),
+                    },
+                ),
+                "0.000000\t0.500000\tu1\n",
+                "tier={alias} should export units"
+            );
+            assert_eq!(
+                render_tsv(
+                    &[],
+                    &phones,
+                    &TsvExportOptions {
+                        tier: Some(alias.to_string()),
+                        include_empty: Some(false),
+                    },
+                ),
+                "",
+                "tier={alias} with empty units must return empty string"
+            );
+        }
+
+        // Unrecognized explicit tier names return empty string
+        for unknown in ["events", "unknown", ""] {
+            assert_eq!(
+                render_tsv(
+                    &units,
+                    &phones,
+                    &TsvExportOptions {
+                        tier: Some(unknown.to_string()),
+                        include_empty: Some(false),
+                    },
+                ),
+                "",
+                "unrecognized tier={unknown:?} must return empty string"
+            );
+        }
+
+        // tier = None keeps default behavior: phones when non-empty, else units
+        assert_eq!(
+            render_tsv(&units, &phones, &TsvExportOptions::default()),
+            "0.000000\t0.500000\tp1\n"
+        );
+        assert_eq!(
+            render_tsv(&units, &[], &TsvExportOptions::default()),
+            "0.000000\t0.500000\tu1\n"
+        );
     }
 }
