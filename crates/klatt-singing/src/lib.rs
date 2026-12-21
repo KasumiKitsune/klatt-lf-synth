@@ -22,6 +22,7 @@ pub mod midi_import;
 pub mod pitch_model;
 pub mod pitch_parser;
 pub mod presets;
+pub mod sanitize;
 pub mod types;
 
 use klatt_dsp::{adapt_voice_print_compile_overrides, synthesize_from_plan};
