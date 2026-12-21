@@ -70,6 +70,15 @@ use wasm_bindgen::JsCast;
 
 const JSON_SER: serde_wasm_bindgen::Serializer = serde_wasm_bindgen::Serializer::json_compatible();
 
+/// Maximum PCM sample count accepted across the JS/WASM boundary (~699s at 48 kHz, ~128 MiB as f32).
+const MAX_PCM_SAMPLES: usize = 32 * 1024 * 1024;
+/// Maximum number of choir/ensemble parts accepted by `singEnsemble`.
+const MAX_ENSEMBLE_PARTS: usize = 256;
+/// Required length of `VoicePrint.glottalResidual256` (matches `klatt_dsp::VOICE_PRINT_RESIDUAL_LEN`).
+const VOICE_PRINT_RESIDUAL_LEN: usize = 256;
+/// Required length of `VoicePrint.cavityFir64` (matches `klatt_dsp::VOICE_PRINT_FIR_TAPS`).
+const VOICE_PRINT_FIR_TAPS: usize = 64;
+
 #[inline]
 fn js_err(msg: impl AsRef<str>) -> JsValue {
     js_sys::Error::new(msg.as_ref()).into()
@@ -78,6 +87,76 @@ fn js_err(msg: impl AsRef<str>) -> JsValue {
 #[inline]
 fn js_range_err(msg: impl AsRef<str>) -> JsValue {
     RangeError::new(msg.as_ref()).into()
+}
+
+fn validate_sample_rate_f64(sr_num: f64, label: &str) -> Result<u32, String> {
+    let rounded = sr_num.round();
+    if !sr_num.is_finite() || sr_num <= 0.0 || rounded <= 0.0 || rounded > u32::MAX as f64 {
+        return Err(format!("Invalid {label}: {sr_num}"));
+    }
+    Ok(rounded as u32)
+}
+
+fn validate_length_f64(len_f: f64, max_len: usize, label: &str) -> Result<usize, String> {
+    if !len_f.is_finite() || len_f < 0.0 || len_f.fract() != 0.0 {
+        return Err(format!("Invalid {label} length: {len_f}"));
+    }
+    if len_f > max_len as f64 {
+        return Err(format!(
+            "{label} length {len_f} exceeds maximum supported {max_len}"
+        ));
+    }
+    Ok(len_f as usize)
+}
+
+fn validate_length_u32(len_u32: u32, max_len: usize, label: &str) -> Result<usize, String> {
+    let len = usize::try_from(len_u32)
+        .map_err(|_| format!("{label} length {len_u32} exceeds addressable range"))?;
+    if len > max_len {
+        return Err(format!(
+            "{label} length {len} exceeds maximum supported {max_len}"
+        ));
+    }
+    Ok(len)
+}
+
+fn parse_js_sample_rate(val: &JsValue, label: &str) -> Result<u32, JsValue> {
+    let Some(sr_num) = val.as_f64() else {
+        return Err(js_range_err(format!(
+            "Invalid {label}: expected a finite positive number"
+        )));
+    };
+    validate_sample_rate_f64(sr_num, label).map_err(js_range_err)
+}
+
+fn parse_optional_js_sample_rate(
+    val: &JsValue,
+    default_sr: u32,
+    label: &str,
+) -> Result<u32, JsValue> {
+    if val.is_undefined() || val.is_null() {
+        return Ok(default_sr);
+    }
+    parse_js_sample_rate(val, label)
+}
+
+fn parse_optional_finite_f64(
+    val: &JsValue,
+    default_val: f64,
+    label: &str,
+) -> Result<f64, JsValue> {
+    if val.is_undefined() {
+        return Ok(default_val);
+    }
+    let Some(num) = val.as_f64() else {
+        return Err(js_range_err(format!(
+            "Invalid {label}: expected a finite number"
+        )));
+    };
+    if !num.is_finite() {
+        return Err(js_range_err(format!("Invalid {label}: {num}")));
+    }
+    Ok(num)
 }
 
 #[inline]
@@ -122,16 +201,51 @@ fn js_value_to_f32_vec(val: &JsValue) -> Result<Vec<f32>, JsValue> {
         return Ok(Vec::new());
     }
     if val.is_instance_of::<Float32Array>() {
-        return Ok(Float32Array::from(val.clone()).to_vec());
+        let arr = val.unchecked_ref::<Float32Array>();
+        let len = validate_length_u32(arr.length(), MAX_PCM_SAMPLES, "PCM audio buffer")
+            .map_err(js_range_err)?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(len).map_err(|_| {
+            js_range_err(format!(
+                "Failed to allocate PCM audio buffer for {len} samples"
+            ))
+        })?;
+        out.resize(len, 0.0);
+        arr.copy_to(&mut out);
+        return Ok(out);
     }
     if val.is_instance_of::<Float64Array>() {
-        let f64_vec = Float64Array::from(val.clone()).to_vec();
-        return Ok(f64_vec.into_iter().map(|v| v as f32).collect());
+        let arr = val.unchecked_ref::<Float64Array>();
+        let len = validate_length_u32(arr.length(), MAX_PCM_SAMPLES, "PCM audio buffer")
+            .map_err(js_range_err)?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(len).map_err(|_| {
+            js_range_err(format!(
+                "Failed to allocate PCM audio buffer for {len} samples"
+            ))
+        })?;
+        const CHUNK: usize = 4096;
+        let mut buf = [0.0_f64; CHUNK];
+        let mut offset = 0usize;
+        while offset < len {
+            let n = (len - offset).min(CHUNK);
+            arr.subarray(offset as u32, (offset + n) as u32)
+                .copy_to(&mut buf[..n]);
+            out.extend(buf[..n].iter().map(|&v| v as f32));
+            offset += n;
+        }
+        return Ok(out);
     }
     if Array::is_array(val) {
-        let arr = Array::from(val);
-        let len = arr.length() as usize;
-        let mut out = Vec::with_capacity(len);
+        let arr = val.unchecked_ref::<Array>();
+        let len = validate_length_u32(arr.length(), MAX_PCM_SAMPLES, "PCM audio buffer")
+            .map_err(js_range_err)?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(len).map_err(|_| {
+            js_range_err(format!(
+                "Failed to allocate PCM audio buffer for {len} samples"
+            ))
+        })?;
         for i in 0..len {
             out.push(arr.get(i as u32).as_f64().unwrap_or(0.0) as f32);
         }
@@ -140,15 +254,19 @@ fn js_value_to_f32_vec(val: &JsValue) -> Result<Vec<f32>, JsValue> {
     if val.is_object() {
         let len_val = get_prop(val, "length");
         if let Some(len_f) = len_val.as_f64() {
-            if len_f.is_finite() && len_f >= 0.0 {
-                let len = len_f as usize;
-                let mut out = Vec::with_capacity(len);
-                for i in 0..len {
-                    let elem = Reflect::get_u32(val, i as u32).unwrap_or(JsValue::UNDEFINED);
-                    out.push(elem.as_f64().unwrap_or(0.0) as f32);
-                }
-                return Ok(out);
+            let len = validate_length_f64(len_f, MAX_PCM_SAMPLES, "PCM audio buffer")
+                .map_err(js_range_err)?;
+            let mut out = Vec::new();
+            out.try_reserve_exact(len).map_err(|_| {
+                js_range_err(format!(
+                    "Failed to allocate PCM audio buffer for {len} samples"
+                ))
+            })?;
+            for i in 0..len {
+                let elem = Reflect::get_u32(val, i as u32).unwrap_or(JsValue::UNDEFINED);
+                out.push(elem.as_f64().unwrap_or(0.0) as f32);
             }
+            return Ok(out);
         }
     }
     Err(js_err(
@@ -183,33 +301,67 @@ fn parse_js_voice_print_setting(val: &JsValue) -> Result<Option<VoicePrintSettin
             Ok(Some(VoicePrintSetting::Disabled(false)))
         };
     }
-    if val.is_object() {
-        let id = get_prop(val, "id")
-            .as_string()
-            .unwrap_or_else(|| "custom".to_string());
-        let sample_rate = get_prop(val, "sampleRate")
-            .as_f64()
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .map(|v| v.round() as u32)
-            .unwrap_or(24000);
-        let f0_median_hz = get_prop(val, "f0MedianHz")
-            .as_f64()
-            .filter(|v| v.is_finite())
-            .unwrap_or(220.0);
-        let glottal_residual256 = js_value_to_f32_vec(&get_prop(val, "glottalResidual256"))?;
-        let cavity_fir64 = js_value_to_f32_vec(&get_prop(val, "cavityFir64"))?;
-        let residual_mix = get_prop(val, "residualMix")
-            .as_f64()
-            .filter(|v| v.is_finite())
-            .unwrap_or(0.15);
-        let cavity_mix = get_prop(val, "cavityMix")
-            .as_f64()
-            .filter(|v| v.is_finite())
-            .unwrap_or(1.0);
-        let flutter_cents = get_prop(val, "flutterCents")
-            .as_f64()
-            .filter(|v| v.is_finite())
-            .unwrap_or(3.8);
+    if val.is_object() && !Array::is_array(val) {
+        let id_raw = get_prop(val, "id");
+        let id = if id_raw.is_undefined() {
+            "custom".to_string()
+        } else if let Some(s) = id_raw.as_string() {
+            s
+        } else {
+            return Err(js_err("Invalid voicePrint.id: expected a string"));
+        };
+        let sr_raw = get_prop(val, "sampleRate");
+        let sample_rate = if sr_raw.is_undefined() {
+            24000
+        } else {
+            parse_js_sample_rate(&sr_raw, "voicePrint.sampleRate")?
+        };
+        let f0_median_hz = parse_optional_finite_f64(
+            &get_prop(val, "f0MedianHz"),
+            220.0,
+            "voicePrint.f0MedianHz",
+        )?;
+        let res_raw = get_prop(val, "glottalResidual256");
+        if res_raw.is_undefined() || res_raw.is_null() {
+            return Err(js_range_err(format!(
+                "Invalid voicePrint.glottalResidual256: expected Float32Array or ArrayLike<number> of length {VOICE_PRINT_RESIDUAL_LEN}"
+            )));
+        }
+        let glottal_residual256 = js_value_to_f32_vec(&res_raw)?;
+        if glottal_residual256.len() != VOICE_PRINT_RESIDUAL_LEN {
+            return Err(js_range_err(format!(
+                "Invalid voicePrint.glottalResidual256 length: expected {VOICE_PRINT_RESIDUAL_LEN}, got {}",
+                glottal_residual256.len()
+            )));
+        }
+        let fir_raw = get_prop(val, "cavityFir64");
+        if fir_raw.is_undefined() || fir_raw.is_null() {
+            return Err(js_range_err(format!(
+                "Invalid voicePrint.cavityFir64: expected Float32Array or ArrayLike<number> of length {VOICE_PRINT_FIR_TAPS}"
+            )));
+        }
+        let cavity_fir64 = js_value_to_f32_vec(&fir_raw)?;
+        if cavity_fir64.len() != VOICE_PRINT_FIR_TAPS {
+            return Err(js_range_err(format!(
+                "Invalid voicePrint.cavityFir64 length: expected {VOICE_PRINT_FIR_TAPS}, got {}",
+                cavity_fir64.len()
+            )));
+        }
+        let residual_mix = parse_optional_finite_f64(
+            &get_prop(val, "residualMix"),
+            0.15,
+            "voicePrint.residualMix",
+        )?;
+        let cavity_mix = parse_optional_finite_f64(
+            &get_prop(val, "cavityMix"),
+            1.0,
+            "voicePrint.cavityMix",
+        )?;
+        let flutter_cents = parse_optional_finite_f64(
+            &get_prop(val, "flutterCents"),
+            3.8,
+            "voicePrint.flutterCents",
+        )?;
         return Ok(Some(VoicePrintSetting::Custom(VoicePrint {
             id,
             sample_rate,
@@ -230,11 +382,8 @@ fn parse_js_voice_slice(val: &JsValue) -> Result<Option<VoiceSliceInput>, JsValu
     }
     if val.is_object() {
         let pcm = js_value_to_f32_vec(&get_prop(val, "pcm"))?;
-        let sample_rate = get_prop(val, "sampleRate")
-            .as_f64()
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .map(|v| v.round() as u32)
-            .unwrap_or(24000);
+        let sr_raw = get_prop(val, "sampleRate");
+        let sample_rate = parse_optional_js_sample_rate(&sr_raw, 24000, "voiceSlice.sampleRate")?;
         return Ok(Some(VoiceSliceInput { pcm, sample_rate }));
     }
     Err(js_err("Invalid voiceSlice option: expected { pcm, sampleRate }"))
@@ -623,6 +772,9 @@ pub fn synthesize_ipa_to_wav(input: JsValue, options: JsValue) -> Result<JsValue
 /// Synthesize mono floating-point waveform directly from a pre-compiled `SynthesisPlan`.
 #[wasm_bindgen(js_name = synthesizeFromPlan)]
 pub fn synthesize_from_plan(plan: JsValue, options: JsValue) -> Result<JsValue, JsValue> {
+    if plan.is_undefined() || plan.is_null() || !plan.is_object() || Array::is_array(&plan) {
+        return Err(js_err("Expected plan to be a SynthesisPlan object"));
+    }
     let (mut plan_struct, plan_vp, plan_vs) = parse_options_with_vp::<SynthesisPlan>(plan)?;
     plan_struct.voice_print = plan_vp;
     plan_struct.voice_slice = plan_vs;
@@ -1001,9 +1153,15 @@ pub fn sing_ensemble(parts: JsValue, options: JsValue) -> Result<JsValue, JsValu
     if !Array::is_array(&parts) {
         return Err(js_err("Expected parts to be an array of ChoirPart objects"));
     }
-    let arr = Array::from(&parts);
-    let len = arr.length() as usize;
-    let mut parsed_parts: Vec<ChoirPart> = Vec::with_capacity(len);
+    let arr = parts.unchecked_ref::<Array>();
+    let len = validate_length_u32(arr.length(), MAX_ENSEMBLE_PARTS, "Ensemble parts")
+        .map_err(js_range_err)?;
+    let mut parsed_parts: Vec<ChoirPart> = Vec::new();
+    parsed_parts.try_reserve_exact(len).map_err(|_| {
+        js_range_err(format!(
+            "Failed to allocate ensemble parts buffer for {len} entries"
+        ))
+    })?;
     for i in 0..len {
         let raw_part = arr.get(i as u32);
         if !raw_part.is_object() || raw_part.is_null() {
@@ -1118,12 +1276,8 @@ pub fn extract_voice_print(
     let pcm_vec = js_value_to_f32_vec(&pcm)?;
 
     let (sample_rate, opts): (u32, Option<ExtractVoicePrintOptions>) =
-        if let Some(sr_num) = sample_rate_or_options.as_f64() {
-            let sr = if sr_num.is_finite() && sr_num > 0.0 {
-                sr_num.round() as u32
-            } else {
-                24000
-            };
+        if sample_rate_or_options.as_f64().is_some() {
+            let sr = parse_js_sample_rate(&sample_rate_or_options, "sampleRate")?;
             let parsed_opts = if maybe_options.is_undefined() || maybe_options.is_null() {
                 None
             } else {
@@ -1133,13 +1287,17 @@ pub fn extract_voice_print(
         } else if sample_rate_or_options.is_object() && !sample_rate_or_options.is_null() {
             let parsed_opts: ExtractVoicePrintOptions = from_js(sample_rate_or_options)?;
             (24000, Some(parsed_opts))
-        } else {
+        } else if sample_rate_or_options.is_undefined() || sample_rate_or_options.is_null() {
             let parsed_opts = if maybe_options.is_undefined() || maybe_options.is_null() {
                 None
             } else {
                 Some(from_js::<ExtractVoicePrintOptions>(maybe_options)?)
             };
             (24000, parsed_opts)
+        } else {
+            return Err(js_range_err(
+                "Invalid sampleRate: expected a finite positive number or ExtractVoicePrintOptions object",
+            ));
         };
 
     let vp = core_extract_voice_print(&pcm_vec, sample_rate, opts.as_ref());
@@ -1184,22 +1342,31 @@ pub fn encode_wav(
     let pcm_vec = js_value_to_f32_vec(&pcm)?;
 
     let mut wav_opts = WavEncodeOptions::default();
-    if let Some(sr_num) = options_or_sample_rate.as_f64() {
-        if !sr_num.is_finite() || sr_num <= 0.0 || sr_num.round() <= 0.0 {
-            return Err(js_range_err(format!("Invalid WAV sampleRate: {sr_num}")));
-        }
+    if options_or_sample_rate.as_f64().is_some() {
+        let sr = parse_js_sample_rate(&options_or_sample_rate, "WAV sampleRate")?;
         if !maybe_options.is_undefined() && !maybe_options.is_null() {
             wav_opts = from_js(maybe_options)?;
         }
-        wav_opts.sample_rate = Some(sr_num.round() as u32);
+        wav_opts.sample_rate = Some(sr);
     } else if !options_or_sample_rate.is_undefined() && !options_or_sample_rate.is_null() {
-        let sr_raw = get_prop(&options_or_sample_rate, "sampleRate");
-        if let Some(sr_f) = sr_raw.as_f64() {
-            if !sr_f.is_finite() || sr_f <= 0.0 || sr_f.round() <= 0.0 {
-                return Err(js_range_err(format!("Invalid WAV sampleRate: {sr_f}")));
-            }
+        if !options_or_sample_rate.is_object() || Array::is_array(&options_or_sample_rate) {
+            return Err(js_range_err(
+                "Invalid WAV sampleRate: expected a finite positive number or WavEncodeOptions object",
+            ));
         }
-        wav_opts = from_js(options_or_sample_rate)?;
+        let sr_raw = get_prop(&options_or_sample_rate, "sampleRate");
+        if sr_raw.is_undefined() || sr_raw.is_null() {
+            wav_opts = from_js(options_or_sample_rate)?;
+        } else {
+            let sr = parse_js_sample_rate(&sr_raw, "WAV sampleRate")?;
+            let shallow = Object::assign(
+                &Object::new(),
+                options_or_sample_rate.unchecked_ref::<Object>(),
+            );
+            let _ = Reflect::delete_property(&shallow, &JsValue::from_str("sampleRate"));
+            wav_opts = from_js(shallow.into())?;
+            wav_opts.sample_rate = Some(sr);
+        }
     }
 
     let wav_bytes = core_encode_wav(&pcm_vec, wav_opts).map_err(js_range_err)?;
@@ -1399,15 +1566,12 @@ pub fn ground_truth_to_tsv(gt: JsValue, options: JsValue) -> Result<String, JsVa
 pub fn encode_wav_stereo(
     left: JsValue,
     right: JsValue,
-    sample_rate: Option<u32>,
+    sample_rate: JsValue,
     dither: Option<bool>,
 ) -> Result<Uint8Array, JsValue> {
     let l_vec = js_value_to_f32_vec(&left)?;
     let r_vec = js_value_to_f32_vec(&right)?;
-    let sr = sample_rate.unwrap_or(24000);
-    if sr == 0 {
-        return Err(js_range_err("Invalid WAV sampleRate: 0"));
-    }
+    let sr = parse_optional_js_sample_rate(&sample_rate, 24000, "WAV sampleRate")?;
     let wav_bytes = core_encode_wav_stereo(&l_vec, &r_vec, sr, dither.unwrap_or(false));
     Ok(Uint8Array::from(wav_bytes.as_slice()))
 }
@@ -1446,4 +1610,58 @@ pub fn decode_wav(wav_bytes: &Uint8Array) -> Result<JsValue, JsValue> {
     set_prop(&obj, "pcm", &pcm_arr.into());
     set_prop(&obj, "sampleRate", &JsValue::from_f64(sr as f64));
     Ok(obj.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_sample_rate_accepts_valid_and_rejects_invalid() {
+        assert_eq!(validate_sample_rate_f64(24000.0, "sampleRate"), Ok(24000));
+        assert_eq!(validate_sample_rate_f64(44100.4, "sampleRate"), Ok(44100));
+        assert_eq!(
+            validate_sample_rate_f64(u32::MAX as f64, "sampleRate"),
+            Ok(u32::MAX)
+        );
+
+        assert!(validate_sample_rate_f64(0.0, "sampleRate").is_err());
+        assert!(validate_sample_rate_f64(-1.0, "sampleRate").is_err());
+        assert!(validate_sample_rate_f64(-24000.0, "sampleRate").is_err());
+        assert!(validate_sample_rate_f64(0.4, "sampleRate").is_err());
+        assert!(validate_sample_rate_f64(f64::NAN, "sampleRate").is_err());
+        assert!(validate_sample_rate_f64(f64::INFINITY, "sampleRate").is_err());
+        assert!(validate_sample_rate_f64(f64::NEG_INFINITY, "sampleRate").is_err());
+        assert!(validate_sample_rate_f64((u32::MAX as f64) + 1.0, "sampleRate").is_err());
+        assert!(validate_sample_rate_f64(5e9, "sampleRate").is_err());
+    }
+
+    #[test]
+    fn validate_length_enforces_integer_and_bounds() {
+        assert_eq!(validate_length_f64(0.0, MAX_PCM_SAMPLES, "PCM"), Ok(0));
+        assert_eq!(
+            validate_length_f64(MAX_PCM_SAMPLES as f64, MAX_PCM_SAMPLES, "PCM"),
+            Ok(MAX_PCM_SAMPLES)
+        );
+        // 600s at 48 kHz must fit within MAX_PCM_SAMPLES
+        assert_eq!(
+            validate_length_f64((600 * 48_000) as f64, MAX_PCM_SAMPLES, "PCM"),
+            Ok(600 * 48_000)
+        );
+
+        assert!(validate_length_f64(-1.0, MAX_PCM_SAMPLES, "PCM").is_err());
+        assert!(validate_length_f64(1.5, MAX_PCM_SAMPLES, "PCM").is_err());
+        assert!(validate_length_f64(f64::NAN, MAX_PCM_SAMPLES, "PCM").is_err());
+        assert!(validate_length_f64(f64::INFINITY, MAX_PCM_SAMPLES, "PCM").is_err());
+        assert!(validate_length_f64((MAX_PCM_SAMPLES + 1) as f64, MAX_PCM_SAMPLES, "PCM").is_err());
+        assert!(validate_length_f64(1e9, MAX_PCM_SAMPLES, "PCM").is_err());
+
+        assert_eq!(validate_length_u32(0, MAX_ENSEMBLE_PARTS, "parts"), Ok(0));
+        assert_eq!(
+            validate_length_u32(MAX_ENSEMBLE_PARTS as u32, MAX_ENSEMBLE_PARTS, "parts"),
+            Ok(MAX_ENSEMBLE_PARTS)
+        );
+        assert!(validate_length_u32((MAX_ENSEMBLE_PARTS + 1) as u32, MAX_ENSEMBLE_PARTS, "parts").is_err());
+        assert!(validate_length_u32(u32::MAX, MAX_PCM_SAMPLES, "PCM").is_err());
+    }
 }

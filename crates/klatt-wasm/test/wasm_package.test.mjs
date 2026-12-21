@@ -30,6 +30,7 @@ import {
   decodeWav,
   detectLanguage,
   encodeWav,
+  encodeWavStereo,
   extractVoicePrint,
   getPresets,
   getSingingPresets,
@@ -45,10 +46,12 @@ import {
   loadJapaneseDictBytes,
   parseSingingDsl,
   sing,
+  singEnsemble,
   singToWav,
   speak,
   speakToWav,
   synthesize,
+  synthesizeFromPlan,
   synthesizeIpa,
   synthesizeIpaToWav,
   synthesizeToWav,
@@ -675,4 +678,139 @@ test('/browser-wasm external-WASM WebAudio runtime & async schedulers without to
   );
   assert.ok(adtRes.pcmLeft instanceof Float32Array);
   assert.ok(adtRes.pcmRight instanceof Float32Array);
+});
+
+test('WASM FFI hardening: allocation bounds prevent traps and keep module reusable', () => {
+  const sparsePcm = [];
+  sparsePcm.length = 1_000_000_000;
+
+  const hugeArrayLike = { length: 1_000_000_000 };
+  const fractionalArrayLike = { length: 1.5 };
+  const negativeArrayLike = { length: -1 };
+  const infiniteArrayLike = { length: Infinity };
+
+  const smallPcm = new Float32Array([0.0, 0.25, -0.25, 0.0]);
+
+  // encodeWav rejects sparse arrays and huge/invalid array-like objects
+  for (const badBuf of [
+    sparsePcm,
+    hugeArrayLike,
+    fractionalArrayLike,
+    negativeArrayLike,
+    infiniteArrayLike,
+  ]) {
+    assert.throws(() => encodeWav(badBuf, 24000), RangeError);
+  }
+
+  // encodeWavStereo rejects sparse arrays and huge/invalid array-like objects on either channel
+  for (const badBuf of [sparsePcm, hugeArrayLike, fractionalArrayLike, negativeArrayLike]) {
+    assert.throws(() => encodeWavStereo(badBuf, smallPcm, 24000), RangeError);
+    assert.throws(() => encodeWavStereo(smallPcm, badBuf, 24000), RangeError);
+  }
+
+  // extractVoicePrint rejects sparse arrays and huge/invalid array-like objects
+  for (const badBuf of [sparsePcm, hugeArrayLike, fractionalArrayLike, negativeArrayLike]) {
+    assert.throws(() => extractVoicePrint(badBuf, 24000), RangeError);
+  }
+
+  // singEnsemble rejects sparse/oversized parts arrays
+  const sparseParts = [];
+  sparseParts.length = 1_000_000_000;
+  assert.throws(() => singEnsemble(sparseParts), RangeError);
+
+  const oversizedParts = [];
+  oversizedParts.length = 1000;
+  assert.throws(() => singEnsemble(oversizedParts), RangeError);
+
+  // Float64Array and normal arrays still convert cleanly
+  const f64Wav = encodeWav(new Float64Array([0.0, 0.1, -0.1, 0.0]), 24000);
+  assertValidWavHeader(f64Wav, 24000, 16);
+  const stereoWav = encodeWavStereo(smallPcm, smallPcm, null);
+  assertValidWavHeader(stereoWav, 24000, 16);
+
+  // Module must NOT be trapped/poisoned after adversarial calls
+  const recovery = speak('Hello world', { voice: 'female', sampleRate: 24000 });
+  assert.ok(recovery.pcm instanceof Float32Array);
+  assert.ok(computeRms(recovery.pcm) > 0.02);
+});
+
+test('WASM FFI hardening: sampleRate validation, synthesizeFromPlan guards & VoicePrint validation', () => {
+  const pcm = new Float32Array([0.0, 0.1, -0.1, 0.0]);
+  const invalidSampleRates = [-1, -24000, 0, 0.4, NaN, Infinity, -Infinity, 0x1_0000_0000, 5e9, '24000'];
+
+  for (const sr of invalidSampleRates) {
+    assert.throws(() => encodeWav(pcm, sr), RangeError, `encodeWav(pcm, ${String(sr)}) must throw RangeError`);
+    assert.throws(
+      () => encodeWav(pcm, { sampleRate: sr }),
+      RangeError,
+      `encodeWav(pcm, { sampleRate: ${String(sr)} }) must throw RangeError`
+    );
+    assert.throws(
+      () => encodeWavStereo(pcm, pcm, sr),
+      RangeError,
+      `encodeWavStereo(pcm, pcm, ${String(sr)}) must throw RangeError`
+    );
+    assert.throws(
+      () => extractVoicePrint(pcm, sr),
+      RangeError,
+      `extractVoicePrint(pcm, ${String(sr)}) must throw RangeError`
+    );
+  }
+
+  // synthesizeFromPlan rejects null, undefined, primitives, and arrays
+  for (const badPlan of [null, undefined, 42, 'plan', []]) {
+    assert.throws(
+      () => synthesizeFromPlan(badPlan),
+      /SynthesisPlan/i,
+      `synthesizeFromPlan(${String(badPlan)}) must throw`
+    );
+  }
+
+  // Valid compiled plan still synthesizes cleanly with optional options omitted
+  const compiled = compileMultilingualUtterance('Hello', { lang: 'en', voice: 'female' });
+  const fromPlan = synthesizeFromPlan(compiled.plan);
+  assert.ok(fromPlan.pcm instanceof Float32Array);
+  assert.ok(computeRms(fromPlan.pcm) > 0.02);
+
+  // VoicePrint validation: reject empty, missing, wrong-length, invalid sampleRate, and non-finite fields
+  const validVp = getStudioVoicePrint('female');
+  const malformedVoicePrints = [
+    {},
+    { glottalResidual256: new Float32Array(256) },
+    { cavityFir64: new Float32Array(64) },
+    { glottalResidual256: new Float32Array(128), cavityFir64: new Float32Array(64) },
+    { glottalResidual256: new Float32Array(256), cavityFir64: new Float32Array(32) },
+    { ...validVp, sampleRate: -1 },
+    { ...validVp, sampleRate: 0 },
+    { ...validVp, sampleRate: NaN },
+    { ...validVp, sampleRate: Infinity },
+    { ...validVp, sampleRate: 5e9 },
+    { ...validVp, sampleRate: null },
+    { ...validVp, f0MedianHz: NaN },
+    { ...validVp, f0MedianHz: Infinity },
+    { ...validVp, residualMix: NaN },
+    { ...validVp, cavityMix: -Infinity },
+    { ...validVp, flutterCents: NaN },
+    [],
+  ];
+
+  for (const badVp of malformedVoicePrints) {
+    assert.throws(
+      () => speak('Hello', { lang: 'en', voicePrint: badVp, sampleRate: 24000 }),
+      /voicePrint/i
+    );
+  }
+
+  // Preserve voicePrint: null, undefined, true, false semantics
+  for (const vpSetting of [null, undefined, true, false]) {
+    const res = speak('Hello', { lang: 'en', voicePrint: vpSetting, sampleRate: 24000 });
+    assert.ok(res.pcm instanceof Float32Array);
+    assert.ok(computeRms(res.pcm) > 0.02);
+  }
+
+  // voiceSlice rejects invalid sampleRate
+  assert.throws(
+    () => speak('Hello', { lang: 'en', voiceSlice: { pcm, sampleRate: 5e9 }, sampleRate: 24000 }),
+    RangeError
+  );
 });
