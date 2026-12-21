@@ -1,5 +1,5 @@
 /**
- * klatt-lf-synth v0.8.0 — Complete TypeScript Declarations for the Single-File Synchronous WASM Package
+ * klatt-lf-synth v0.7.3 — Complete TypeScript Declarations for the Single-File Synchronous WASM Package
  */
 
 export * from './types.js';

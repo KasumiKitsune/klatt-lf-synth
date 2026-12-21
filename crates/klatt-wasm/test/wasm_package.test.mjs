@@ -88,7 +88,7 @@ function assertValidWavHeader(wav, expectedSampleRate, expectedBitDepth = 16) {
 }
 
 test('synchronous zero-await metadata, voices, presets & phonetic utilities', () => {
-  assert.equal(version(), '0.8.0');
+  assert.equal(version(), '0.7.3');
   assert.equal(MAX_SPEECH_DURATION_SEC, 600.0);
   assert.equal(MAX_SING_DURATION_SEC, 600.0);
   assert.equal(MAX_SYNTH_DURATION_SEC, 25.0);
@@ -330,7 +330,7 @@ test('/browser async synthesis, WebAudio playback runtime & v0.5.x subpath expor
   const browserMod = await import('../dist/browser.js');
 
   // Re-exported core helpers
-  assert.equal(browserMod.version(), '0.8.0');
+  assert.equal(browserMod.version(), '0.7.3');
   assert.equal(typeof browserMod.synthesize, 'function');
   assert.equal(typeof browserMod.sing, 'function');
 
@@ -520,7 +520,7 @@ test('/browser async synthesis, WebAudio playback runtime & v0.5.x subpath expor
   ]) {
     assert.ok(pkgJson.exports[subpath], `Missing exports entry for ${subpath}`);
   }
-  assert.equal(pkgJson.version, '0.8.0');
+  assert.equal(pkgJson.version, '0.7.3');
   assert.equal(pkgJson.exports['./wasm'].default, './dist/wasm.js');
   assert.equal(pkgJson.exports['./wasm'].types, './dist/wasm.d.ts');
   assert.equal(pkgJson.exports['./browser'].default, './dist/browser.js');
@@ -602,7 +602,7 @@ test('/wasm external .wasm entry point: zero Base64, explicit init()/initSync() 
   await wasmMod.init(wasmBytes);
   assert.equal(wasmMod.isInitialized(), true);
   assert.equal(wasmMod.version(), version());
-  assert.equal(wasmMod.version(), '0.8.0');
+  assert.equal(wasmMod.version(), '0.7.3');
   assert.equal(wasmMod.isJpreprocessEnabled(), false);
   assert.equal(wasmMod.hasJapaneseDict(), false);
 
@@ -625,7 +625,7 @@ test('/wasm external .wasm entry point: zero Base64, explicit init()/initSync() 
   assert.equal(freshWasmMod.isInitialized(), false);
   freshWasmMod.initSync({ module: wasmBytes });
   assert.equal(freshWasmMod.isInitialized(), true);
-  assert.equal(freshWasmMod.version(), '0.8.0');
+  assert.equal(freshWasmMod.version(), '0.7.3');
 });
 
 test('/browser-wasm external-WASM WebAudio runtime & async schedulers without touching dist/index.js', async () => {
@@ -661,7 +661,7 @@ test('/browser-wasm external-WASM WebAudio runtime & async schedulers without to
   }
   assert.equal(browserWasmMod.isInitialized(), true);
   assert.equal(browserWasmMod.default, browserWasmMod.init);
-  assert.equal(browserWasmMod.version(), '0.8.0');
+  assert.equal(browserWasmMod.version(), '0.7.3');
 
   // Verify WebAudio exports exist & basic state controls work
   assert.equal(typeof browserWasmMod.playPcm, 'function');
@@ -1253,14 +1253,14 @@ test('dist/index.js releases WASM_B64 after ensureInit() / init() succeeds and r
 
     syncMod.ensureInit();
     assert.equal(syncMod.__getWasmB64ForTest(), '', 'WASM_B64 must be cleared after ensureInit() succeeds');
-    assert.equal(syncMod.version(), '0.8.0');
+    assert.equal(syncMod.version(), '0.7.3');
 
     // 2) Async init() (__wbg_init): clears WASM_B64 after instantiation succeeds
     const asyncMod = await import(`${pathToFileURL(instrumentedPath).href}?case=async`);
     assert.ok(asyncMod.__getWasmB64ForTest().length > 1000);
     await asyncMod.init();
     assert.equal(asyncMod.__getWasmB64ForTest(), '', 'WASM_B64 must be cleared after init() succeeds');
-    assert.equal(asyncMod.version(), '0.8.0');
+    assert.equal(asyncMod.version(), '0.7.3');
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
