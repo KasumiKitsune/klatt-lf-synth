@@ -136,14 +136,27 @@ pub fn apply_lookahead_limiter(
     }
     let sr_f = sr as f64;
     let ceil_lim = 10.0_f64.powf(-0.5 / 20.0);
+    let hard_ceil = 10.0_f64.powf(-0.35 / 20.0);
     let win = ((0.005 * sr_f).round() as usize).max(3);
     let half = win >> 1;
 
     let mut raw_need = vec![1.0_f64; n];
     let mut exceeds = false;
     for i in 0..n {
-        let need = sig[i].abs() / ceil_lim;
-        if need > 1.0 {
+        let mut s = sig[i];
+        if !s.is_finite() {
+            s = if s.is_nan() {
+                0.0
+            } else {
+                s.signum() * hard_ceil
+            };
+            sig[i] = s;
+        }
+        let need = s.abs() / ceil_lim;
+        if !need.is_finite() {
+            raw_need[i] = 1e12;
+            exceeds = true;
+        } else if need > 1.0 {
             raw_need[i] = need;
             exceeds = true;
         }
@@ -187,15 +200,13 @@ pub fn apply_lookahead_limiter(
     }
 
     let smooth_need = gaussian_smooth_3_pass(&peak_need, 0.0016 * sr_f, scratch_a, scratch_b);
-    let hard_ceil = 10.0_f64.powf(-0.35 / 20.0);
     for i in 0..n {
-        let g = if smooth_need[i] > 1.0 {
-            smooth_need[i]
-        } else {
-            1.0
-        };
+        let sn = smooth_need[i];
+        let g = if sn.is_finite() && sn > 1.0 { sn } else { 1.0 };
         let mut v = sig[i] / g;
-        if v > hard_ceil {
+        if !v.is_finite() {
+            v = 0.0;
+        } else if v > hard_ceil {
             v = hard_ceil;
         } else if v < -hard_ceil {
             v = -hard_ceil;
@@ -314,14 +325,18 @@ pub fn build_closure_mask(stop_closures: &[StopClosureInterval], n: usize, sr: u
         }
         let i1 = i1_signed as usize;
         for i in i0..=i1 {
-            let m = if i - i0 < fade_in_n {
+            let fade_in = if i - i0 < fade_in_n {
                 0.5 - 0.5 * ((std::f64::consts::PI * ((i - i0) as f64)) / (fade_in_n as f64)).cos()
-            } else if i1 - i < fade_out_n {
+            } else {
+                1.0
+            };
+            let fade_out = if i1 - i < fade_out_n {
                 0.5 - 0.5
                     * ((std::f64::consts::PI * ((i1 - i) as f64)) / (fade_out_n as f64)).cos()
             } else {
                 1.0
             };
+            let m = fade_in.min(fade_out);
             if m > mask[i] {
                 mask[i] = m;
             }
@@ -363,14 +378,18 @@ pub fn build_closure_atten_db(
         }
         let i1 = i1_signed as usize;
         for i in i0..=i1 {
-            let m = if i - i0 < fade_in_n {
+            let fade_in = if i - i0 < fade_in_n {
                 0.5 - 0.5 * ((std::f64::consts::PI * ((i - i0) as f64)) / (fade_in_n as f64)).cos()
-            } else if i1 - i < fade_out_n {
+            } else {
+                1.0
+            };
+            let fade_out = if i1 - i < fade_out_n {
                 0.5 - 0.5
                     * ((std::f64::consts::PI * ((i1 - i) as f64)) / (fade_out_n as f64)).cos()
             } else {
                 1.0
             };
+            let m = fade_in.min(fade_out);
             let db = target_db * m;
             if db < atten[i] {
                 atten[i] = db;
@@ -633,8 +652,14 @@ pub fn run_mastering_chain(params: MasteringChainParams<'_>, profile: Option<&Vo
     // lookahead limiter does not duck adjacent vowels around a 1 ms rarefaction impulse.
     for c in consonants {
         if c.transient_mode.as_deref() == Some("click") {
+            if !c.start.is_finite() || !c.end.is_finite() {
+                continue;
+            }
             let c0 = (((c.start - 0.002).max(0.0) * sr_f).floor() as usize).min(n);
-            let c1 = (((c.end + 0.010) * sr_f).ceil() as usize).min(n);
+            let c1 = (((c.end + 0.010).max(0.0) * sr_f).ceil() as usize).min(n);
+            if c0 >= c1 {
+                continue;
+            }
             let knee = 0.90_f64;
             let headroom = 0.044_f64; // caps smoothly below -0.5 dBFS ceiling (0.944)
             for slot in &mut voiced_body[c0..c1] {
