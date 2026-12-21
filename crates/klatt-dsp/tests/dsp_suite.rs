@@ -1820,3 +1820,236 @@ fn test_zero_sweep_nasal_pole_zero_and_organic_human_clicks() {
         centroids
     );
 }
+
+#[test]
+fn test_trajectory_landmark_mask_bounds_and_non_finite_guards() {
+    use klatt_dsp::build_landmark_mask;
+
+    // Extreme finite and non-finite landmarks must not overflow/panic and must stay finite.
+    let extreme_lms = [-1e308, -1e20, 1e20, 1e308, f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+    let mask = build_landmark_mask(&extreme_lms, 1024, 24000.0, 0.014);
+    assert_eq!(mask.len(), 1024);
+    assert!(mask.iter().all(|v| v.is_finite() && *v == 0.0));
+
+    // Invalid sr or sigma returns all-zero finite mask without division by zero.
+    for &(sr, sigma) in &[
+        (0.0, 0.014),
+        (-24000.0, 0.014),
+        (f64::NAN, 0.014),
+        (f64::INFINITY, 0.014),
+        (24000.0, 0.0),
+        (24000.0, -0.01),
+        (24000.0, f64::NAN),
+        (24000.0, f64::INFINITY),
+        (24000.0, 1e-300),
+        (1e-309, 0.014),
+    ] {
+        let m = build_landmark_mask(&[0.01], 256, sr, sigma);
+        assert_eq!(m.len(), 256);
+        assert!(m.iter().all(|v| v.is_finite() && *v == 0.0));
+    }
+
+    // Huge finite sigma stays finite.
+    let huge_sig = build_landmark_mask(&[0.01], 64, 24000.0, 1e308);
+    assert_eq!(huge_sig.len(), 64);
+    assert!(huge_sig.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+
+    // Zero num_samples and empty landmarks.
+    assert!(build_landmark_mask(&[0.01, 1e20], 0, 24000.0, 0.014).is_empty());
+    let empty_lm = build_landmark_mask(&[], 64, 24000.0, 0.014);
+    assert!(empty_lm.iter().all(|&v| v == 0.0));
+
+    // Valid in-range landmark produces Gaussian peak of 1.0 at the landmark sample.
+    let sr = 1000.0;
+    let valid = build_landmark_mask(&[0.05, 1e20, -1e20], 100, sr, 0.01);
+    assert!(valid.iter().all(|v| v.is_finite()));
+    assert!((valid[50] - 1.0).abs() < 1e-12);
+    assert!(valid[40] > 0.5 && valid[40] < 1.0);
+    assert!(valid[60] > 0.5 && valid[60] < 1.0);
+    assert_eq!(valid[0], 0.0);
+}
+
+#[test]
+fn test_trajectory_pchip_extreme_intervals_zero_sr_and_edge_cases() {
+    use klatt_dsp::{pchip_eval, pchip_eval_into};
+
+    // Extreme knot intervals [-1e308, 0.0, 1e308] and [-1e308, 1e308] must stay finite.
+    let out3 = pchip_eval(&[-1e308, 0.0, 1e308], &[100.0, 200.0, 300.0], 128, 24000.0);
+    assert_eq!(out3.len(), 128);
+    assert!(out3.iter().all(|v| v.is_finite()));
+
+    let out2 = pchip_eval(&[-1e308, 1e308], &[10.0, 20.0], 64, 24000.0);
+    assert_eq!(out2.len(), 64);
+    assert!(out2.iter().all(|v| v.is_finite()));
+
+    // Zero, negative, and non-finite sample rates return finite fallback samples.
+    for sr in [0.0, -24000.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e-309] {
+        let out = pchip_eval(&[0.0, 0.5, 1.0], &[150.0, 200.0, 180.0], 32, sr);
+        assert_eq!(out.len(), 32);
+        assert!(out.iter().all(|v| v.is_finite() && (*v - 150.0).abs() < 1e-12));
+    }
+
+    // Empty inputs, single-knot tracks, and zero num_samples.
+    assert!(pchip_eval(&[], &[], 16, 24000.0).iter().all(|&v| v == 0.0));
+    assert!(pchip_eval(&[0.1], &[42.0], 16, 24000.0)
+        .iter()
+        .all(|&v| (v - 42.0).abs() < 1e-12));
+    assert!(pchip_eval(&[0.1], &[f64::NAN], 16, 24000.0)
+        .iter()
+        .all(|&v| v == 0.0));
+    assert!(pchip_eval(&[0.0, 1.0], &[1.0, 2.0], 0, 24000.0).is_empty());
+
+    // Unsorted, duplicate, and non-finite knot timestamps/values.
+    for (ts, ys) in [
+        (&[0.5, 0.1, 0.9][..], &[100.0, 200.0, 300.0][..]),
+        (&[1.0, 0.0][..], &[100.0, 200.0][..]),
+        (&[0.0, 0.0, 0.02, 0.02, 0.05][..], &[1.0, 2.0, 3.0, 4.0, 5.0][..]),
+        (&[f64::NAN, 0.02, f64::INFINITY][..], &[f64::NAN, 10.0, f64::INFINITY][..]),
+    ] {
+        let out = pchip_eval(ts, ys, 64, 1000.0);
+        assert_eq!(out.len(), 64);
+        assert!(out.iter().all(|v| v.is_finite()));
+    }
+
+    // Scratch buffers shorter than m or m - 1, and out shorter than num_samples, must not panic.
+    let ts = [0.0, 0.01, 0.02, 0.03];
+    let ys = [110.0, 150.0, 130.0, 170.0];
+    let mut out_short = vec![0.0; 8];
+    let mut h_short = vec![0.0; 1];
+    let mut delta_short = vec![0.0; 1];
+    let mut d_short = vec![0.0; 2];
+    pchip_eval_into(
+        &ts,
+        &ys,
+        64,
+        1000.0,
+        &mut out_short,
+        &mut h_short,
+        &mut delta_short,
+        &mut d_short,
+    );
+    assert!(out_short.iter().all(|v| v.is_finite() && (*v - 110.0).abs() < 1e-12));
+
+    // Normal monotonic track preserves exact endpoints and monotonicity.
+    let norm = pchip_eval(&[0.0, 0.05, 0.10], &[100.0, 200.0, 300.0], 101, 1000.0);
+    assert!((norm[0] - 100.0).abs() < 1e-12);
+    assert!((norm[50] - 200.0).abs() < 1e-9);
+    assert!((norm[100] - 300.0).abs() < 1e-12);
+    assert!(norm.windows(2).all(|w| w[1] >= w[0] - 1e-12));
+}
+
+#[test]
+fn test_trajectory_smoothing_blocks_nan_and_handles_short_scratch() {
+    use klatt_dsp::{box_blur_pass, eval_dual_scale_track, smooth_3_pass_into, TrajectoryMode};
+
+    // box_blur_pass must not let NaN/Inf poison the running sum or output.
+    let src_poison = [1.0, 2.0, f64::NAN, 4.0, f64::INFINITY, 6.0, f64::NEG_INFINITY, 8.0];
+    let mut dst = vec![0.0; src_poison.len()];
+    box_blur_pass(&src_poison, &mut dst, 2);
+    assert!(dst.iter().all(|v| v.is_finite()));
+    // Last sample window should recover cleanly and be positive, not NaN.
+    assert!(dst[7] > 0.0);
+
+    // radius == 0 and n == 1 also sanitize non-finite values.
+    let mut dst_r0 = vec![0.0; src_poison.len()];
+    box_blur_pass(&src_poison, &mut dst_r0, 0);
+    assert!(dst_r0.iter().all(|v| v.is_finite()));
+    assert_eq!(dst_r0[2], 0.0);
+
+    let mut dst_n1 = vec![0.0; 1];
+    box_blur_pass(&[f64::NAN], &mut dst_n1, 3);
+    assert_eq!(dst_n1[0], 0.0);
+
+    // Extreme finite values (1e308) must not overflow running sum to Inf/NaN.
+    let src_huge = [1e308; 8];
+    let mut dst_huge = vec![0.0; 8];
+    box_blur_pass(&src_huge, &mut dst_huge, 2);
+    assert!(dst_huge.iter().all(|v| v.is_finite() && *v > 0.0));
+
+    // smooth_3_pass_into rejects NaN/Inf sigma_samples and sanitizes src.
+    let mut a = vec![0.0; 8];
+    let mut b = vec![0.0; 8];
+    let mut out = vec![0.0; 8];
+    for sigma in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 0.0, 1e200] {
+        smooth_3_pass_into(&src_poison, sigma, &mut a, &mut b, &mut out);
+        assert!(out.iter().all(|v| v.is_finite()), "non-finite output for sigma={sigma}");
+    }
+
+    // Short scratch buffers in smooth_3_pass_into must not panic and must match full-scratch output.
+    let clean = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+    let mut out_full = vec![0.0; 8];
+    smooth_3_pass_into(&clean, 1.5, &mut a, &mut b, &mut out_full);
+    let mut short_a = vec![0.0; 2];
+    let mut short_b = vec![0.0; 1];
+    let mut out_short = vec![0.0; 8];
+    smooth_3_pass_into(&clean, 1.5, &mut short_a, &mut short_b, &mut out_short);
+    assert_eq!(out_full, out_short);
+
+    // eval_dual_scale_track with undersized scratch/work/mask slices must not panic.
+    let mut raw = vec![0.0; 2];
+    let mut fast = vec![0.0; 2];
+    let mut h = vec![0.0; 1];
+    let mut delta = vec![0.0; 1];
+    let mut d = vec![0.0; 1];
+    let lm = vec![0.5; 4];
+    let track = eval_dual_scale_track(
+        &[0.0, 0.01, 0.02],
+        &[100.0, 200.0, 150.0],
+        16,
+        1000.0,
+        Some(&lm),
+        true,
+        &mut raw,
+        &mut fast,
+        &mut short_a,
+        &mut short_b,
+        &mut h,
+        &mut delta,
+        &mut d,
+        TrajectoryMode::Formant,
+    );
+    assert_eq!(track.len(), 16);
+    assert!(track.iter().all(|v| v.is_finite()));
+}
+
+#[test]
+fn test_synthesize_from_plan_extreme_landmarks_and_knots() {
+    let mk_knot = |t: f64, av: f64| SynthesisKnot {
+        t,
+        f0: Some(210.0),
+        av: Some(av),
+        f1: Some(620.0),
+        f2: Some(1400.0),
+        f3: Some(2650.0),
+        f4: Some(3800.0),
+        ..Default::default()
+    };
+
+    let plan = SynthesisPlan {
+        duration: 0.25,
+        voice: PhoneticsVoice::Female,
+        f0_ref: 210.0,
+        vt_scale: 1.0,
+        seed: 42,
+        landmarks: vec![-1e20, 1e20, 1e308, f64::NAN, f64::INFINITY, 0.10],
+        knots: vec![
+            mk_knot(-1e308, 0.0),
+            mk_knot(0.0, 0.0),
+            mk_knot(0.05, 0.85),
+            mk_knot(0.20, 0.85),
+            mk_knot(1e308, 0.0),
+        ],
+        ..Default::default()
+    };
+
+    let out = synthesize_from_plan(
+        &plan,
+        Some(&SynthesizePlanOptions {
+            sample_rate: Some(24000),
+            oversample: Some(4),
+            ..Default::default()
+        }),
+    );
+    assert!(!out.pcm.is_empty());
+    assert!(out.pcm.iter().all(|v| v.is_finite()));
+}
