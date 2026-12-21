@@ -7,6 +7,10 @@
 
 use std::f64::consts::FRAC_PI_4;
 
+use crate::sanitize::{
+    max_ensemble_shift_samples, sanitize_gain_db, sanitize_timing_jitter_ms,
+    sanitize_transpose_semitones,
+};
 use crate::types::{
     AutoDoubleTrackOptions, ChoirPart, EnsembleOptions, SingOptions, SingResult, SingingScoreInput,
     StereoSingResult, VocalScore,
@@ -128,12 +132,14 @@ pub fn sing_ensemble(
         // Apply cent-level pitch detune via fractional `transpose_semitones`
         if let Some(detune_cents) = part.pitch_detune_cents {
             if detune_cents.is_finite() && detune_cents.abs() > 1e-6 {
-                let base_transpose = part_opts
-                    .transpose_semitones
-                    .or(part_score.transpose_semitones)
-                    .filter(|v| v.is_finite())
-                    .unwrap_or(0.0);
-                part_opts.transpose_semitones = Some(base_transpose + detune_cents / 100.0);
+                let base_transpose = sanitize_transpose_semitones(
+                    part_opts
+                        .transpose_semitones
+                        .or(part_score.transpose_semitones),
+                );
+                part_opts.transpose_semitones = Some(sanitize_transpose_semitones(Some(
+                    base_transpose + detune_cents / 100.0,
+                )));
             }
         }
 
@@ -151,13 +157,10 @@ pub fn sing_ensemble(
 
         let sing_res = crate::sing(&SingingScoreInput::Score(part_score), Some(&part_opts))?;
 
-        let timing_ms = part
-            .timing_jitter_ms
-            .filter(|v| v.is_finite())
-            .unwrap_or(0.0);
+        let timing_ms = sanitize_timing_jitter_ms(part.timing_jitter_ms);
         let shift_samples = timing_ms * (sample_rate as f64) / 1000.0;
 
-        let gain_db = part.gain_db.filter(|v| v.is_finite()).unwrap_or(0.0);
+        let gain_db = sanitize_gain_db(part.gain_db, 0.0);
         let gain_lin = 10.0_f64.powf(gain_db / 20.0);
 
         // Constant-power panning: pan ∈ [-1.0, 1.0] -> theta = (pan + 1) * PI / 4
@@ -185,21 +188,30 @@ pub fn sing_ensemble(
         .fold(0.0_f64, f64::min);
     let base_offset = if min_shift < 0.0 { -min_shift } else { 0.0 };
 
+    let max_extra_samples = max_ensemble_shift_samples(sample_rate);
+    let max_part_len = rendered
+        .iter()
+        .map(|p| p.result.pcm.len())
+        .max()
+        .unwrap_or(0);
+    let max_total_samples = max_part_len.saturating_add(max_extra_samples);
+
     let total_samples = rendered
         .iter()
         .map(|p| {
-            let eff_delay = (p.shift_samples + base_offset).max(0.0);
+            let eff_delay = (p.shift_samples + base_offset).clamp(0.0, max_extra_samples as f64);
             let extra = eff_delay.ceil() as usize;
             p.result.pcm.len().saturating_add(extra)
         })
         .max()
-        .unwrap_or(0);
+        .unwrap_or(0)
+        .min(max_total_samples);
 
     let mut mix_l = vec![0.0_f64; total_samples];
     let mut mix_r = vec![0.0_f64; total_samples];
 
     for p in &rendered {
-        let eff_delay = (p.shift_samples + base_offset).max(0.0);
+        let eff_delay = (p.shift_samples + base_offset).clamp(0.0, max_extra_samples as f64);
         mix_fractional_delayed(
             &p.result.pcm,
             eff_delay,
@@ -309,10 +321,7 @@ pub fn sing_auto_double_track(
         .filter(|v| v.is_finite())
         .unwrap_or(0.035)
         .clamp(0.0, 0.14);
-    let double_gain_db = adt
-        .double_gain_db
-        .filter(|v| v.is_finite())
-        .unwrap_or(-5.5);
+    let double_gain_db = sanitize_gain_db(adt.double_gain_db, -5.5);
 
     let sample_rate = base_opts.as_ref().and_then(|o| o.sample_rate);
     let base_seed = base_opts
@@ -593,5 +602,114 @@ mod tests {
             peak <= 0.941 && peak >= 0.90,
             "expected peak normalized cleanly to ~0.94, got {peak}"
         );
+    }
+
+    #[test]
+    fn test_ensemble_extreme_gain_db_preserves_healthy_part() {
+        // Baseline DSP harness case 16: gain_db = 7000.0 on one part must not poison or erase
+        // a healthy 0.0 dB part in the same stereo choir mix.
+        let extreme_part = ChoirPart {
+            score: short_test_score(60.0, "la"),
+            gain_db: Some(7000.0),
+            pan: Some(-1.0), // hard left
+            ..ChoirPart::default()
+        };
+        let healthy_part = ChoirPart {
+            score: short_test_score(64.0, "la"),
+            gain_db: Some(0.0),
+            pan: Some(1.0), // hard right
+            ..ChoirPart::default()
+        };
+
+        let res = sing_ensemble(
+            &[extreme_part, healthy_part],
+            Some(EnsembleOptions {
+                sample_rate: Some(16000),
+                ..EnsembleOptions::default()
+            }),
+        )
+        .expect("ensemble with extreme gain_db should succeed");
+
+        assert!(
+            res.interleaved_stereo.iter().all(|x| x.is_finite()),
+            "all stereo samples must remain finite"
+        );
+        let rms_l = rms(&res.pcm_left);
+        let rms_r = rms(&res.pcm_right);
+        assert!(rms_l > 0.01, "expected audible left channel, got {rms_l}");
+        assert!(
+            rms_r > 0.002,
+            "expected healthy 0.0 dB right channel to remain audible, got {rms_r}"
+        );
+    }
+
+    #[test]
+    fn test_ensemble_extreme_timing_jitter_is_bounded() {
+        let sample_rate = 16000u32;
+        let parts = vec![
+            ChoirPart {
+                score: short_test_score(60.0, "la"),
+                timing_jitter_ms: Some(1e12),
+                pan: Some(-0.5),
+                ..ChoirPart::default()
+            },
+            ChoirPart {
+                score: short_test_score(64.0, "la"),
+                timing_jitter_ms: Some(-1e12),
+                pan: Some(0.5),
+                ..ChoirPart::default()
+            },
+        ];
+
+        let res = sing_ensemble(
+            &parts,
+            Some(EnsembleOptions {
+                sample_rate: Some(sample_rate),
+                include_stems: Some(true),
+                ..EnsembleOptions::default()
+            }),
+        )
+        .expect("ensemble with extreme timing_jitter_ms should complete safely");
+
+        let max_stem_len = res
+            .stems
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|s| s.pcm.len())
+            .max()
+            .unwrap_or(0);
+        let max_expected_len = max_stem_len + max_ensemble_shift_samples(sample_rate);
+        assert!(
+            res.pcm_left.len() <= max_expected_len,
+            "buffer length {} exceeded bounded max {}",
+            res.pcm_left.len(),
+            max_expected_len
+        );
+        assert!(res.interleaved_stereo.iter().all(|x| x.is_finite()));
+        assert!(rms(&res.pcm_left) > 0.01);
+        assert!(rms(&res.pcm_right) > 0.01);
+    }
+
+    #[test]
+    fn test_adt_extreme_double_gain_db_stays_finite_and_audible() {
+        let score = short_test_score(64.0, "la");
+        let base_opts = SingOptions {
+            sample_rate: Some(16000),
+            seed: Some(777),
+            ..SingOptions::default()
+        };
+        let adt_opts = AutoDoubleTrackOptions {
+            copies: Some(2),
+            include_center_lead: Some(true),
+            double_gain_db: Some(7000.0),
+            ..AutoDoubleTrackOptions::default()
+        };
+
+        let res = sing_auto_double_track(&score, Some(base_opts), Some(adt_opts))
+            .expect("ADT with extreme double_gain_db should succeed");
+        assert!(res.interleaved_stereo.iter().all(|x| x.is_finite()));
+        assert!(rms(&res.pcm_left) > 0.01);
+        assert!(rms(&res.pcm_right) > 0.01);
     }
 }

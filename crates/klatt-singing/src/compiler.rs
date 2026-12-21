@@ -54,6 +54,7 @@ use crate::pitch_model::{
     PitchModelNoteSpec,
 };
 use crate::pitch_parser::{midi_to_hz, parse_pitch_to_midi, parse_singing_dsl};
+use crate::sanitize::{clamp_f64, sanitize_transpose_semitones};
 use crate::types::{
     CompileSingingMeta, CompileSingingResult, MandarinSingingToneMode, NotePitchInput,
     PitchOrnament, SingOptions, SingingLanguage, SingingNote, SingingScoreInput, SingingStyle,
@@ -62,17 +63,7 @@ use crate::types::{
 
 #[inline]
 fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
-    let (a, b) = if lo <= hi { (lo, hi) } else { (hi, lo) };
-    if !v.is_finite() {
-        return a;
-    }
-    if v < a {
-        a
-    } else if v > b {
-        b
-    } else {
-        v
-    }
+    clamp_f64(v, lo, hi)
 }
 
 #[inline]
@@ -2916,10 +2907,7 @@ pub fn compile_singing(
     let tone_mode = score.tone_mode.unwrap_or(MandarinSingingToneMode::Neutral);
     let f1_tracking = score.f1_tracking.unwrap_or(true);
     let auto_dynamics = score.auto_dynamics.unwrap_or(true);
-    let transpose = score
-        .transpose_semitones
-        .filter(|v| v.is_finite())
-        .unwrap_or(0.0);
+    let transpose = sanitize_transpose_semitones(score.transpose_semitones);
     let vt_scale = clamp(
         score.vt_scale.filter(|v| v.is_finite()).unwrap_or(1.0),
         0.82,

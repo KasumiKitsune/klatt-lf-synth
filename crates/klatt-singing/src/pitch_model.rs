@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::automation::{eval_automation_lane, TempoMapResolver};
 use crate::pitch_parser::{cents_to_hz, midi_to_cents};
+use crate::sanitize::{clamp_f64, sanitize_midi_option, sanitize_midi_target};
 use crate::types::{
     ExternalPitchCurve, MandarinSingingToneMode, PitchOrnament, PitchOverrideMode, SingingStyle,
     VibratoConfig, VibratoOverride, VocalAutomation,
@@ -16,15 +17,32 @@ use crate::types::{
 
 #[inline]
 fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
-    let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
-    if !v.is_finite() {
-        lo
-    } else if v < lo {
-        lo
-    } else if v > hi {
-        hi
-    } else {
-        v
+    clamp_f64(v, lo, hi)
+}
+
+#[inline]
+fn step_spring_damper_ode(
+    p: &mut f64,
+    v: &mut f64,
+    target_p: f64,
+    omega: f64,
+    zeta: f64,
+    sub_dt: f64,
+    sub_steps: usize,
+) {
+    if !p.is_finite() || !v.is_finite() {
+        *p = target_p;
+        *v = 0.0;
+    }
+    for _ in 0..sub_steps {
+        let acc = omega * omega * (target_p - *p) - 2.0 * zeta * omega * (*v);
+        *v += acc * sub_dt;
+        *p += *v * sub_dt;
+        if !p.is_finite() || !v.is_finite() {
+            *p = target_p;
+            *v = 0.0;
+            break;
+        }
     }
 }
 
@@ -325,12 +343,15 @@ fn build_syllable_span_metadata(notes: &[PitchModelNoteSpec]) -> Vec<Option<Syll
     let mut i = 0usize;
     while i < notes.len() {
         let nt = &notes[i];
-        if nt.midi.is_none() {
+        if sanitize_midi_option(nt.midi).is_none() {
             i += 1;
             continue;
         }
         let mut j = i + 1;
-        while j < notes.len() && notes[j].midi.is_some() && notes[j].is_melisma {
+        while j < notes.len()
+            && sanitize_midi_option(notes[j].midi).is_some()
+            && notes[j].is_melisma
+        {
             j += 1;
         }
         let end_idx = j - 1;
@@ -338,10 +359,10 @@ fn build_syllable_span_metadata(notes: &[PitchModelNoteSpec]) -> Vec<Option<Syll
         let span_dur = (span_end - nt.beat_time).max(0.04);
         let after_note = notes.get(j);
         let span_ends_at_rest = match after_note {
-            Some(an) => an.midi.is_none(),
+            Some(an) => sanitize_midi_option(an.midi).is_none(),
             None => true,
         };
-        let next_syllable_midi = after_note.and_then(|an| an.midi);
+        let next_syllable_midi = after_note.and_then(|an| sanitize_midi_option(an.midi));
 
         for m in i..=end_idx {
             out[m] = Some(SyllableSpanMeta {
@@ -370,7 +391,7 @@ pub fn build_smooth_dynamics_contour(
     let n = ((total_duration / dt_safe).ceil() as usize + 2).max(8);
     let first_dyn = notes
         .iter()
-        .find(|nt| nt.midi.is_some())
+        .find(|nt| sanitize_midi_option(nt.midi).is_some())
         .map(|nt| clamp(nt.dynamics.unwrap_or(0.72), 0.08, 1.0))
         .unwrap_or(0.72);
 
@@ -384,11 +405,13 @@ pub fn build_smooth_dynamics_contour(
             note_cursor += 1;
         }
         if let Some(cur) = notes.get(note_cursor) {
-            if cur.midi.is_some() {
+            if sanitize_midi_option(cur.midi).is_some() {
                 held_dyn = clamp(cur.dynamics.unwrap_or(0.72), 0.08, 1.0);
             } else if note_cursor + 1 < notes.len() {
                 let nxt = &notes[note_cursor + 1];
-                if nxt.midi.is_some() && t > 0.5 * (cur.beat_time + cur.end_time) {
+                if sanitize_midi_option(nxt.midi).is_some()
+                    && t > 0.5 * (cur.beat_time + cur.end_time)
+                {
                     held_dyn = clamp(nxt.dynamics.unwrap_or(0.72), 0.08, 1.0);
                 }
             }
@@ -399,7 +422,7 @@ pub fn build_smooth_dynamics_contour(
     for i in 1..notes.len() {
         let prev = &notes[i - 1];
         let cur = &notes[i];
-        if prev.midi.is_none() || cur.midi.is_none() {
+        if sanitize_midi_option(prev.midi).is_none() || sanitize_midi_option(cur.midi).is_none() {
             continue;
         }
         if !cur.legato && !cur.is_melisma {
@@ -437,17 +460,20 @@ pub fn build_smooth_dynamics_contour(
     let mut idx = 0usize;
     while idx < notes.len() {
         let nt = &notes[idx];
-        if nt.midi.is_none() {
+        if sanitize_midi_option(nt.midi).is_none() {
             idx += 1;
             continue;
         }
         let mut end_beat = nt.end_time;
         let mut j = idx + 1;
-        while j < notes.len() && notes[j].midi.is_some() && notes[j].is_melisma {
+        while j < notes.len()
+            && sanitize_midi_option(notes[j].midi).is_some()
+            && notes[j].is_melisma
+        {
             end_beat = notes[j].end_time;
             j += 1;
         }
-        let ends_at_rest = j >= notes.len() || notes[j].midi.is_none();
+        let ends_at_rest = j >= notes.len() || sanitize_midi_option(notes[j].midi).is_none();
         breath_spans.push(BreathPhraseSpan {
             start_time: nt.beat_time,
             end_time: end_beat,
@@ -593,7 +619,7 @@ pub fn build_singing_pitch_contour_ext(
 
     let default_cents = notes
         .iter()
-        .find_map(|nt| nt.midi)
+        .find_map(|nt| sanitize_midi_option(nt.midi))
         .map(midi_to_cents)
         .unwrap_or(0.0);
 
@@ -609,7 +635,7 @@ pub fn build_singing_pitch_contour_ext(
     for (i, nt) in notes.iter().enumerate() {
         let raw_rest_span = nt.end_time - nt.beat_time;
         let note_dur = raw_rest_span.max(0.04);
-        let Some(nt_midi) = nt.midi else {
+        let Some(nt_midi) = sanitize_midi_option(nt.midi) else {
             prev_was_rest = true;
             prev_note_dur = note_dur;
             prev_was_ornamental = false;
@@ -961,13 +987,13 @@ pub fn build_singing_pitch_contour_ext(
         if let Some(ref orns) = nt.ornaments {
             for orn in orns {
                 if let PitchOrnament::GraceNote { midi, dur_ms } = *orn {
-                    if midi.is_finite() {
+                    if let Some(safe_midi) = sanitize_midi_target(midi) {
                         let g_dur = clamp(
                             dur_ms.filter(|v| v.is_finite()).unwrap_or(55.0) * 0.001,
                             0.018,
                             (note_dur * 0.45).max(0.020),
                         );
-                        grace_cents = Some(midi_to_cents(midi));
+                        grace_cents = Some(midi_to_cents(safe_midi));
                         grace_start = (nt.beat_time - g_dur * 0.35).max(0.0);
                         grace_end = nt.beat_time + g_dur * 0.65;
                     }
@@ -1048,7 +1074,7 @@ pub fn build_singing_pitch_contour_ext(
     let mut vi = 0usize;
     while vi < notes.len() {
         let nt = &notes[vi];
-        let Some(nt_midi) = nt.midi else {
+        let Some(nt_midi) = sanitize_midi_option(nt.midi) else {
             vi += 1;
             continue;
         };
@@ -1058,7 +1084,7 @@ pub fn build_singing_pitch_contour_ext(
         let mut vj = vi + 1;
         while vj < notes.len() {
             let nxt = &notes[vj];
-            if let Some(nxt_midi) = nxt.midi {
+            if let Some(nxt_midi) = sanitize_midi_option(nxt.midi) {
                 // Only merge same-pitch melismas when the continuation has no explicit vibrato override
                 if nxt.is_melisma
                     && nxt.legato
@@ -1087,7 +1113,12 @@ pub fn build_singing_pitch_contour_ext(
     let mut smooth_drift_scale = 1.0_f64;
 
     let mut p = if let Some(c0) = cmds.first() {
-        c0.target_cents + c0.silence_init_offset_cents
+        let init_p = c0.target_cents + c0.silence_init_offset_cents;
+        if init_p.is_finite() {
+            init_p
+        } else {
+            default_cents
+        }
     } else {
         default_cents
     };
@@ -1107,8 +1138,13 @@ pub fn build_singing_pitch_contour_ext(
         while cmd_idx + 1 < cmds.len() && t >= cmds[cmd_idx + 1].switch_time {
             cmd_idx += 1;
             let entered = &cmds[cmd_idx];
-            if entered.reset_from_silence {
-                p = entered.target_cents + entered.silence_init_offset_cents;
+            if entered.reset_from_silence || !p.is_finite() || !v.is_finite() {
+                let reset_p = entered.target_cents + entered.silence_init_offset_cents;
+                p = if reset_p.is_finite() {
+                    reset_p
+                } else {
+                    default_cents
+                };
                 v = 0.0;
             }
         }
@@ -1163,11 +1199,13 @@ pub fn build_singing_pitch_contour_ext(
             }
         }
 
-        for _ in 0..sub_steps {
-            let acc = omega * omega * (target_p - p) - 2.0 * zeta * omega * v;
-            v += acc * sub_dt;
-            p += v * sub_dt;
+        if !target_p.is_finite() {
+            target_p = cur_cmd
+                .map(|c| c.target_cents)
+                .filter(|x| x.is_finite())
+                .unwrap_or(default_cents);
         }
+        step_spring_damper_ode(&mut p, &mut v, target_p, omega, zeta, sub_dt, sub_steps);
 
         let mut micro_cents = 0.0_f64;
         let mut rd_delta = 0.0_f64;
@@ -1570,7 +1608,17 @@ pub fn build_singing_pitch_contour_ext(
         }
         vib_active_prev = vib_active_now;
 
-        let mut total_cents = p + micro_cents + vib_cents;
+        let safe_micro = if micro_cents.is_finite() {
+            micro_cents
+        } else {
+            0.0
+        };
+        let safe_vib = if vib_cents.is_finite() {
+            vib_cents
+        } else {
+            0.0
+        };
+        let mut total_cents = p + safe_micro + safe_vib;
         let mut final_hz = clamp(cents_to_hz(total_cents), 36.0, 1480.0);
         if let Some(ext) = pitch_override {
             if let Some(ext_val) = sample_external_pitch_curve(ext, t) {
@@ -1806,5 +1854,166 @@ mod tests {
             }),
         );
         assert!((c_auto.sample_at(0.5).f0_hz - cents_to_hz(200.0)).abs() < 4.0);
+    }
+
+    #[test]
+    fn test_clamp_signed_infinities_and_nan() {
+        assert_eq!(clamp(f64::INFINITY, 36.0, 1480.0), 1480.0);
+        assert_eq!(clamp(f64::NEG_INFINITY, 36.0, 1480.0), 36.0);
+        assert_eq!(clamp(f64::NAN, 36.0, 1480.0), 36.0);
+    }
+
+    #[test]
+    fn test_nan_midi_note_recovers_next_legato_note_at_440hz() {
+        // Baseline DSP harness case 17: a NaN MIDI note followed by a legato A4 (440 Hz)
+        // must not lock f0_hz at 36.0 Hz.
+        let mut n_nan = base_note(0.0, 0.4, f64::NAN);
+        n_nan.legato = true;
+        let mut n_a4 = base_note(0.4, 1.0, 69.0);
+        n_a4.legato = true;
+
+        let contour = build_singing_pitch_contour_ext(
+            &[n_nan, n_a4],
+            1.1,
+            SingingStyle::Pop,
+            Some(&VibratoOverride::Enabled(false)),
+            MandarinSingingToneMode::Neutral,
+            17,
+            Some(VoiceGender::Female),
+            None,
+        );
+        assert!(contour.f0_hz_arr.iter().all(|v| v.is_finite()));
+        let f0_a4 = contour.sample_at(0.7).f0_hz;
+        assert!(
+            (f0_a4 - 440.0).abs() < 15.0,
+            "expected A4 near 440 Hz after NaN note, got {f0_a4:.2} Hz"
+        );
+
+        // Also verify C4 -> legato NaN -> legato A4 recovers cleanly to ~440 Hz.
+        let n_c4 = base_note(0.0, 0.4, 60.0);
+        let mut n_mid_nan = base_note(0.4, 0.8, f64::NAN);
+        n_mid_nan.legato = true;
+        let mut n_a4_after = base_note(0.8, 1.4, 69.0);
+        n_a4_after.legato = true;
+
+        let contour2 = build_singing_pitch_contour_ext(
+            &[n_c4, n_mid_nan, n_a4_after],
+            1.5,
+            SingingStyle::Pop,
+            Some(&VibratoOverride::Enabled(false)),
+            MandarinSingingToneMode::Neutral,
+            17,
+            Some(VoiceGender::Female),
+            None,
+        );
+        assert!(contour2.f0_hz_arr.iter().all(|v| v.is_finite()));
+        let f0_after = contour2.sample_at(1.1).f0_hz;
+        assert!(
+            (f0_after - 440.0).abs() < 15.0,
+            "expected A4 near 440 Hz after mid-phrase NaN note, got {f0_after:.2} Hz"
+        );
+    }
+
+    #[test]
+    fn test_extreme_midi_targets_clamped_without_multi_octave_dead_zone() {
+        // MIDI 0 -> legato A4 (69): should leave 36 Hz quickly and settle near 440 Hz.
+        let n_low = base_note(0.0, 0.4, 0.0);
+        let mut n_a4 = base_note(0.4, 0.9, 69.0);
+        n_a4.legato = true;
+        let c_low = build_singing_pitch_contour_ext(
+            &[n_low, n_a4.clone()],
+            1.0,
+            SingingStyle::Pop,
+            Some(&VibratoOverride::Enabled(false)),
+            MandarinSingingToneMode::Neutral,
+            21,
+            Some(VoiceGender::Male),
+            None,
+        );
+        assert!(c_low.f0_hz_arr.iter().all(|v| v.is_finite()));
+        assert!(
+            c_low.sample_at(0.46).f0_hz > 50.0,
+            "expected rapid departure from 36 Hz floor, got {:.2} Hz",
+            c_low.sample_at(0.46).f0_hz
+        );
+        assert!(
+            (c_low.sample_at(0.75).f0_hz - 440.0).abs() < 15.0,
+            "expected settlement near 440 Hz, got {:.2} Hz",
+            c_low.sample_at(0.75).f0_hz
+        );
+
+        // MIDI 127 -> legato A4 (69): should leave 1480 Hz quickly and settle near 440 Hz.
+        let n_high = base_note(0.0, 0.4, 127.0);
+        let c_high = build_singing_pitch_contour_ext(
+            &[n_high, n_a4],
+            1.0,
+            SingingStyle::Pop,
+            Some(&VibratoOverride::Enabled(false)),
+            MandarinSingingToneMode::Neutral,
+            21,
+            Some(VoiceGender::Female),
+            None,
+        );
+        assert!(c_high.f0_hz_arr.iter().all(|v| v.is_finite()));
+        assert!(
+            c_high.sample_at(0.46).f0_hz < 1400.0,
+            "expected rapid departure from 1480 Hz ceiling, got {:.2} Hz",
+            c_high.sample_at(0.46).f0_hz
+        );
+        assert!(
+            (c_high.sample_at(0.75).f0_hz - 440.0).abs() < 15.0,
+            "expected settlement near 440 Hz, got {:.2} Hz",
+            c_high.sample_at(0.75).f0_hz
+        );
+    }
+
+    #[test]
+    fn test_extreme_upward_transpose_clamps_to_1480hz() {
+        use crate::types::{SingingNote, SingingScoreInput, VocalScore};
+
+        for extreme_tr in [10000.0_f64, 1e9_f64, f64::INFINITY] {
+            let score = VocalScore {
+                bpm: Some(120.0),
+                lang: Some("en".to_string()),
+                transpose_semitones: Some(extreme_tr),
+                lead_silence_sec: Some(0.02),
+                tail_silence_sec: Some(0.04),
+                notes: vec![SingingNote::new(60.0, 1.0, "ah")],
+                ..VocalScore::default()
+            };
+            let compiled = crate::compile_singing(&SingingScoreInput::Score(score), None)
+                .expect("compile_singing should succeed with extreme upward transpose");
+            let voiced_f0: Vec<f64> = compiled
+                .plan
+                .knots
+                .iter()
+                .filter(|k| k.av.unwrap_or(0.0) > 0.0)
+                .filter_map(|k| k.f0)
+                .collect();
+            assert!(!voiced_f0.is_empty(), "expected non-empty voiced knots");
+            for hz in voiced_f0 {
+                assert!(
+                    (hz - 1480.0).abs() < 1.0,
+                    "expected extreme upward transpose ({extreme_tr}) to clamp to 1480.0 Hz, got {hz:.2} Hz"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_spring_damper_ode_recovers_from_non_finite_and_divergent_state() {
+        // Non-finite state resets cleanly to (target_p, 0.0) and tracks target_p.
+        let mut p = f64::NAN;
+        let mut v = f64::INFINITY;
+        step_spring_damper_ode(&mut p, &mut v, 0.0, 34.5, 0.85, 0.0005, 4);
+        assert!(p.is_finite() && v.is_finite());
+        assert!((cents_to_hz(p) - 440.0).abs() < 1.0);
+
+        // Divergent step (huge sub_dt overflowing explicit Euler) recovers to (target_p, 0.0).
+        let mut p_div = 1e305;
+        let mut v_div = 1e305;
+        step_spring_damper_ode(&mut p_div, &mut v_div, 0.0, 34.5, 0.85, 1e10, 4);
+        assert_eq!(p_div, 0.0);
+        assert_eq!(v_div, 0.0);
     }
 }
