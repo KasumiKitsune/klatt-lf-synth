@@ -288,6 +288,9 @@ fn select_voiced_candidate_frames(
     frame_len: usize,
     lpc_order: usize,
 ) -> usize {
+    w.top_starts.fill(0);
+    w.top_rms.fill(0.0);
+
     let avail_span = n.saturating_sub(frame_len + lpc_order).max(1);
     let denom_hop = (frame_len >> 1).max(32);
     let scan_count = ((avail_span / denom_hop) + 1).clamp(1, MAX_SCAN_FRAMES);
@@ -335,6 +338,8 @@ fn select_voiced_candidate_frames(
     let rms_thr = max_rms * 0.14;
     for pass in 0..2 {
         top_count = 0;
+        w.top_starts.fill(0);
+        w.top_rms.fill(0.0);
         for c in 0..scan_count {
             let r = w.cand_rms[c];
             let ok = if pass == 0 {
@@ -846,6 +851,12 @@ fn build_minimum_phase_causal_fir64(
     out
 }
 
+fn neutral_cavity_fir64() -> Vec<f32> {
+    let mut fir = vec![0.0_f32; VOICE_PRINT_FIR_TAPS];
+    fir[0] = 1.0;
+    fir
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compute_cepstral_cavity_fir64(
     w: &mut VoicePrintWork,
@@ -859,6 +870,16 @@ fn compute_cepstral_cavity_fir64(
     air_shelf_db: f64,
     tables: &VoicePrintTables,
 ) -> Vec<f32> {
+    if frame_count == 0 || fft_win_len == 0 || fft_win_len > FFT_N {
+        return neutral_cavity_fir64();
+    }
+
+    let max_frames = frame_count.min(if use_modal_starts {
+        w.modal_starts.len()
+    } else {
+        w.top_starts.len()
+    });
+
     w.psd.fill(0.0);
     let win_denom = (fft_win_len.saturating_sub(1).max(1)) as f64;
     for i in 0..fft_win_len {
@@ -867,29 +888,39 @@ fn compute_cepstral_cavity_fir64(
 
     let mut spec_accum_frames = 0usize;
     let mut fi = 0usize;
-    while fi < frame_count {
+    while fi < max_frames {
         w.fft_re.fill(0.0);
         w.fft_im.fill(0.0);
+        let mut pair_frames = 0usize;
         let st_a = if use_modal_starts {
             w.modal_starts[fi]
         } else {
             w.top_starts[fi]
         };
-        for i in 0..fft_win_len {
-            w.fft_re[i] = (pcm[st_a + i] as f64) * w.hann_fft[i];
+        if st_a.saturating_add(fft_win_len) <= pcm.len() {
+            for i in 0..fft_win_len {
+                w.fft_re[i] = (pcm[st_a + i] as f64) * w.hann_fft[i];
+            }
+            pair_frames += 1;
         }
-        spec_accum_frames += 1;
-        if fi + 1 < frame_count {
+        if fi + 1 < max_frames {
             let st_b = if use_modal_starts {
                 w.modal_starts[fi + 1]
             } else {
                 w.top_starts[fi + 1]
             };
-            for i in 0..fft_win_len {
-                w.fft_im[i] = (pcm[st_b + i] as f64) * w.hann_fft[i];
+            if st_b.saturating_add(fft_win_len) <= pcm.len() {
+                for i in 0..fft_win_len {
+                    w.fft_im[i] = (pcm[st_b + i] as f64) * w.hann_fft[i];
+                }
+                pair_frames += 1;
             }
-            spec_accum_frames += 1;
         }
+        if pair_frames == 0 {
+            fi += 2;
+            continue;
+        }
+        spec_accum_frames += pair_frames;
         fft1024_in_place(&mut w.fft_re, &mut w.fft_im, false, tables);
         w.psd[0] += w.fft_re[0] * w.fft_re[0] + w.fft_im[0] * w.fft_im[0];
         w.psd[FFT_HALF] +=
@@ -901,6 +932,10 @@ fn compute_cepstral_cavity_fir64(
             w.psd[k] += 0.5 * (m1 + m2);
         }
         fi += 2;
+    }
+
+    if spec_accum_frames == 0 {
+        return neutral_cavity_fir64();
     }
 
     let denom = spec_accum_frames.max(1) as f64;
@@ -1103,10 +1138,12 @@ pub fn extract_voice_print(
     let result = VP_WORK.with(|cell| {
         let mut w_guard = cell.borrow_mut();
         let w = &mut **w_guard;
+        w.top_starts.fill(0);
+        w.top_rms.fill(0.0);
+        w.modal_starts.fill(0);
 
         if n < lpc_order + 128 {
-            let mut fallback_fir = vec![0.0_f32; VOICE_PRINT_FIR_TAPS];
-            fallback_fir[0] = 1.0;
+            let fallback_fir = neutral_cavity_fir64();
             let fallback_res = synthesize_harmonic_residual256(w, 0, tables);
             return VoicePrint {
                 id,
@@ -1217,23 +1254,27 @@ pub fn extract_voice_print(
         let glottal_residual256 = synthesize_harmonic_residual256(w, cycle_count, tables);
 
         let use_modal_starts = modal_count > 0;
-        let spec_count = if modal_count > 0 {
+        let spec_count = if use_modal_starts {
             modal_count
         } else {
-            top_count.min(8).max(1)
+            top_count.min(8)
         };
-        let cavity_fir64 = compute_cepstral_cavity_fir64(
-            w,
-            pcm,
-            use_modal_starts,
-            spec_count,
-            FFT_N.min(frame_len),
-            sr,
-            target_sr,
-            f0_median_hz,
-            air_shelf_db,
-            tables,
-        );
+        let cavity_fir64 = if spec_count == 0 {
+            neutral_cavity_fir64()
+        } else {
+            compute_cepstral_cavity_fir64(
+                w,
+                pcm,
+                use_modal_starts,
+                spec_count,
+                FFT_N.min(frame_len),
+                sr,
+                target_sr,
+                f0_median_hz,
+                air_shelf_db,
+                tables,
+            )
+        };
 
         VoicePrint {
             id,
@@ -1517,5 +1558,166 @@ pub fn adapt_voice_print_compile_overrides(
         f0_scale: adapted_f0_scale,
         vt_scale: adapted_vt_scale,
         resolved_voice_print: Some(vp),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_voiced_clip(len: usize, sr: u32, f0_hz: f64) -> Vec<f32> {
+        let sr_f = sr as f64;
+        (0..len)
+            .map(|i| {
+                let t = (i as f64) / sr_f;
+                let s = 0.45 * (TWO_PI * f0_hz * t).sin()
+                    + 0.25 * (TWO_PI * 2.0 * f0_hz * t).sin()
+                    + 0.12 * (TWO_PI * 3.0 * f0_hz * t).sin();
+                s as f32
+            })
+            .collect()
+    }
+
+    fn make_quiet_alternating_clip(len: usize, amp: f32) -> Vec<f32> {
+        (0..len)
+            .map(|i| if (i & 1) == 0 { amp } else { -amp })
+            .collect()
+    }
+
+    fn make_high_zcr_quiet_clip(len: usize, amp: f32) -> Vec<f32> {
+        // Alternates every 2 samples so the stride-2 ZCR scan sees sign flips on every step
+        // (ZCR > 0.32), while amplitude stays below the pass-1 RMS threshold (1e-6).
+        (0..len)
+            .map(|i| if ((i >> 1) & 1) == 0 { amp } else { -amp })
+            .collect()
+    }
+
+    fn assert_neutral_fir(fir: &[f32]) {
+        assert_eq!(fir.len(), VOICE_PRINT_FIR_TAPS);
+        assert_eq!(fir[0], 1.0);
+        assert!(fir[1..].iter().all(|&v| v == 0.0));
+    }
+
+    #[test]
+    fn voice_print_stale_top_starts_after_long_voiced_clip_does_not_panic() {
+        let sr = VOICE_PRINT_BASE_SR;
+        let voiced = make_voiced_clip(48_000, sr, 180.0);
+        let no_cache = ExtractVoicePrintOptions {
+            use_cache: Some(false),
+            ..Default::default()
+        };
+
+        let vp_voiced = extract_voice_print(&voiced, sr, Some(&no_cache));
+        assert_eq!(vp_voiced.cavity_fir64.len(), VOICE_PRINT_FIR_TAPS);
+        assert!(vp_voiced.cavity_fir64.iter().all(|v| v.is_finite()));
+
+        // High-ZCR, sub-threshold RMS clip forces both candidate passes to return 0 frames.
+        // Previously this reused a stale VP_WORK.top_starts[0] from the 48,000-sample clip
+        // and panicked with index out of bounds on the 1,024-sample slice.
+        let quiet_alt = make_quiet_alternating_clip(1024, 1e-7);
+        let vp_quiet = extract_voice_print(&quiet_alt, sr, Some(&no_cache));
+
+        assert_neutral_fir(&vp_quiet.cavity_fir64);
+        assert_eq!(vp_quiet.glottal_residual256.len(), VOICE_PRINT_RESIDUAL_LEN);
+        assert!(vp_quiet.glottal_residual256.iter().all(|v| v.is_finite()));
+        assert_eq!(vp_quiet.f0_median_hz, 180.0);
+    }
+
+    #[test]
+    fn voice_print_silent_and_sub_threshold_clips_are_deterministic_and_safe() {
+        let sr = VOICE_PRINT_BASE_SR;
+        let voiced = make_voiced_clip(48_000, sr, 210.0);
+        let no_cache = ExtractVoicePrintOptions {
+            use_cache: Some(false),
+            ..Default::default()
+        };
+
+        // Prime thread-local VP_WORK with large frame offsets.
+        let _ = extract_voice_print(&voiced, sr, Some(&no_cache));
+
+        // Silent clip (all zeros) of 1024 samples.
+        let silent = vec![0.0_f32; 1024];
+        let vp_silent = extract_voice_print(&silent, sr, Some(&no_cache));
+        assert_eq!(vp_silent.cavity_fir64.len(), VOICE_PRINT_FIR_TAPS);
+        assert!(vp_silent.cavity_fir64.iter().all(|v| v.is_finite()));
+        assert_eq!(vp_silent.glottal_residual256.len(), VOICE_PRINT_RESIDUAL_LEN);
+        assert!(vp_silent.glottal_residual256.iter().all(|v| v.is_finite()));
+
+        // Sub-threshold high-ZCR clip of 2048 samples produces the same neutral FIR
+        // whether run after a long clip on this thread or on a clean thread.
+        let sub_thr = make_high_zcr_quiet_clip(2048, 5e-7);
+        let vp_after_voiced = extract_voice_print(&sub_thr, sr, Some(&no_cache));
+        assert_neutral_fir(&vp_after_voiced.cavity_fir64);
+
+        let vp_clean_thread = std::thread::spawn(move || {
+            let opts = ExtractVoicePrintOptions {
+                use_cache: Some(false),
+                ..Default::default()
+            };
+            extract_voice_print(&sub_thr, sr, Some(&opts))
+        })
+        .join()
+        .expect("worker thread panicked");
+
+        assert_eq!(vp_after_voiced.cavity_fir64, vp_clean_thread.cavity_fir64);
+        assert_eq!(
+            vp_after_voiced.glottal_residual256,
+            vp_clean_thread.glottal_residual256
+        );
+        assert_eq!(vp_after_voiced.f0_median_hz, vp_clean_thread.f0_median_hz);
+    }
+
+    #[test]
+    fn compute_cepstral_cavity_fir64_guards_empty_and_out_of_bounds_frames() {
+        let tables = get_vp_tables();
+        let mut work = VoicePrintWork::new_boxed();
+        let pcm = vec![0.1_f32; 1024];
+
+        // frame_count == 0
+        let fir_zero_frames = compute_cepstral_cavity_fir64(
+            &mut work,
+            &pcm,
+            false,
+            0,
+            512,
+            VOICE_PRINT_BASE_SR,
+            VOICE_PRINT_BASE_SR,
+            180.0,
+            2.65,
+            tables,
+        );
+        assert_neutral_fir(&fir_zero_frames);
+
+        // fft_win_len == 0
+        let fir_zero_win = compute_cepstral_cavity_fir64(
+            &mut work,
+            &pcm,
+            false,
+            1,
+            0,
+            VOICE_PRINT_BASE_SR,
+            VOICE_PRINT_BASE_SR,
+            180.0,
+            2.65,
+            tables,
+        );
+        assert_neutral_fir(&fir_zero_win);
+
+        // Out-of-bounds stale offsets in top_starts are safely skipped and return neutral FIR.
+        work.top_starts[0] = 24_965;
+        work.top_starts[1] = usize::MAX - 10;
+        let fir_oob = compute_cepstral_cavity_fir64(
+            &mut work,
+            &pcm,
+            false,
+            2,
+            512,
+            VOICE_PRINT_BASE_SR,
+            VOICE_PRINT_BASE_SR,
+            180.0,
+            2.65,
+            tables,
+        );
+        assert_neutral_fir(&fir_oob);
     }
 }
