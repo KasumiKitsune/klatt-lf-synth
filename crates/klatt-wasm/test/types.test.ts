@@ -124,11 +124,19 @@ function checkEntryPoints(initInput: InitInput): void {
   externalWasm.compileIpaUtterance('/sɪk5 fɐn55/', wasmIpaOverrides);
   externalWasm.compileMultilingualUtterance('/sɪk5 fɐn55/', wasmMultilingualOverrides);
 
+  void browserEntry.speakAsync('/sɪk5 fɐn55/', synthOpts);
   void browserEntry.synthesizeAsync('/sɪk5 fɐn55/', synthOpts);
+  void browserEntry.synthesizeToWavAsync('/sɪk5 fɐn55/', synthWavOpts);
   void browserEntry.synthesizeIpaAsync('/sɪk5 fɐn55/', ipaOpts);
+  void browserEntry.playStereoPcm(new Float32Array(4), new Float32Array(4), 24000);
+  void browserEntry.playPcm({ pcmLeft: new Float32Array(4), pcmRight: new Float32Array(4) }, 24000);
   void browserWasmEntry.init(initInput);
+  void browserWasmEntry.speakAsync('/sɪk5 fɐn55/', synthOpts);
   void browserWasmEntry.synthesizeAsync('/sɪk5 fɐn55/', synthOpts);
+  void browserWasmEntry.synthesizeToWavAsync('/sɪk5 fɐn55/', synthWavOpts);
   void browserWasmEntry.synthesizeIpaAsync('/sɪk5 fɐn55/', ipaOpts);
+  void browserWasmEntry.playStereoPcm(new Float32Array(4), new Float32Array(4), 24000);
+  void browserWasmEntry.playPcm({ pcmLeft: new Float32Array(4), pcmRight: new Float32Array(4) }, 24000);
 
   // Silence unused variable warnings
   void validWasmFormats;

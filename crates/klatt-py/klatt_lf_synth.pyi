@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 import sys
-from typing import Any, Literal, TypeAlias, TypedDict, final
+from typing import Any, Final, Literal, TypeAlias, TypedDict, final
 
 if sys.version_info >= (3, 12):
     from collections.abc import Buffer as _Buffer
@@ -10,6 +10,17 @@ else:
     _Buffer: TypeAlias = bytes | bytearray | memoryview | Any
 
 __version__: str
+
+SUPPORTED_VOICES: Final[tuple[VoiceId, ...]]
+SUPPORTED_LANGUAGES: Final[tuple[Literal["zh", "ja", "en"], ...]]
+ALL_PHONETICS_LANGUAGES: Final[tuple[Literal["zh", "ja", "en", "ipa"], ...]]
+MAX_SPEECH_DURATION_SEC: Final[float]
+MAX_SING_DURATION_SEC: Final[float]
+MAX_SYNTH_DURATION_SEC: Final[float]
+VOICE_PRINT_BASE_SR: Final[int]
+VOICE_PRINT_RESIDUAL_LEN: Final[int]
+VOICE_PRINT_FIR_TAPS: Final[int]
+VOICE_PRINT_GCI_PHASE: Final[float]
 
 VoiceId: TypeAlias = Literal[
     "female",
@@ -846,9 +857,30 @@ def extract_voice_print(
     **kwargs: Any,
 ) -> VoicePrintDict: ...
 
+class CodeSwitchSpanDict(TypedDict):
+    lang: Literal["zh", "ja", "en", "ipa"]
+    text: str
+    pauseAfterSec: float
+
+class PresetLikeDict(TypedDict, total=False):
+    id: str
+    title: str
+    input: str
+    text: str
+    pinyin: str
+    kana: str
+    romaji: str
+    ipa: str
+    xsampa: str
+    arpabet: str
+    lang: str
+
 def detect_language(text: str, hint: str | None = None) -> str: ...
+def normalize_language_code(lang: str | None = None) -> Literal["zh", "ja", "en", "ipa"] | None: ...
+def segment_code_switched_utterance(text: str) -> list[CodeSwitchSpanDict]: ...
 def hanzi_to_pinyin(text: str) -> str: ...
 def xsampa_to_ipa(xsampa: str) -> str: ...
+def is_universal_ipa_string(text: str) -> bool: ...
 
 def encode_wav(
     pcm: PcmInput,
@@ -864,6 +896,14 @@ def get_voice_profiles() -> list[VoiceProfileDict]: ...
 def resolve_voice_profile(voice: VoiceId | str | None = None) -> VoiceProfileDict: ...
 def supported_voices() -> list[str]: ...
 def presets(lang: str | None = None) -> dict[str, Any]: ...
+def extract_preset_input(
+    item: str | PresetLikeDict | Mapping[str, Any] | None,
+    lang: str | None = None,
+) -> str: ...
+def extract_preset_display_sub(
+    item: PresetLikeDict | Mapping[str, Any] | None,
+    lang: str | None = None,
+) -> str: ...
 def singing_presets(lang: str | None = None) -> list[SingingPresetItemDict]: ...
 def get_singing_preset_by_id(id: str) -> SingingPresetItemDict | None: ...
 def get_singing_preset_groups() -> list[SingingPresetGroupDict]: ...

@@ -170,12 +170,25 @@ export function stop() {
   cleanupCurrentNodes(true, false);
 }
 
+function isArrayLikePcm(x) {
+  return (
+    x != null &&
+    typeof x === 'object' &&
+    typeof x.length === 'number' &&
+    Number.isFinite(x.length) &&
+    x.length >= 0
+  );
+}
+
+function isStereoChannelSequence(x) {
+  return ArrayBuffer.isView(x) || Array.isArray(x);
+}
+
 /**
- * Play mono audio samples via WebAudio with automatic AudioContext resume.
- *
- * Resolves to `true` when playback finishes naturally, or `false` if interrupted/failed.
+ * Internal mono/stereo WebAudio playback engine shared by `playPcm` and `playStereoPcm`.
+ * Preserves `stop()`, `playGen`, fade-out, re-entrancy, and `disposeAudioRuntime()` invariants.
  */
-export async function playPcm(pcm, sampleRate = 24000, onStateChange = null) {
+async function playAudioChannels(channels, sampleRate = 24000, onStateChange = null) {
   const safeNotifyFalse = () => {
     if (typeof onStateChange === 'function') {
       try {
@@ -186,7 +199,24 @@ export async function playPcm(pcm, sampleRate = 24000, onStateChange = null) {
     }
   };
 
-  if (disposed || !pcm || pcm.length === 0) {
+  if (disposed || !Array.isArray(channels) || channels.length === 0) {
+    safeNotifyFalse();
+    return false;
+  }
+
+  let frameCount = 0;
+  for (let i = 0; i < channels.length; i++) {
+    const ch = channels[i];
+    if (!isArrayLikePcm(ch)) {
+      safeNotifyFalse();
+      return false;
+    }
+    if (ch.length > frameCount) {
+      frameCount = ch.length;
+    }
+  }
+
+  if (frameCount === 0) {
     safeNotifyFalse();
     return false;
   }
@@ -224,9 +254,11 @@ export async function playPcm(pcm, sampleRate = 24000, onStateChange = null) {
   let src;
   let gain;
   try {
-    audioBuf = ctx.createBuffer(1, pcm.length, sr);
-    const chan = audioBuf.getChannelData(0);
-    chan.set(pcm);
+    audioBuf = ctx.createBuffer(channels.length, frameCount, sr);
+    for (let c = 0; c < channels.length; c++) {
+      const dest = audioBuf.getChannelData(c);
+      dest.set(channels[c]);
+    }
 
     src = ctx.createBufferSource();
     src.buffer = audioBuf;
@@ -290,6 +322,46 @@ export async function playPcm(pcm, sampleRate = 24000, onStateChange = null) {
       finish(false);
     }
   });
+}
+
+/**
+ * Play mono or stereo PCM audio samples via WebAudio with automatic AudioContext resume.
+ *
+ * Accepts:
+ *  - Mono `Float32Array | ArrayLike<number>` (allocates a 1-channel `AudioBuffer`)
+ *  - Stereo `{ pcmLeft, pcmRight }` (e.g. `StereoSingResult`) or `[pcmLeft, pcmRight]`
+ *    (allocates a 2-channel `AudioBuffer`)
+ *
+ * Resolves to `true` when playback finishes naturally, or `false` if interrupted/failed.
+ */
+export async function playPcm(pcm, sampleRate = 24000, onStateChange = null) {
+  if (
+    pcm &&
+    typeof pcm === 'object' &&
+    !ArrayBuffer.isView(pcm) &&
+    'pcmLeft' in pcm &&
+    'pcmRight' in pcm
+  ) {
+    return playAudioChannels([pcm.pcmLeft, pcm.pcmRight], sampleRate, onStateChange);
+  }
+  if (
+    Array.isArray(pcm) &&
+    pcm.length === 2 &&
+    isStereoChannelSequence(pcm[0]) &&
+    isStereoChannelSequence(pcm[1])
+  ) {
+    return playAudioChannels([pcm[0], pcm[1]], sampleRate, onStateChange);
+  }
+  return playAudioChannels(pcm ? [pcm] : [], sampleRate, onStateChange);
+}
+
+/**
+ * Play stereo left/right PCM audio channels via WebAudio (allocating a 2-channel `AudioBuffer`).
+ *
+ * Resolves to `true` when playback finishes naturally, or `false` if interrupted/failed.
+ */
+export async function playStereoPcm(pcmLeft, pcmRight, sampleRate = 24000, onStateChange = null) {
+  return playAudioChannels([pcmLeft, pcmRight], sampleRate, onStateChange);
 }
 
 /**
@@ -357,13 +429,25 @@ export function createBrowserAudioRuntime(backend) {
     singAutoDoubleTrack,
     singEnsemble,
     singToWav,
+    speak,
     synthesize,
     synthesizeIpa,
+    synthesizeToWav,
   } = backend;
+
+  function speakAsync(input, overrides, options) {
+    const merged = mergeOptions(overrides, options);
+    return yieldAndRun(() => (speak || synthesize)(input, merged));
+  }
 
   function synthesizeAsync(input, overrides, options) {
     const merged = mergeOptions(overrides, options);
     return yieldAndRun(() => synthesize(input, merged));
+  }
+
+  function synthesizeToWavAsync(input, overrides, options) {
+    const merged = mergeOptions(overrides, options);
+    return yieldAndRun(() => synthesizeToWav(input, merged));
   }
 
   function synthesizeMultilingualAsync(lang, input, overrides, options) {
@@ -403,9 +487,12 @@ export function createBrowserAudioRuntime(backend) {
     activateAudioRuntime,
     stop,
     playPcm,
+    playStereoPcm,
     disposeAudioRuntime,
     disposeAudio,
+    speakAsync,
     synthesizeAsync,
+    synthesizeToWavAsync,
     synthesizeMultilingualAsync,
     synthesizeIpaAsync,
     singAsync,

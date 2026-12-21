@@ -1,0 +1,135 @@
+{
+  "constants": [
+    {
+      "name": "SUPPORTED_VOICES",
+      "type": "sequence",
+      "value": [
+        "female",
+        "female_warm",
+        "female_bright",
+        "male",
+        "male_bright",
+        "male_deep"
+      ]
+    },
+    {
+      "name": "SUPPORTED_LANGUAGES",
+      "type": "sequence",
+      "value": ["zh", "ja", "en"]
+    },
+    {
+      "name": "ALL_PHONETICS_LANGUAGES",
+      "type": "sequence",
+      "value": ["zh", "ja", "en", "ipa"]
+    },
+    {
+      "name": "MAX_SPEECH_DURATION_SEC",
+      "type": "number",
+      "value": 600.0
+    },
+    {
+      "name": "MAX_SING_DURATION_SEC",
+      "type": "number",
+      "value": 600.0
+    },
+    {
+      "name": "MAX_SYNTH_DURATION_SEC",
+      "type": "number",
+      "value": 25.0
+    },
+    {
+      "name": "VOICE_PRINT_BASE_SR",
+      "type": "number",
+      "value": 24000
+    },
+    {
+      "name": "VOICE_PRINT_RESIDUAL_LEN",
+      "type": "number",
+      "value": 256
+    },
+    {
+      "name": "VOICE_PRINT_FIR_TAPS",
+      "type": "number",
+      "value": 64
+    },
+    {
+      "name": "VOICE_PRINT_GCI_PHASE",
+      "type": "number",
+      "value": 0.6
+    }
+  ],
+  "functions": [
+    { "python": "speak", "wasm": "speak" },
+    { "python": "synthesize", "wasm": "synthesize" },
+    { "python": "speak_to_wav", "wasm": "speakToWav" },
+    { "python": "synthesize_to_wav", "wasm": "synthesizeToWav" },
+    { "python": "synthesize_ipa", "wasm": "synthesizeIpa" },
+    { "python": "synthesize_ipa_to_wav", "wasm": "synthesizeIpaToWav" },
+    { "python": "synthesize_from_plan", "wasm": "synthesizeFromPlan" },
+    { "python": "compile_multilingual_utterance", "wasm": "compileMultilingualUtterance" },
+    { "python": "compile_ipa_utterance", "wasm": "compileIpaUtterance" },
+    { "python": "ground_truth_to_textgrid", "wasm": "groundTruthToTextGrid" },
+    { "python": "ground_truth_to_tsv", "wasm": "groundTruthToTsv" },
+    { "python": "sing", "wasm": "sing" },
+    { "python": "sing_to_wav", "wasm": "singToWav" },
+    { "python": "sing_ensemble", "wasm": "singEnsemble" },
+    { "python": "sing_auto_double_track", "wasm": "singAutoDoubleTrack" },
+    { "python": "import_midi_vocal", "wasm": "importMidiVocal" },
+    { "python": "compile_singing", "wasm": "compileSinging" },
+    { "python": "compile_singing_score", "wasm": "compileSingingScore" },
+    { "python": "parse_singing_dsl", "wasm": "parseSingingDsl" },
+    { "python": "midi_to_hz", "wasm": "midiToHz" },
+    { "python": "hz_to_midi", "wasm": "hzToMidi" },
+    { "python": "parse_pitch_str_to_midi", "wasm": "parsePitchStrToMidi" },
+    { "python": "detect_singing_language", "wasm": "detectSingingLanguage" },
+    { "python": "extract_voice_print", "wasm": "extractVoicePrint" },
+    { "python": "detect_language", "wasm": "detectLanguage" },
+    { "python": "normalize_language_code", "wasm": "normalizeLanguageCode" },
+    { "python": "segment_code_switched_utterance", "wasm": "segmentCodeSwitchedUtterance" },
+    { "python": "hanzi_to_pinyin", "wasm": "hanziToPinyin" },
+    { "python": "xsampa_to_ipa", "wasm": "xsampaToIpa" },
+    { "python": "is_universal_ipa_string", "wasm": "isUniversalIpaString" },
+    { "python": "encode_wav", "wasm": "encodeWav" },
+    { "python": "encode_wav_stereo", "wasm": "encodeWavStereo" },
+    { "python": "decode_wav", "wasm": "decodeWav" },
+    { "python": "singing_ground_truth_to_lrc", "wasm": "singingGroundTruthToLrc" },
+    { "python": "singing_ground_truth_to_ass", "wasm": "singingGroundTruthToAss" },
+    { "python": "studio_voice_prints", "wasm": "getStudioVoicePrints" },
+    { "python": "get_studio_voice_print", "wasm": "getStudioVoicePrint" },
+    { "python": "get_voice_profiles", "wasm": "getVoiceProfiles" },
+    { "python": "resolve_voice_profile", "wasm": "resolveVoiceProfile" },
+    { "python": "supported_voices", "wasm": "getSupportedVoices" },
+    { "python": "presets", "wasm": "getPresets" },
+    { "python": "extract_preset_input", "wasm": "extractPresetInput" },
+    { "python": "extract_preset_display_sub", "wasm": "extractPresetDisplaySub" },
+    { "python": "singing_presets", "wasm": "getSingingPresets" },
+    { "python": "get_singing_preset_by_id", "wasm": "getSingingPresetById" },
+    { "python": "get_singing_preset_groups", "wasm": "getSingingPresetGroups" },
+    { "python": "register_japanese_lexicon", "wasm": "registerJapaneseLexicon" },
+    { "python": "clear_japanese_lexicon", "wasm": "clearJapaneseLexicon" },
+    { "python": "has_japanese_lexicon", "wasm": "hasJapaneseLexicon" },
+    { "python": "load_japanese_dict_bytes", "wasm": "loadJapaneseDictBytes" },
+    { "python": "clear_japanese_dict", "wasm": "clearJapaneseDict" },
+    { "python": "has_japanese_dict", "wasm": "hasJapaneseDict" },
+    { "python": "is_jpreprocess_enabled", "wasm": "isJpreprocessEnabled" }
+  ],
+  "browser": [
+    "isPlaying",
+    "getPlayGeneration",
+    "activateAudioRuntime",
+    "stop",
+    "playPcm",
+    "playStereoPcm",
+    "disposeAudioRuntime",
+    "disposeAudio",
+    "speakAsync",
+    "synthesizeAsync",
+    "synthesizeToWavAsync",
+    "synthesizeMultilingualAsync",
+    "synthesizeIpaAsync",
+    "singAsync",
+    "singToWavAsync",
+    "singEnsembleAsync",
+    "singAutoDoubleTrackAsync"
+  ]
+}

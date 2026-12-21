@@ -82,3 +82,53 @@ def check_v080_binding_defaults_types() -> None:
     _ = klatt.presets()
     _ = klatt.presets(None)
     _ = klatt.presets("all")
+
+
+def check_shared_constants_and_helpers() -> None:
+    voices: tuple[klatt.VoiceId, ...] = klatt.SUPPORTED_VOICES
+    langs: tuple[str, ...] = klatt.SUPPORTED_LANGUAGES
+    all_langs: tuple[str, ...] = klatt.ALL_PHONETICS_LANGUAGES
+    max_speech: float = klatt.MAX_SPEECH_DURATION_SEC
+    max_sing: float = klatt.MAX_SING_DURATION_SEC
+    max_synth: float = klatt.MAX_SYNTH_DURATION_SEC
+    vp_sr: int = klatt.VOICE_PRINT_BASE_SR
+    vp_res: int = klatt.VOICE_PRINT_RESIDUAL_LEN
+    vp_fir: int = klatt.VOICE_PRINT_FIR_TAPS
+    vp_gci: float = klatt.VOICE_PRINT_GCI_PHASE
+
+    norm = klatt.normalize_language_code("zh-CN")
+    norm_none = klatt.normalize_language_code(None)
+    norm_default = klatt.normalize_language_code()
+    spans: list[klatt.CodeSwitchSpanDict] = klatt.segment_code_switched_utterance("你好 world")
+    is_ipa: bool = klatt.is_universal_ipa_string("/sɪk5 fɐn55/")
+
+    preset_item: klatt.PresetLikeDict = {"text": "你好", "pinyin": "ni3 hao3", "lang": "zh"}
+    inp_dict: str = klatt.extract_preset_input(preset_item, "zh")
+    inp_str: str = klatt.extract_preset_input("  hello  ")
+    inp_none: str = klatt.extract_preset_input(None)
+    sub_dict: str = klatt.extract_preset_display_sub(preset_item)
+    sub_none: str = klatt.extract_preset_display_sub(None)
+
+    _ = (
+        voices,
+        langs,
+        all_langs,
+        max_speech,
+        max_sing,
+        max_synth,
+        vp_sr,
+        vp_res,
+        vp_fir,
+        vp_gci,
+        norm,
+        norm_none,
+        norm_default,
+        spans,
+        is_ipa,
+        inp_dict,
+        inp_str,
+        inp_none,
+        sub_dict,
+        sub_none,
+    )
+

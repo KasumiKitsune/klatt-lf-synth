@@ -664,3 +664,96 @@ def test_v080_binding_defaults_parity() -> None:
             klatt.compile_ipa_utterance(bad_ipa)
 
 
+def test_shared_constants_and_helper_functions() -> None:
+    # 1. Shared runtime constants match core/WASM values and use immutable tuples for sequences
+    assert isinstance(klatt.SUPPORTED_VOICES, tuple)
+    assert klatt.SUPPORTED_VOICES == (
+        "female",
+        "female_warm",
+        "female_bright",
+        "male",
+        "male_bright",
+        "male_deep",
+    )
+    assert list(klatt.SUPPORTED_VOICES) == klatt.supported_voices()
+
+    assert isinstance(klatt.SUPPORTED_LANGUAGES, tuple)
+    assert klatt.SUPPORTED_LANGUAGES == ("zh", "ja", "en")
+
+    assert isinstance(klatt.ALL_PHONETICS_LANGUAGES, tuple)
+    assert klatt.ALL_PHONETICS_LANGUAGES == ("zh", "ja", "en", "ipa")
+
+    assert klatt.MAX_SPEECH_DURATION_SEC == 600.0
+    assert klatt.MAX_SING_DURATION_SEC == 600.0
+    assert klatt.MAX_SYNTH_DURATION_SEC == 25.0
+    assert klatt.VOICE_PRINT_BASE_SR == 24000
+    assert klatt.VOICE_PRINT_RESIDUAL_LEN == 256
+    assert klatt.VOICE_PRINT_FIR_TAPS == 64
+    assert klatt.VOICE_PRINT_GCI_PHASE == pytest.approx(0.6)
+
+    # 2. normalize_language_code
+    assert klatt.normalize_language_code("zh-CN") == "zh"
+    assert klatt.normalize_language_code("Mandarin") == "zh"
+    assert klatt.normalize_language_code("ja-JP") == "ja"
+    assert klatt.normalize_language_code("en-US") == "en"
+    assert klatt.normalize_language_code("x-sampa") == "ipa"
+    assert klatt.normalize_language_code("unknown-lang") is None
+    assert klatt.normalize_language_code(None) is None
+    assert klatt.normalize_language_code() is None
+
+    # 3. segment_code_switched_utterance
+    spans = klatt.segment_code_switched_utterance("我今天用 Rust 写代码，こんにちは！")
+    assert isinstance(spans, list) and len(spans) >= 3
+    langs = [s["lang"] for s in spans]
+    assert "zh" in langs and "en" in langs and "ja" in langs
+    for span in spans:
+        assert isinstance(span["text"], str) and span["text"].strip() != ""
+        assert isinstance(span["pauseAfterSec"], float)
+
+    # 4. is_universal_ipa_string
+    assert klatt.is_universal_ipa_string("/sɪk5 fɐn55/") is True
+    assert klatt.is_universal_ipa_string("Hello world") is False
+
+    # 5. extract_preset_input & extract_preset_display_sub
+    assert klatt.extract_preset_input("  hello world  ") == "hello world"
+    assert klatt.extract_preset_input(None) == ""
+    assert klatt.extract_preset_display_sub(None) == ""
+
+    zh_preset = {"text": "你好", "pinyin": "ni3 hao3", "lang": "zh"}
+    assert klatt.extract_preset_input(zh_preset) == "ni3 hao3"
+    zh_sub = klatt.extract_preset_display_sub(zh_preset)
+    assert "nǐ" in zh_sub and "hǎo" in zh_sub
+
+    ja_preset = {"kana": "こんにちは", "romaji": "konnichiwa", "lang": "ja"}
+    assert klatt.extract_preset_input(ja_preset, "ja") == "こんにちは"
+    assert klatt.extract_preset_display_sub(ja_preset, "ja") == "konnichiwa"
+
+    ipa_preset = {"ipa": "/sɪk5 fɐn55/", "lang": "ipa"}
+    assert klatt.extract_preset_input(ipa_preset, "ipa") == "/sɪk5 fɐn55/"
+    assert klatt.extract_preset_display_sub(ipa_preset, "ipa") != ""
+
+
+def test_canonical_export_manifest_parity() -> None:
+    manifest_path = REPO_ROOT / "canonical-exports.json"
+    assert manifest_path.exists(), f"Missing canonical export manifest at {manifest_path}"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    missing_funcs = [
+        entry["python"]
+        for entry in manifest["functions"]
+        if not callable(getattr(klatt, entry["python"], None))
+    ]
+    assert missing_funcs == [], f"klatt_lf_synth missing canonical functions: {missing_funcs}"
+
+    for const_entry in manifest["constants"]:
+        name = const_entry["name"]
+        assert hasattr(klatt, name), f"klatt_lf_synth missing canonical constant: {name}"
+        val = getattr(klatt, name)
+        if const_entry["type"] == "sequence":
+            assert isinstance(val, tuple), f"{name} must be an immutable tuple, got {type(val)}"
+            assert val == tuple(const_entry["value"]), f"{name} mismatch: {val!r}"
+        else:
+            assert val == pytest.approx(const_entry["value"]), f"{name} mismatch: {val!r}"
+
+
+

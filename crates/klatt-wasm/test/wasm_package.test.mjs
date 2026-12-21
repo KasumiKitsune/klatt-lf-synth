@@ -1265,3 +1265,213 @@ test('dist/index.js releases WASM_B64 after ensureInit() / init() succeeds and r
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('canonical-exports.json parity across index.js, wasm.js, browser.js, and browser-wasm.js', async () => {
+  const manifestPath = path.resolve(__dirname, '../../../canonical-exports.json');
+  assert.ok(existsSync(manifestPath), `Missing canonical export manifest at ${manifestPath}`);
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+
+  const indexMod = await import('../dist/index.js');
+  const wasmMod = await import('../dist/wasm.js');
+  const browserMod = await import('../dist/browser.js');
+  const browserWasmMod = await import('../dist/browser-wasm.js');
+
+  for (const [label, mod] of [
+    ['dist/index.js', indexMod],
+    ['dist/wasm.js', wasmMod],
+  ]) {
+    const missingFuncs = manifest.functions
+      .map((entry) => entry.wasm)
+      .filter((name) => typeof mod[name] !== 'function');
+    assert.deepEqual(missingFuncs, [], `${label} missing canonical functions: ${missingFuncs}`);
+
+    for (const c of manifest.constants) {
+      assert.ok(c.name in mod, `${label} missing canonical constant: ${c.name}`);
+      if (c.type === 'sequence') {
+        assert.ok(Object.isFrozen(mod[c.name]), `${label}.${c.name} must be frozen`);
+        assert.deepEqual([...mod[c.name]], c.value, `${label}.${c.name} value mismatch`);
+      } else {
+        assert.equal(mod[c.name], c.value, `${label}.${c.name} value mismatch`);
+      }
+    }
+  }
+
+  for (const [label, mod] of [
+    ['dist/browser.js', browserMod],
+    ['dist/browser-wasm.js', browserWasmMod],
+  ]) {
+    const missingBrowser = manifest.browser.filter((name) => typeof mod[name] !== 'function');
+    assert.deepEqual(missingBrowser, [], `${label} missing browser exports: ${missingBrowser}`);
+  }
+
+  // Ensure browser-wasm.js never imports Base64-inlined dist/index.js
+  const browserWasmSrc = readFileSync(path.resolve(__dirname, '../dist/browser-wasm.js'), 'utf8');
+  assert.ok(
+    !browserWasmSrc.includes('./index.js'),
+    'dist/browser-wasm.js must remain isolated from Base64-inlined dist/index.js'
+  );
+});
+
+test('browser async speech (speakAsync, synthesizeToWavAsync) and stereo WebAudio playback', async () => {
+  const browserMod = await import('../dist/browser.js');
+  const browserWasmMod = await import('../dist/browser-wasm.js');
+
+  // Shared stereo playback reference across /browser and /browser-wasm
+  assert.equal(browserMod.playStereoPcm, browserWasmMod.playStereoPcm);
+
+  // 1) speakAsync & synthesizeToWavAsync on /browser
+  const speechRes = await browserMod.speakAsync('Hello world', { lang: 'en', sampleRate: 24000 });
+  assert.ok(speechRes.pcm instanceof Float32Array && speechRes.pcm.length > 0);
+  assert.equal(speechRes.sampleRate, 24000);
+
+  const wavRes = await browserMod.synthesizeToWavAsync('你好世界', {
+    lang: 'zh',
+    sampleRate: 24000,
+    bitDepth: 16,
+  });
+  assert.ok(wavRes.pcm instanceof Float32Array && wavRes.pcm.length > 0);
+  assertValidWavHeader(wavRes.wav, 24000, 16);
+  assert.ok(wavRes.textGrid.includes('Object class = "TextGrid"'));
+  assert.ok(wavRes.tsv.trim().length > 0);
+
+  // 2) speakAsync & synthesizeToWavAsync on /browser-wasm (initialized with external .wasm)
+  const wasmBytes = readFileSync(path.resolve(__dirname, '../dist/klatt_lf_synth.wasm'));
+  browserWasmMod.initSync({ module: wasmBytes });
+
+  const wasmSpeechRes = await browserWasmMod.speakAsync('Hello world', {
+    lang: 'en',
+    sampleRate: 24000,
+  });
+  assert.ok(wasmSpeechRes.pcm instanceof Float32Array && wasmSpeechRes.pcm.length > 0);
+
+  const wasmWavRes = await browserWasmMod.synthesizeToWavAsync('你好世界', {
+    lang: 'zh',
+    sampleRate: 24000,
+    bitDepth: 16,
+  });
+  assertValidWavHeader(wasmWavRes.wav, 24000, 16);
+
+  // 3) Stereo WebAudio playback: 2-channel AudioBuffer, channel data, stop(), playGen, disposeAudioRuntime()
+  const prevAudioContext = globalThis.AudioContext;
+  const createdBuffers = [];
+  const createdSources = [];
+
+  class StereoMockAudioContext {
+    constructor() {
+      this.state = 'running';
+      this.currentTime = 1.0;
+      this.destination = { id: 'dest' };
+    }
+    async resume() {
+      this.state = 'running';
+    }
+    close() {
+      this.state = 'closed';
+      return Promise.resolve();
+    }
+    createBuffer(channels, length, sampleRate) {
+      const channelData = Array.from({ length: channels }, () => new Float32Array(length));
+      const buf = {
+        numberOfChannels: channels,
+        length,
+        sampleRate,
+        channelData,
+        getChannelData(ch) {
+          return channelData[ch];
+        },
+      };
+      createdBuffers.push(buf);
+      return buf;
+    }
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        onended: null,
+        startedAt: null,
+        stoppedAt: null,
+        connect() {},
+        disconnect() {},
+        start(when = 0) {
+          this.startedAt = when;
+        },
+        stop(when) {
+          this.stoppedAt = when ?? 0;
+        },
+      };
+      createdSources.push(src);
+      return src;
+    }
+    createGain() {
+      return {
+        gain: {
+          value: 1,
+          cancelScheduledValues() {},
+          setValueAtTime() {},
+          linearRampToValueAtTime() {},
+        },
+        connect() {},
+        disconnect() {},
+      };
+    }
+  }
+
+  globalThis.AudioContext = StereoMockAudioContext;
+
+  try {
+    browserMod.activateAudioRuntime();
+
+    const left = new Float32Array([0.25, -0.25, 0.5, -0.5]);
+    const right = new Float32Array([-0.1, 0.2, -0.3, 0.4]);
+
+    // playStereoPcm allocates a 2-channel AudioBuffer and copies L/R channels accurately
+    const genBefore = browserMod.getPlayGeneration();
+    const states = [];
+    const pStereo = browserMod.playStereoPcm(left, right, 24000, (s) => states.push(s));
+    assert.equal(browserMod.isPlaying(), true);
+    assert.equal(browserMod.getPlayGeneration(), genBefore + 1);
+
+    const stereoBuf = createdBuffers[createdBuffers.length - 1];
+    assert.equal(stereoBuf.numberOfChannels, 2);
+    assert.equal(stereoBuf.length, 4);
+    assert.equal(stereoBuf.sampleRate, 24000);
+    assert.deepEqual([...stereoBuf.getChannelData(0)], [...left]);
+    assert.deepEqual([...stereoBuf.getChannelData(1)], [...right]);
+
+    createdSources[createdSources.length - 1].onended();
+    assert.equal(await pStereo, true);
+    assert.equal(browserMod.isPlaying(), false);
+    assert.deepEqual(states, [true, false]);
+
+    // playPcm({ pcmLeft, pcmRight }) also allocates a 2-channel AudioBuffer and respects stop()
+    const pObjStereo = browserMod.playPcm({ pcmLeft: left, pcmRight: right }, 24000);
+    assert.equal(browserWasmMod.isPlaying(), true);
+    assert.equal(createdBuffers[createdBuffers.length - 1].numberOfChannels, 2);
+    browserWasmMod.stop();
+    assert.equal(await pObjStereo, false);
+    assert.equal(browserMod.isPlaying(), false);
+    createdSources[createdSources.length - 1].onended?.();
+
+    // Mono playPcm(Float32Array) remains 1-channel backwards compatible
+    const pMono = browserMod.playPcm(left, 24000);
+    assert.equal(createdBuffers[createdBuffers.length - 1].numberOfChannels, 1);
+    createdSources[createdSources.length - 1].onended();
+    assert.equal(await pMono, true);
+
+    // Stereo playback respects disposeAudioRuntime()
+    const pDispose = browserMod.playStereoPcm(left, right, 24000);
+    assert.equal(browserMod.isPlaying(), true);
+    browserMod.disposeAudioRuntime();
+    assert.equal(await pDispose, false);
+    assert.equal(browserMod.isPlaying(), false);
+    assert.equal(await browserMod.playStereoPcm(left, right, 24000), false);
+    browserMod.activateAudioRuntime();
+  } finally {
+    browserMod.disposeAudioRuntime();
+    browserMod.activateAudioRuntime();
+    if (prevAudioContext === undefined) {
+      delete globalThis.AudioContext;
+    } else {
+      globalThis.AudioContext = prevAudioContext;
+    }
+  }
+});

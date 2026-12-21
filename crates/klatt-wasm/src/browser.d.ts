@@ -23,13 +23,21 @@ import type {
   SynthesizeOptions,
   SynthesizePlanOptions,
   SynthesizeResult,
+  SynthesizeToWavOptions,
+  SynthesizeToWavResult,
 } from './index.js';
 
 export type AsyncSynthesisResult = SynthesizeResult;
+export type AsyncSynthesizeToWavResult = SynthesizeToWavResult;
 export type AsyncIpaSynthesisResult = SynthesizeIpaResult;
 export type AsyncSingResult = SingResult;
 export type AsyncSingToWavResult = SingToWavResult;
 export type AsyncStereoSingResult = StereoSingResult;
+
+export interface StereoPcmInput {
+  pcmLeft: Float32Array | ArrayLike<number>;
+  pcmRight: Float32Array | ArrayLike<number>;
+}
 
 /** Whether WebAudio playback is currently active. */
 export declare function isPlaying(): boolean;
@@ -44,11 +52,26 @@ export declare function activateAudioRuntime(): void;
 export declare function stop(): void;
 
 /**
- * Play mono PCM audio via WebAudio with automatic AudioContext resume.
+ * Play mono or stereo PCM audio via WebAudio with automatic AudioContext resume.
  * Resolves to `true` when playback finishes naturally, or `false` if interrupted/stopped/failed.
  */
 export declare function playPcm(
-  pcm: Float32Array | ArrayLike<number>,
+  pcm:
+    | Float32Array
+    | ArrayLike<number>
+    | StereoPcmInput
+    | readonly [Float32Array | ArrayLike<number>, Float32Array | ArrayLike<number>],
+  sampleRate?: number,
+  onStateChange?: ((playing: boolean) => void) | null
+): Promise<boolean>;
+
+/**
+ * Play stereo left/right PCM audio channels via WebAudio (allocating a 2-channel `AudioBuffer`).
+ * Resolves to `true` when playback finishes naturally, or `false` if interrupted/stopped/failed.
+ */
+export declare function playStereoPcm(
+  pcmLeft: Float32Array | ArrayLike<number>,
+  pcmRight: Float32Array | ArrayLike<number>,
   sampleRate?: number,
   onStateChange?: ((playing: boolean) => void) | null
 ): Promise<boolean>;
@@ -64,12 +87,31 @@ export declare function disposeAudio(): void;
 
 /**
  * Compile and synthesize an utterance asynchronously (`zh`, `ja`, `en`, `ipa`, or `'auto'`).
+ * Synonym alias for `synthesizeAsync`.
+ */
+export declare function speakAsync(
+  input: MultilingualCompileInput,
+  overrides?: SynthesizeOptions | MultilingualCompileOverrides | null,
+  options?: SynthesizePlanOptions | null
+): Promise<AsyncSynthesisResult>;
+
+/**
+ * Compile and synthesize an utterance asynchronously (`zh`, `ja`, `en`, `ipa`, or `'auto'`).
  */
 export declare function synthesizeAsync(
   input: MultilingualCompileInput,
   overrides?: SynthesizeOptions | MultilingualCompileOverrides | null,
   options?: SynthesizePlanOptions | null
 ): Promise<AsyncSynthesisResult>;
+
+/**
+ * Compile, synthesize, and export RIFF WAVE + Praat `.TextGrid` + `.tsv` asynchronously.
+ */
+export declare function synthesizeToWavAsync(
+  input: MultilingualCompileInput,
+  overrides?: SynthesizeToWavOptions | null,
+  options?: SynthesizePlanOptions | null
+): Promise<AsyncSynthesizeToWavResult>;
 
 /**
  * Explicit language-first async synthesis helper (`'zh' | 'ja' | 'en' | 'ipa' | 'auto'`).
