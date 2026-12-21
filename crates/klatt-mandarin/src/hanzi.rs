@@ -926,13 +926,6 @@ pub(crate) fn resolve_contiguous_hanzi_run_with_boundaries(
     (pinyins, word_finals)
 }
 
-pub(crate) fn resolve_contiguous_hanzi_run(
-    run_chars: &[char],
-    lexical_neutral_tone: bool,
-) -> Vec<String> {
-    resolve_contiguous_hanzi_run_with_boundaries(run_chars, lexical_neutral_tone).0
-}
-
 fn get_dictionary_candidates(ch: char, lexical_neutral_tone: bool) -> Vec<PolyphoneCandidateOption> {
     let simp_ch = trad_to_simp_char(ch);
     let mut raw_list: Vec<&str> = Vec::new();
@@ -1050,6 +1043,7 @@ fn make_pause_item(ch: char) -> UtteranceResolvedItem {
         candidates: Vec::new(),
         is_polyphone: false,
         overridden: false,
+        word_final: false,
     }
 }
 
@@ -1163,6 +1157,7 @@ fn parse_non_hanzi_segment(
                         }],
                         is_polyphone: false,
                         overridden: false,
+                        word_final: false,
                     });
                 }
                 return;
@@ -1201,6 +1196,7 @@ fn parse_non_hanzi_segment(
                             }],
                             is_polyphone: false,
                             overridden: false,
+                            word_final: false,
                         });
                     }
                     continue;
@@ -1235,6 +1231,7 @@ fn parse_non_hanzi_segment(
                         }],
                         is_polyphone: false,
                         overridden: false,
+                        word_final: false,
                     });
                 }
             }
@@ -1411,7 +1408,8 @@ pub fn resolve_utterance_input(
             pos += 1;
         }
         let run_chars = &chars[run_start..pos];
-        let run_pinyins = resolve_contiguous_hanzi_run(run_chars, lexical_neutral_tone);
+        let (run_pinyins, word_finals) =
+            resolve_contiguous_hanzi_run_with_boundaries(run_chars, lexical_neutral_tone);
 
         for (k, &hz_ch) in run_chars.iter().enumerate() {
             let idx = hanzi_index;
@@ -1445,6 +1443,7 @@ pub fn resolve_utterance_input(
                 candidates,
                 is_polyphone: is_poly,
                 overridden: has_active_override,
+                word_final: word_finals[k],
             });
         }
     }

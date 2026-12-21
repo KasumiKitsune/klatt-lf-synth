@@ -736,6 +736,7 @@ pub fn parse_tokens_from_resolution(
         } else {
             it.pinyin_num.clone()
         };
+        let start_len = tokens.len();
         for (k, part) in raw_py.split_whitespace().enumerate() {
             if let Some(mut parsed) = normalize_syllable_token(part) {
                 if matches!(it.kind, UtteranceItemKind::Hanzi | UtteranceItemKind::Number)
@@ -748,6 +749,11 @@ pub fn parse_tokens_from_resolution(
                     parsed.overridden = true;
                 }
                 tokens.push(parsed);
+            }
+        }
+        if it.word_final && tokens.len() > start_len {
+            if let Some(last) = tokens.last_mut() {
+                last.word_final = true;
             }
         }
     }
