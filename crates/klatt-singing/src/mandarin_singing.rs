@@ -250,6 +250,52 @@ fn parse_annotated_hanzi_pinyin(s: &str) -> Option<(&str, &str)> {
     }
 }
 
+fn format_singing_pinyin_labels(
+    initial: &str,
+    stem_final: &str,
+    tone: i32,
+    is_erhua: bool,
+) -> (String, String) {
+    let ortho_stem = if initial == "y" {
+        if stem_final == "v" {
+            "yu".to_string()
+        } else if let Some(rest) = stem_final.strip_prefix('v') {
+            format!("yu{rest}")
+        } else if matches!(stem_final, "i" | "in" | "ing") {
+            format!("y{stem_final}")
+        } else if let Some(rest) = stem_final.strip_prefix('i') {
+            format!("y{rest}")
+        } else {
+            format!("y{stem_final}")
+        }
+    } else if initial == "w" {
+        if stem_final == "u" {
+            "wu".to_string()
+        } else if let Some(rest) = stem_final.strip_prefix('u') {
+            format!("w{rest}")
+        } else {
+            format!("w{stem_final}")
+        }
+    } else if matches!(initial, "j" | "q" | "x") && stem_final.starts_with('v') {
+        format!("{initial}u{}", &stem_final[1..])
+    } else {
+        format!("{initial}{stem_final}")
+    };
+
+    let marked_stem = format_marked_pinyin(&ortho_stem, tone);
+    let pinyin = if is_erhua {
+        format!("{ortho_stem}{tone}r")
+    } else {
+        format!("{ortho_stem}{tone}")
+    };
+    let marked = if is_erhua {
+        format!("{marked_stem}r")
+    } else {
+        marked_stem
+    };
+    (pinyin, marked)
+}
+
 pub fn decompose_mandarin_singing_syllable(lyric_or_pinyin: &str) -> MandarinSingingSyllableDecomp {
     let trimmed = lyric_or_pinyin.trim();
     let mut py_input = trimmed.to_string();
@@ -294,43 +340,8 @@ pub fn decompose_mandarin_singing_syllable(lyric_or_pinyin: &str) -> MandarinSin
     };
     let stem_keys = resolve_stem_singing_vowel_keys(&initial, &stem_final, lexical_tone);
 
-    let ortho_stem = if initial == "y" {
-        if stem_final == "v" {
-            "yu".to_string()
-        } else if let Some(rest) = stem_final.strip_prefix('v') {
-            format!("yu{rest}")
-        } else if matches!(stem_final.as_str(), "i" | "in" | "ing") {
-            format!("y{stem_final}")
-        } else if let Some(rest) = stem_final.strip_prefix('i') {
-            format!("y{rest}")
-        } else {
-            format!("y{stem_final}")
-        }
-    } else if initial == "w" {
-        if stem_final == "u" {
-            "wu".to_string()
-        } else if let Some(rest) = stem_final.strip_prefix('u') {
-            format!("w{rest}")
-        } else {
-            format!("w{stem_final}")
-        }
-    } else if matches!(initial.as_str(), "j" | "q" | "x") && stem_final.starts_with('v') {
-        format!("{initial}u{}", &stem_final[1..])
-    } else {
-        format!("{initial}{stem_final}")
-    };
-
-    let marked_stem = format_marked_pinyin(&ortho_stem, lexical_tone);
-    let pinyin = if is_erhua {
-        format!("{ortho_stem}{lexical_tone}r")
-    } else {
-        format!("{ortho_stem}{lexical_tone}")
-    };
-    let marked = if is_erhua {
-        format!("{marked_stem}r")
-    } else {
-        marked_stem
-    };
+    let (pinyin, marked) =
+        format_singing_pinyin_labels(&initial, &stem_final, lexical_tone, is_erhua);
     let ipa = get_vowel_phone_ipa_for_syllable(&initial, &final_str).to_string();
 
     if is_erhua {
@@ -573,12 +584,10 @@ fn compute_singing_surface_tones(chars: &[char], pinyins: &[String]) -> Vec<i32>
     }
 
     // 2. Tone 3 + Tone 3 sandhi (right-to-left pairing within clause)
-    let mut i = 0usize;
-    while i + 1 < n {
+    for i in (0..(n - 1)).rev() {
         if tones[i] == 3 && tones[i + 1] == 3 {
             tones[i] = 2;
         }
-        i += 1;
     }
 
     tones
@@ -612,12 +621,14 @@ where
         }
         let chars: Vec<char> = clause_slots.iter().map(|s| s.ch).collect();
         let mut pinyins: Vec<String> = Vec::with_capacity(chars.len());
-        let mut locked = vec![false; chars.len()];
+        let mut user_locked = vec![false; chars.len()];
+        let mut polyphone_locked = vec![false; chars.len()];
 
         for (k, slot) in clause_slots.iter().enumerate() {
             if let Some(ref exp_py) = slot.explicit_pinyin {
                 pinyins.push(exp_py.clone());
-                locked[k] = true;
+                user_locked[k] = true;
+                polyphone_locked[k] = true;
             } else {
                 pinyins.push(lookup_single_hanzi_pinyin(chars[k]));
             }
@@ -626,7 +637,7 @@ where
         // Longest-match singing polyphone phrase scan (4 -> 3 -> 2 chars)
         let mut pos = 0usize;
         while pos < chars.len() {
-            if locked[pos] {
+            if polyphone_locked[pos] {
                 pos += 1;
                 continue;
             }
@@ -639,7 +650,7 @@ where
                 if pos + len > chars.len() {
                     continue;
                 }
-                if (0..len).any(|m| locked[pos + m]) {
+                if (0..len).any(|m| polyphone_locked[pos + m]) {
                     continue;
                 }
                 let sub: String = chars[pos..pos + len].iter().collect();
@@ -647,7 +658,7 @@ where
                     if py_seq.len() == len {
                         for m in 0..len {
                             pinyins[pos + m] = py_seq[m].clone();
-                            locked[pos + m] = true;
+                            polyphone_locked[pos + m] = true;
                         }
                         matched_len = len;
                         break;
@@ -657,8 +668,8 @@ where
             pos += if matched_len > 0 { matched_len } else { 1 };
         }
 
-        apply_contextual_polyphone_rules(&chars, &mut pinyins, &locked);
-        apply_singing_lyric_polyphone_extensions(&chars, &mut pinyins, &locked);
+        apply_contextual_polyphone_rules(&chars, &mut pinyins, &polyphone_locked);
+        apply_singing_lyric_polyphone_extensions(&chars, &mut pinyins, &polyphone_locked);
         let surface_tones = compute_singing_surface_tones(&chars, &pinyins);
 
         for (k, slot) in clause_slots.iter().enumerate() {
@@ -675,8 +686,16 @@ where
             }
             let mut decomp = decompose_mandarin_singing_syllable(&py);
             // Apply sandhi surface tone for ornamental pitch-contour hints unless user explicitly locked pinyin
-            if !locked[k] && surface_tones[k] != decomp.lexical_tone {
+            if !user_locked[k] && surface_tones[k] != decomp.lexical_tone {
                 decomp.lexical_tone = surface_tones[k];
+                let (pinyin, marked) = format_singing_pinyin_labels(
+                    &decomp.initial,
+                    &decomp.stem_final,
+                    decomp.lexical_tone,
+                    decomp.is_erhua,
+                );
+                decomp.pinyin = pinyin;
+                decomp.marked = marked;
                 let refreshed = resolve_stem_singing_vowel_keys(
                     &decomp.initial,
                     &decomp.stem_final,
@@ -897,4 +916,154 @@ where
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_builtin_phrase_sandhi_preserves_polyphone_stems_and_syncs_labels() {
+        // `一只`: `一` before T1 (`zhi1`) -> T4 (`yi4` / `yì`)
+        let yizhi = resolve_mandarin_singing_lyrics(&["一", "只"]);
+        assert_eq!(yizhi[0].lexical_tone, 4);
+        assert_eq!(yizhi[0].pinyin, "yi4");
+        assert_eq!(yizhi[0].marked, "yì");
+        assert_eq!(yizhi[0].phonetic_text, "yì");
+        assert_eq!(yizhi[1].pinyin, "zhi1");
+        assert_eq!(yizhi[1].marked, "zhī");
+
+        // `一行泪`: phrase locks `行 -> hang2`, while `一` before T2 -> T4 (`yi4` / `yì`)
+        let yihanglei = resolve_mandarin_singing_lyrics(&["一", "行", "泪"]);
+        assert_eq!(yihanglei[0].lexical_tone, 4);
+        assert_eq!(yihanglei[0].pinyin, "yi4");
+        assert_eq!(yihanglei[0].marked, "yì");
+        assert_eq!(yihanglei[0].phonetic_text, "yì");
+        assert_eq!(yihanglei[1].pinyin, "hang2");
+        assert_eq!(yihanglei[1].marked, "háng");
+        assert_eq!(yihanglei[2].pinyin, "lei4");
+
+        // `一目了然`: phrase locks `了 -> liao3`, while `一` before T4 (`mu4`) -> T2 (`yi2` / `yí`)
+        let yimuliaoran = resolve_mandarin_singing_lyrics(&["一", "目", "了", "然"]);
+        assert_eq!(yimuliaoran[0].lexical_tone, 2);
+        assert_eq!(yimuliaoran[0].pinyin, "yi2");
+        assert_eq!(yimuliaoran[0].marked, "yí");
+        assert_eq!(yimuliaoran[0].phonetic_text, "yí");
+        assert_eq!(yimuliaoran[1].pinyin, "mu4");
+        assert_eq!(yimuliaoran[2].pinyin, "liao3");
+        assert_eq!(yimuliaoran[2].marked, "liǎo");
+        assert_eq!(yimuliaoran[3].pinyin, "ran2");
+
+        // T3+T3 built-in phrases: `只好`, `只有`, `少许`
+        let zhihao = resolve_mandarin_singing_lyrics(&["只", "好"]);
+        assert_eq!(zhihao[0].lexical_tone, 2);
+        assert_eq!(zhihao[0].pinyin, "zhi2");
+        assert_eq!(zhihao[0].marked, "zhí");
+        assert_eq!(zhihao[0].phonetic_text, "zhí");
+        assert_eq!(zhihao[1].lexical_tone, 3);
+        assert_eq!(zhihao[1].pinyin, "hao3");
+
+        let zhiyou = resolve_mandarin_singing_lyrics(&["只", "有"]);
+        assert_eq!(zhiyou[0].lexical_tone, 2);
+        assert_eq!(zhiyou[0].pinyin, "zhi2");
+        assert_eq!(zhiyou[0].marked, "zhí");
+        assert_eq!(zhiyou[0].phonetic_text, "zhí");
+        assert_eq!(zhiyou[1].lexical_tone, 3);
+        assert_eq!(zhiyou[1].pinyin, "you3");
+
+        let shaoxu = resolve_mandarin_singing_lyrics(&["少", "许"]);
+        assert_eq!(shaoxu[0].lexical_tone, 2);
+        assert_eq!(shaoxu[0].pinyin, "shao2");
+        assert_eq!(shaoxu[0].marked, "sháo");
+        assert_eq!(shaoxu[0].phonetic_text, "sháo");
+        assert_eq!(shaoxu[1].lexical_tone, 3);
+        assert_eq!(shaoxu[1].pinyin, "xu3");
+
+        // `不` + T4 sandhi: `不会` -> `bu2 hui4`
+        let buhui = resolve_mandarin_singing_lyrics(&["不", "会"]);
+        assert_eq!(buhui[0].lexical_tone, 2);
+        assert_eq!(buhui[0].pinyin, "bu2");
+        assert_eq!(buhui[0].marked, "bú");
+        assert_eq!(buhui[0].phonetic_text, "bú");
+        assert_eq!(buhui[1].lexical_tone, 4);
+    }
+
+    #[test]
+    fn test_builtin_phrase_neutral_tone_bu5_preserved() {
+        let liaobuqi = resolve_mandarin_singing_lyrics(&["了", "不", "起"]);
+        assert_eq!(liaobuqi[0].pinyin, "liao3");
+        assert_eq!(liaobuqi[1].lexical_tone, 5);
+        assert_eq!(liaobuqi[1].pinyin, "bu5");
+        assert_eq!(liaobuqi[1].marked, "bu");
+        assert_eq!(liaobuqi[2].pinyin, "qi3");
+
+        let shebude = resolve_mandarin_singing_lyrics(&["舍", "不", "得"]);
+        assert_eq!(shebude[0].pinyin, "she3");
+        assert_eq!(shebude[1].lexical_tone, 5);
+        assert_eq!(shebude[1].pinyin, "bu5");
+        assert_eq!(shebude[1].marked, "bu");
+    }
+
+    #[test]
+    fn test_explicit_user_pinyin_override_skips_sandhi_and_preserves_labels() {
+        let yi_override = resolve_mandarin_singing_lyrics(&["一(yi1)", "只"]);
+        assert_eq!(yi_override[0].lexical_tone, 1);
+        assert_eq!(yi_override[0].pinyin, "yi1");
+        assert_eq!(yi_override[0].marked, "yī");
+        assert_eq!(yi_override[0].phonetic_text, "yī");
+        assert_eq!(yi_override[1].pinyin, "zhi1");
+
+        let t3_override = resolve_mandarin_singing_lyrics(&["好(hao3)", "好"]);
+        assert_eq!(t3_override[0].lexical_tone, 3);
+        assert_eq!(t3_override[0].pinyin, "hao3");
+        assert_eq!(t3_override[0].marked, "hǎo");
+        assert_eq!(t3_override[0].phonetic_text, "hǎo");
+        assert_eq!(t3_override[1].lexical_tone, 3);
+    }
+
+    #[test]
+    fn test_erhua_sandhi_preserves_r_suffix_and_syncs_labels() {
+        let erhua = resolve_mandarin_singing_lyrics(&["点儿", "好"]);
+        assert!(erhua[0].is_erhua);
+        assert_eq!(erhua[0].lexical_tone, 2);
+        assert_eq!(erhua[0].pinyin, "dian2r");
+        assert_eq!(erhua[0].marked, "diánr");
+        assert_eq!(erhua[0].phonetic_text, "diánr");
+        assert_eq!(erhua[1].lexical_tone, 3);
+        assert_eq!(erhua[1].pinyin, "hao3");
+    }
+
+    #[test]
+    fn test_right_to_left_t3_sandhi_chains() {
+        let three_chars = vec!['我', '很', '好'];
+        let three_py = vec!["wo3".to_string(), "hen3".to_string(), "hao3".to_string()];
+        assert_eq!(
+            compute_singing_surface_tones(&three_chars, &three_py),
+            vec![3, 2, 3]
+        );
+
+        let four_chars = vec!['我', '也', '很', '好'];
+        let four_py = vec![
+            "wo3".to_string(),
+            "ye3".to_string(),
+            "hen3".to_string(),
+            "hao3".to_string(),
+        ];
+        assert_eq!(
+            compute_singing_surface_tones(&four_chars, &four_py),
+            vec![2, 3, 2, 3]
+        );
+
+        let resolved3 = resolve_mandarin_singing_lyrics(&["我", "很", "好"]);
+        let tones3: Vec<i32> = resolved3.iter().map(|n| n.lexical_tone).collect();
+        let marked3: Vec<&str> = resolved3.iter().map(|n| n.phonetic_text.as_str()).collect();
+        assert_eq!(tones3, vec![3, 2, 3]);
+        assert_eq!(marked3, vec!["wǒ", "hén", "hǎo"]);
+
+        let resolved4 = resolve_mandarin_singing_lyrics(&["我", "也", "很", "好"]);
+        let tones4: Vec<i32> = resolved4.iter().map(|n| n.lexical_tone).collect();
+        let marked4: Vec<&str> = resolved4.iter().map(|n| n.phonetic_text.as_str()).collect();
+        assert_eq!(tones4, vec![2, 3, 2, 3]);
+        assert_eq!(marked4, vec!["wó", "yě", "hén", "hǎo"]);
+    }
 }
