@@ -1,7 +1,7 @@
 /**
  * Cross-target binding defaults parity tests for `klatt-lf-synth` (WASM).
  *
- * Verifies alignment with `klatt-core` and `klatt-py` v0.8.0:
+ * Verifies alignment with `klatt-core` and `klatt-py` v0.7.3:
  * 1. `encodeWav` defaults to 44100 Hz while `encodeWavStereo` remains 24000 Hz.
  * 2. `{ noiseFloorDb: null }` clears style/score noise floors unless `clearNoiseFloor: false`.
  * 3. `getPresets()` returns the default `'zh'` pack, while `'all'` and `'*'` return the 4-language map.
@@ -22,8 +22,8 @@ import {
   version,
 } from '../dist/index.js';
 
-test('v0.8.0 binding defaults parity: version, encodeWav, getPresets, noiseFloorDb, compileIpaUtterance', () => {
-  assert.equal(version(), '0.8.0');
+test('v0.7.3 binding defaults parity: version, encodeWav, getPresets, noiseFloorDb, compileIpaUtterance', () => {
+  assert.equal(version(), '0.7.3');
 
   // 1. Default encodeWav uses 44100 Hz matching default speak(); encodeWavStereo stays 24000 Hz
   const speech = speak('hello');

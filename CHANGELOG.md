@@ -2,7 +2,7 @@
 
 All notable changes to `klatt-lf-synth` are documented in this file.
 
-## [0.8.0]
+## [0.7.3]
 
 ### Breaking / Behavioral Alignment Changes
 Aligned Python (`klatt-py`) and WebAssembly (`klatt-wasm`) bindings directly to `klatt-core` defaults so all three targets share one consistent behavioral contract:

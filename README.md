@@ -15,7 +15,7 @@ Pure-Rust core for Python (PyPI) and JavaScript/TypeScript (npm / WebAssembly)
 
 <br />
 
-[![Version](https://img.shields.io/badge/version-0.8.0-00d4ee?style=flat-square&labelColor=121a24)](./Cargo.toml)
+[![Version](https://img.shields.io/badge/version-0.7.3-00d4ee?style=flat-square&labelColor=121a24)](./Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-ff6b1a?style=flat-square&labelColor=121a24)](./LICENSE)
 [![Python: 3.11+ abi3](https://img.shields.io/badge/Python-3.11%2B%20abi3-3776AB?style=flat-square&labelColor=121a24&logo=python&logoColor=white)](./crates/klatt-py)
 [![WASM: ESM](https://img.shields.io/badge/WASM-Sync%20%26%20Streaming%20ESM-F7DF1E?style=flat-square&labelColor=121a24&logo=webassembly&logoColor=white)](./crates/klatt-wasm)
