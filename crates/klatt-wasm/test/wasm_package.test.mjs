@@ -8,11 +8,12 @@
  */
 
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   ALL_PHONETICS_LANGUAGES,
@@ -536,12 +537,17 @@ test('/browser async synthesis, WebAudio playback runtime & v0.5.x subpath expor
     'dist/klatt_lf_synth.wasm',
     'dist/browser.js',
     'dist/browser.d.ts',
+    'dist/browser-runtime.js',
     'dist/browser-wasm.js',
     'dist/browser-wasm.d.ts',
   ]) {
     assert.ok(pkgJson.files.includes(fileEntry), `Missing files entry: ${fileEntry}`);
   }
   assert.ok(existsSync(path.resolve(__dirname, '../dist/types.d.ts')), 'Missing dist/types.d.ts');
+  assert.ok(
+    existsSync(path.resolve(__dirname, '../dist/browser-runtime.js')),
+    'Missing dist/browser-runtime.js'
+  );
 
   const indexDts = readFileSync(path.resolve(__dirname, '../src/index.d.ts'), 'utf8');
   const wasmDts = readFileSync(path.resolve(__dirname, '../src/wasm.d.ts'), 'utf8');
@@ -627,13 +633,25 @@ test('/browser-wasm external-WASM WebAudio runtime & async schedulers without to
     path.resolve(__dirname, '../dist/browser-wasm.js'),
     'utf8'
   );
+  const browserRuntimeSrc = readFileSync(
+    path.resolve(__dirname, '../dist/browser-runtime.js'),
+    'utf8'
+  );
   assert.ok(
     browserWasmSrc.includes("from './wasm.js'"),
     'dist/browser-wasm.js must import from ./wasm.js'
   );
   assert.ok(
+    browserWasmSrc.includes("from './browser-runtime.js'"),
+    'dist/browser-wasm.js must import from ./browser-runtime.js'
+  );
+  assert.ok(
     !browserWasmSrc.includes('./index.js'),
     'dist/browser-wasm.js must NEVER import ./index.js'
+  );
+  assert.ok(
+    !browserRuntimeSrc.includes('./index.js'),
+    'dist/browser-runtime.js must NEVER import ./index.js'
   );
 
   const browserWasmMod = await import('../dist/browser-wasm.js');
@@ -926,5 +944,324 @@ test('TypeScript-declared IPA enums, prosodyContext, and TSV tier aliases deseri
   for (const tier of ['units', 'syllables', 'notes', 'moras', 'words']) {
     const tsv = groundTruthToTsv(baseWav.groundTruth, { tier });
     assert.equal(tsv, unitsTsv, `Expected TSV tier '${tier}' to match 'units'`);
+  }
+});
+
+test('shared browser audio runtime: re-entrancy, closing recovery, close() rejection, timer cleanup & cross-entry coordination', async () => {
+  const browserMod = await import('../dist/browser.js');
+  const browserWasmMod = await import('../dist/browser-wasm.js');
+
+  // Both entry points must share one unified WebAudio playback controller
+  assert.equal(browserMod.playPcm, browserWasmMod.playPcm);
+  assert.equal(browserMod.stop, browserWasmMod.stop);
+  assert.equal(browserMod.isPlaying, browserWasmMod.isPlaying);
+  assert.equal(browserMod.getPlayGeneration, browserWasmMod.getPlayGeneration);
+  assert.equal(browserMod.activateAudioRuntime, browserWasmMod.activateAudioRuntime);
+  assert.equal(browserMod.disposeAudioRuntime, browserWasmMod.disposeAudioRuntime);
+
+  const prevAudioContext = globalThis.AudioContext;
+  const prevSetTimeout = globalThis.setTimeout;
+  const prevClearTimeout = globalThis.clearTimeout;
+  const samplePcm = new Float32Array([0.1, -0.1, 0.2, -0.2]);
+
+  const contexts = [];
+  const createdSources = [];
+  const createdGains = [];
+  let rejectNextClose = false;
+
+  class LifecycleMockAudioContext {
+    constructor() {
+      this.state = 'running';
+      this.currentTime = 2.0;
+      this.destination = { id: 'dest' };
+      this.closeCalls = 0;
+      contexts.push(this);
+    }
+    async resume() {
+      this.state = 'running';
+    }
+    close() {
+      this.closeCalls++;
+      if (rejectNextClose) {
+        rejectNextClose = false;
+        return Promise.reject(new Error('Simulated AudioContext.close() failure'));
+      }
+      this.state = 'closed';
+      return Promise.resolve();
+    }
+    createBuffer(channels, length, sampleRate) {
+      const data = new Float32Array(length);
+      return {
+        numberOfChannels: channels,
+        length,
+        sampleRate,
+        getChannelData: () => data,
+      };
+    }
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        onended: null,
+        startedAt: null,
+        stoppedAt: null,
+        disconnected: false,
+        connect() {},
+        disconnect() {
+          this.disconnected = true;
+        },
+        start(when = 0) {
+          this.startedAt = when;
+        },
+        stop(when) {
+          this.stoppedAt = when ?? 0;
+        },
+      };
+      createdSources.push(src);
+      return src;
+    }
+    createGain() {
+      const ramps = [];
+      const gainNode = {
+        ramps,
+        disconnected: false,
+        gain: {
+          value: 1,
+          cancelScheduledValues() {},
+          setValueAtTime() {},
+          linearRampToValueAtTime(val, time) {
+            ramps.push({ val, time });
+          },
+        },
+        connect() {},
+        disconnect() {
+          this.disconnected = true;
+        },
+      };
+      createdGains.push(gainNode);
+      return gainNode;
+    }
+  }
+
+  globalThis.AudioContext = LifecycleMockAudioContext;
+  const unhandledRejections = [];
+  const onUnhandledRejection = (reason) => {
+    unhandledRejections.push(reason);
+  };
+  process.on('unhandledRejection', onUnhandledRejection);
+
+  try {
+    browserMod.activateAudioRuntime();
+
+    // 1) Cross-entry coordination: start via /browser, observe & stop via /browser-wasm
+    const pCross = browserMod.playPcm(samplePcm, 24000);
+    assert.equal(browserWasmMod.isPlaying(), true);
+    const genDuringCross = browserMod.getPlayGeneration();
+    assert.equal(browserWasmMod.getPlayGeneration(), genDuringCross);
+    browserWasmMod.stop();
+    assert.equal(await pCross, false);
+    assert.equal(browserMod.isPlaying(), false);
+    assert.equal(browserWasmMod.isPlaying(), false);
+    createdSources[createdSources.length - 1].onended?.();
+
+    // 2) Re-entrant onStateChange(true) calling stop()
+    const stopStates = [];
+    const srcIdxBeforeStop = createdSources.length;
+    const pReentrantStop = browserMod.playPcm(samplePcm, 24000, (playing) => {
+      stopStates.push(playing);
+      if (playing) {
+        browserMod.stop();
+      }
+    });
+    assert.equal(await pReentrantStop, false);
+    assert.equal(createdSources[srcIdxBeforeStop].startedAt, null, 'stopped source must never call start(0)');
+    assert.equal(browserMod.isPlaying(), false);
+    assert.deepEqual(stopStates, [true, false]);
+    createdSources[srcIdxBeforeStop].onended?.();
+
+    // 3) Re-entrant onStateChange(true) calling disposeAudioRuntime()
+    const disposeStates = [];
+    const srcIdxBeforeDispose = createdSources.length;
+    const pReentrantDispose = browserMod.playPcm(samplePcm, 24000, (playing) => {
+      disposeStates.push(playing);
+      if (playing) {
+        browserMod.disposeAudioRuntime();
+      }
+    });
+    assert.equal(await pReentrantDispose, false);
+    assert.equal(createdSources[srcIdxBeforeDispose].startedAt, null, 'disposed source must never call start(0)');
+    assert.equal(browserMod.isPlaying(), false);
+    assert.deepEqual(disposeStates, [true, false]);
+    browserMod.activateAudioRuntime();
+
+    // 4) Re-entrant onStateChange(true) calling nested playPcm()
+    const outerStates = [];
+    const innerStates = [];
+    let pInner = null;
+    const srcIdxBeforeNested = createdSources.length;
+    const pOuter = browserMod.playPcm(samplePcm, 24000, (playing) => {
+      outerStates.push(playing);
+      if (playing) {
+        pInner = browserMod.playPcm(samplePcm, 24000, (s) => innerStates.push(s));
+      }
+    });
+    assert.equal(await pOuter, false);
+    assert.ok(pInner !== null);
+    assert.equal(
+      createdSources[srcIdxBeforeNested].startedAt,
+      null,
+      'superseded outer source must never call start(0)'
+    );
+    const innerSource = createdSources[srcIdxBeforeNested + 1];
+    assert.equal(innerSource.startedAt, 0, 'inner nested source must call start(0)');
+    assert.equal(browserMod.isPlaying(), true);
+    assert.deepEqual(outerStates, [true, false]);
+    assert.deepEqual(innerStates, [true]);
+    innerSource.onended();
+    assert.equal(await pInner, true);
+    assert.equal(browserMod.isPlaying(), false);
+    assert.deepEqual(innerStates, [true, false]);
+
+    // 5) Rejecting AudioContext.close() inside disposeAudioRuntime() produces zero unhandled rejections
+    const pBeforeRejectClose = browserMod.playPcm(samplePcm, 24000);
+    rejectNextClose = true;
+    const ctxBeforeRejectClose = contexts[contexts.length - 1];
+    browserMod.disposeAudioRuntime();
+    assert.equal(await pBeforeRejectClose, false);
+    assert.equal(ctxBeforeRejectClose.closeCalls, 1);
+    await new Promise((resolve) => prevSetTimeout(resolve, 15));
+    assert.equal(unhandledRejections.length, 0, 'rejecting close() must not cause unhandledRejection');
+    browserMod.activateAudioRuntime();
+
+    // 6) state === 'closing' recovery: cleanup skips ramp, dispose skips close(), getAudioContext allocates a fresh context
+    const pClosing = browserMod.playPcm(samplePcm, 24000);
+    const closingCtx = contexts[contexts.length - 1];
+    const closingGain = createdGains[createdGains.length - 1];
+    const contextsBeforeRecovery = contexts.length;
+    closingCtx.state = 'closing';
+
+    browserMod.stop();
+    assert.equal(await pClosing, false);
+    assert.equal(closingGain.ramps.length, 0, 'cleanupCurrentNodes must not ramp on a closing context');
+
+    const pRecovered = browserMod.playPcm(samplePcm, 24000);
+    assert.equal(
+      contexts.length,
+      contextsBeforeRecovery + 1,
+      'getAudioContext must allocate a fresh AudioContext when previous state is closing'
+    );
+    const recoveredCtx = contexts[contexts.length - 1];
+    assert.notEqual(recoveredCtx, closingCtx);
+    createdSources[createdSources.length - 1].onended();
+    assert.equal(await pRecovered, true);
+
+    // disposeAudioRuntime skips close() when context is already 'closing'
+    recoveredCtx.state = 'closing';
+    const closeCallsBeforeDispose = recoveredCtx.closeCalls;
+    browserMod.disposeAudioRuntime();
+    assert.equal(recoveredCtx.closeCalls, closeCallsBeforeDispose);
+    browserMod.activateAudioRuntime();
+
+    // 7) Firing prevSource.onended before 25 ms clears the fallback setTimeout handle
+    const scheduled25ms = [];
+    const clearedHandles = [];
+    globalThis.setTimeout = (fn, delay, ...rest) => {
+      const handle = prevSetTimeout(fn, delay, ...rest);
+      if (delay === 25) {
+        scheduled25ms.push(handle);
+      }
+      return handle;
+    };
+    globalThis.clearTimeout = (handle) => {
+      clearedHandles.push(handle);
+      return prevClearTimeout(handle);
+    };
+
+    try {
+      const pTimer = browserMod.playPcm(samplePcm, 24000);
+      const timerSource = createdSources[createdSources.length - 1];
+      const timerGain = createdGains[createdGains.length - 1];
+      browserMod.stop();
+      assert.equal(await pTimer, false);
+      assert.equal(scheduled25ms.length, 1, 'stop() fade-out must schedule one 25 ms fallback timer');
+      assert.equal(typeof timerSource.onended, 'function');
+
+      // Fire onended before 25 ms elapses
+      timerSource.onended();
+      assert.ok(
+        clearedHandles.includes(scheduled25ms[0]),
+        'finalizeDisconnect must call clearTimeout on the 25 ms fallback timer'
+      );
+      assert.equal(timerSource.disconnected, true);
+      assert.equal(timerGain.disconnected, true);
+    } finally {
+      globalThis.setTimeout = prevSetTimeout;
+      globalThis.clearTimeout = prevClearTimeout;
+    }
+  } finally {
+    process.off('unhandledRejection', onUnhandledRejection);
+    browserMod.disposeAudioRuntime();
+    browserMod.activateAudioRuntime();
+    globalThis.setTimeout = prevSetTimeout;
+    globalThis.clearTimeout = prevClearTimeout;
+    if (prevAudioContext === undefined) {
+      delete globalThis.AudioContext;
+    } else {
+      globalThis.AudioContext = prevAudioContext;
+    }
+  }
+});
+
+test('dist/index.js releases WASM_B64 after ensureInit() / init() succeeds and retains it on failure for retry', async () => {
+  const indexJsPath = path.resolve(__dirname, '../dist/index.js');
+  const indexJsSrc = readFileSync(indexJsPath, 'utf8');
+
+  assert.ok(indexJsSrc.includes('let WASM_B64 = '), 'dist/index.js must declare let WASM_B64');
+  assert.ok(!indexJsSrc.includes('const WASM_B64 = '), 'dist/index.js must not declare const WASM_B64');
+  assert.ok(indexJsSrc.includes("WASM_B64 = '';"), 'dist/index.js must clear WASM_B64 after instantiation');
+
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'klatt-wasm-b64-test-'));
+  try {
+    const instrumentedPath = path.join(tmpDir, 'index-instrumented.mjs');
+    writeFileSync(
+      instrumentedPath,
+      `${indexJsSrc}\nexport function __getWasmB64ForTest() { return WASM_B64; }\n`,
+      'utf8'
+    );
+
+    // 1) Synchronous ensureInit(): retain WASM_B64 if instantiation throws, clear after retry succeeds
+    const syncMod = await import(`${pathToFileURL(instrumentedPath).href}?case=sync`);
+    assert.ok(syncMod.__getWasmB64ForTest().length > 1000, 'WASM_B64 must be populated before init');
+
+    const OrigWasmModule = WebAssembly.Module;
+    let shouldFailOnce = true;
+    WebAssembly.Module = function FailingModuleOnce(...args) {
+      if (shouldFailOnce) {
+        shouldFailOnce = false;
+        throw new Error('Simulated WebAssembly.Module failure');
+      }
+      return new OrigWasmModule(...args);
+    };
+    try {
+      assert.throws(() => syncMod.ensureInit(), /Simulated WebAssembly\.Module failure/);
+      assert.ok(
+        syncMod.__getWasmB64ForTest().length > 1000,
+        'WASM_B64 must remain intact when instantiation throws so callers can retry'
+      );
+    } finally {
+      WebAssembly.Module = OrigWasmModule;
+    }
+
+    syncMod.ensureInit();
+    assert.equal(syncMod.__getWasmB64ForTest(), '', 'WASM_B64 must be cleared after ensureInit() succeeds');
+    assert.equal(syncMod.version(), '0.7.2');
+
+    // 2) Async init() (__wbg_init): clears WASM_B64 after instantiation succeeds
+    const asyncMod = await import(`${pathToFileURL(instrumentedPath).href}?case=async`);
+    assert.ok(asyncMod.__getWasmB64ForTest().length > 1000);
+    await asyncMod.init();
+    assert.equal(asyncMod.__getWasmB64ForTest(), '', 'WASM_B64 must be cleared after init() succeeds');
+    assert.equal(asyncMod.version(), '0.7.2');
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 });

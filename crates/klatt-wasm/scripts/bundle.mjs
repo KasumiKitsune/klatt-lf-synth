@@ -39,6 +39,7 @@ const SRC_DTS_PATH = path.join(CRATE_DIR, 'src', 'index.d.ts');
 const SRC_WASM_DTS_PATH = path.join(CRATE_DIR, 'src', 'wasm.d.ts');
 const SRC_BROWSER_JS_PATH = path.join(CRATE_DIR, 'src', 'browser.js');
 const SRC_BROWSER_DTS_PATH = path.join(CRATE_DIR, 'src', 'browser.d.ts');
+const SRC_BROWSER_RUNTIME_JS_PATH = path.join(CRATE_DIR, 'src', 'browser-runtime.js');
 const SRC_BROWSER_WASM_JS_PATH = path.join(CRATE_DIR, 'src', 'browser-wasm.js');
 const SRC_BROWSER_WASM_DTS_PATH = path.join(CRATE_DIR, 'src', 'browser-wasm.d.ts');
 
@@ -146,7 +147,19 @@ function transformGlueToSyncSingleFileEsm(rawGlueJs, wasmBase64, pkgVersion) {
     "if (typeof module_or_path === 'undefined') {\n        module_or_path = decodeBase64(WASM_B64);\n    }"
   );
 
-  // 2) Automatically call `ensureInit();` on the first line of every exported WASM binding function
+  // 2) Release embedded Base64 payload after successful instantiation via initSync or __wbg_init
+  //    while keeping WASM_B64 intact if instantiation throws so callers can retry.
+  const finalizeReturnRe = /return __wbg_finalize_init\(instance, module\);/g;
+  if (!finalizeReturnRe.test(code)) {
+    throw new Error('Could not locate __wbg_finalize_init return in wasm-bindgen glue');
+  }
+  finalizeReturnRe.lastIndex = 0;
+  code = code.replace(
+    finalizeReturnRe,
+    "const result = __wbg_finalize_init(instance, module);\n    WASM_B64 = '';\n    return result;"
+  );
+
+  // 3) Automatically call `ensureInit();` on the first line of every exported WASM binding function
   //    (excluding `initSync` and `ensureInit`).
   code = code.replace(
     /export function ([A-Za-z0-9_]+)\(([^)]*)\)\s*\{/g,
@@ -171,7 +184,7 @@ function transformGlueToSyncSingleFileEsm(rawGlueJs, wasmBase64, pkgVersion) {
   ].join('\n');
 
   const syncRuntimeBlock = `
-const WASM_B64 = ${JSON.stringify(wasmBase64)};
+let WASM_B64 = ${JSON.stringify(wasmBase64)};
 
 function decodeBase64(b64) {
     if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
@@ -194,6 +207,7 @@ function decodeBase64(b64) {
 export function ensureInit() {
     if (wasm === undefined) {
         initSync({ module: decodeBase64(WASM_B64) });
+        WASM_B64 = '';
     }
     return wasm;
 }
@@ -362,6 +376,7 @@ function main() {
     const wasmDtsPath = path.join(distDir, 'wasm.d.ts');
     const browserJsPath = path.join(distDir, 'browser.js');
     const browserDtsPath = path.join(distDir, 'browser.d.ts');
+    const browserRuntimeJsPath = path.join(distDir, 'browser-runtime.js');
     const browserWasmJsPath = path.join(distDir, 'browser-wasm.js');
     const browserWasmDtsPath = path.join(distDir, 'browser-wasm.d.ts');
     copyFileSync(SRC_TYPES_DTS_PATH, typesDtsPath);
@@ -369,6 +384,7 @@ function main() {
     copyFileSync(SRC_WASM_DTS_PATH, wasmDtsPath);
     copyFileSync(SRC_BROWSER_JS_PATH, browserJsPath);
     copyFileSync(SRC_BROWSER_DTS_PATH, browserDtsPath);
+    copyFileSync(SRC_BROWSER_RUNTIME_JS_PATH, browserRuntimeJsPath);
     copyFileSync(SRC_BROWSER_WASM_JS_PATH, browserWasmJsPath);
     copyFileSync(SRC_BROWSER_WASM_DTS_PATH, browserWasmDtsPath);
 
@@ -434,6 +450,9 @@ function main() {
     const browserJsBytes = browserJsBuf.byteLength;
     const browserJsGzip = gzip9Size(browserJsBuf);
     const browserDtsBytes = statSync(browserDtsPath).size;
+    const browserRuntimeJsBuf = readFileSync(browserRuntimeJsPath);
+    const browserRuntimeJsBytes = browserRuntimeJsBuf.byteLength;
+    const browserRuntimeJsGzip = gzip9Size(browserRuntimeJsBuf);
     const browserWasmJsBuf = readFileSync(browserWasmJsPath);
     const browserWasmJsBytes = browserWasmJsBuf.byteLength;
     const browserWasmJsGzip = gzip9Size(browserWasmJsBuf);
@@ -449,6 +468,7 @@ function main() {
     console.log(`  TypeScript dist/wasm.d.ts     : ${formatBytes(wasmDtsBytes)}`);
     console.log(`  Browser dist/browser.js       : ${formatBytes(browserJsBytes)} | gzip -9: ${formatBytes(browserJsGzip)}`);
     console.log(`  Browser dist/browser.d.ts     : ${formatBytes(browserDtsBytes)}`);
+    console.log(`  Browser dist/browser-runtime.js: ${formatBytes(browserRuntimeJsBytes)} | gzip -9: ${formatBytes(browserRuntimeJsGzip)}`);
     console.log(`  Browser-WASM dist/browser-wasm.js  : ${formatBytes(browserWasmJsBytes)} | gzip -9: ${formatBytes(browserWasmJsGzip)}`);
     console.log(`  Browser-WASM dist/browser-wasm.d.ts: ${formatBytes(browserWasmDtsBytes)}`);
     if (tgzPath && existsSync(tgzPath)) {

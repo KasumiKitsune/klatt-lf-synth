@@ -78,6 +78,7 @@
     "dist/klatt_lf_synth.wasm",
     "dist/browser.js",
     "dist/browser.d.ts",
+    "dist/browser-runtime.js",
     "dist/browser-wasm.js",
     "dist/browser-wasm.d.ts",
     "README.md",

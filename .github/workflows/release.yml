@@ -176,6 +176,7 @@ jobs:
             crates/klatt-wasm/dist/klatt_lf_synth.wasm
             crates/klatt-wasm/dist/browser.js
             crates/klatt-wasm/dist/browser.d.ts
+            crates/klatt-wasm/dist/browser-runtime.js
             crates/klatt-wasm/dist/browser-wasm.js
             crates/klatt-wasm/dist/browser-wasm.d.ts
 
