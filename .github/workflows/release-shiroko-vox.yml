@@ -1,0 +1,101 @@
+name: Release Shiroko Vox GUI
+
+on:
+  push:
+    tags:
+      - "shiroko-vox-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-tauri:
+    name: Build & Release (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS Apple Silicon
+            platform: macos-latest
+            rust_target: aarch64-apple-darwin
+            args: "--target aarch64-apple-darwin"
+          - label: macOS Intel
+            platform: macos-latest
+            rust_target: x86_64-apple-darwin
+            args: "--target x86_64-apple-darwin"
+          - label: Linux x64
+            platform: ubuntu-22.04
+            rust_target: ""
+            args: ""
+          - label: Windows x64
+            platform: windows-latest
+            rust_target: ""
+            args: ""
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: examples/shiroko-vox/package-lock.json
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./examples/shiroko-vox/src-tauri -> target"
+
+      - name: Install Linux Tauri v2 dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Install frontend dependencies & typecheck
+        working-directory: examples/shiroko-vox
+        run: |
+          npm ci
+          npm run typecheck
+
+      - name: Build & release Tauri bundle
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: examples/shiroko-vox
+          tagName: shiroko-vox-v__VERSION__
+          releaseName: "Shiroko Vox v__VERSION__"
+          releaseBody: "Cross-platform desktop release of Shiroko Vox powered by klatt-lf-synth."
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}
+
+      - name: Package & upload Windows x64 portable zip
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ver = (Get-Content -Raw examples/shiroko-vox/package.json | ConvertFrom-Json).version
+          $tag = "shiroko-vox-v$ver"
+          $zipName = "shiroko-vox-v$ver-win64-portable.zip"
+          $files = @(
+            "examples/shiroko-vox/src-tauri/target/release/shiroko-vox.exe",
+            "examples/shiroko-vox/README.md"
+          )
+          $dll = "examples/shiroko-vox/src-tauri/target/release/WebView2Loader.dll"
+          if (Test-Path $dll) {
+            $files += $dll
+          }
+          Compress-Archive -Path $files -DestinationPath $zipName -CompressionLevel Optimal -Force
+          gh release upload $tag $zipName --clobber

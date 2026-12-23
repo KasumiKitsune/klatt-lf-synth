@@ -1,0 +1,89 @@
+:root {
+  color-scheme: light only;
+
+  /* Shiroko Vox · 晴岚和纸浅色表面系统（3 层哑光硬件反差强化） */
+  --bg-canvas: #F5F3EC;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #F1EFE8;
+  --bg-well: #E9E4DA;
+  --bg-hover: #EFECE4;
+  --bg-active: #E3DDD1;
+
+  /* 线框与 PBT 哑光键帽底沿（纯平实色暖石边，无模糊投影） */
+  --border-subtle: #E8E3D9;
+  --border-default: #D9D3C7;
+  --border-strong: #C2BBB0;
+  --rim-tactile: #C9C3B6;
+  --rim-active: #B2ABA0;
+
+  /* 文字层级 */
+  --text-primary: #1F2328;
+  --text-secondary: #5D626B;
+  --text-tertiary: #636973;
+  --text-on-accent: #FFFFFF;
+
+  /* 晴空靛蓝主强调色（同步应用于白狐图标与断口 UI 图标点缀） */
+  --accent-primary: #255C99;
+  --accent-hover: #1E4D82;
+  --accent-rim: #173C66;
+  --accent-tint: #E8F0F8;
+  --accent-tint-strong: #D3E2F2;
+
+  /* 语义状态与发声极性 */
+  --status-safe: #3A785B;
+  --status-safe-track: #A9CEBC;
+  --status-safe-tint: #E7F2EC;
+  --status-warn: #8E5A12;
+  --status-warn-tint: #F7EFE2;
+  --status-danger: #B44343;
+  --status-danger-rim: #8B3131;
+  --status-danger-tint: #F9EAEA;
+
+  --polarity-pressed: #A44736;
+  --polarity-pressed-tint: #F8EAE7;
+  --polarity-relaxed: #296A8E;
+  --polarity-relaxed-tint: #E6F1F7;
+
+  /* 钢琴卷帘 SVG 网格色板 */
+  --pr-bg-black: #F5F3EE;
+  --pr-bg-white: #FAF9F6;
+  --pr-bg-tonic: #F3F7FC;
+  --pr-line-row: #E7E3DA;
+  --pr-line-row-strong: #CEC8BB;
+  --pr-line-bar: #D5D0C4;
+  --pr-line-beat: #E6E2D8;
+  --pr-line-sub: #EFECE5;
+
+  /* 圆角与动效 */
+  --radius-xs: 4px;
+  --radius-sm: 7px;
+  --radius-md: 11px;
+  --radius-lg: 16px;
+  --ease-tactile: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* 铣槽内陷倒角与零模糊硬边托底；浮层/菜单/通知保留极轻环境分层 */
+  --shadow-well-inset: inset 0 1px 1.5px rgba(31, 35, 40, 0.055);
+  --shadow-plate: 0 1px 0 #CFC9BC;
+  --shadow-popover: 0 6px 20px rgba(31, 35, 40, 0.09);
+
+  /* Z-index 层级标尺 */
+  --z-sticky: 20;
+  --z-transport: 30;
+  --z-toolbar-popover: 38;
+  --z-titlebar: 40;
+  --z-drawer-backdrop: 60;
+  --z-drawer: 61;
+  --z-popover: 70;
+  --z-select: 9200;
+  --z-toast: 9400;
+  --z-tooltip: 9500;
+  --z-context-menu: 9800;
+
+  /* 本地字体栈（完全离线） */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", "Noto Sans Mono CJK SC", ui-monospace, monospace;
+
+  /* 骨架尺寸 */
+  --titlebar-h: 44px;
+  --transport-h: 88px;
+}
