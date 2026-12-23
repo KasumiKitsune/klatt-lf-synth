@@ -514,7 +514,7 @@ struct WasmWavExtraOptions {
 // Package Metadata & Voice / Preset Queries
 // ---------------------------------------------------------------------------
 
-/// Return crate / package version (`"0.7.3"`).
+/// Return crate / package version (`"0.7.4"`).
 #[wasm_bindgen]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -547,7 +547,7 @@ pub fn get_presets(lang: Option<String>) -> Result<JsValue, JsValue> {
         let trimmed = l.trim();
         if trimmed.eq_ignore_ascii_case("all") || trimmed == "*" {
             let obj = Object::new();
-            for code in ["zh", "ja", "en", "ipa"] {
+            for code in ["zh", "ja", "en", "ko", "ipa"] {
                 let pack = core_get_language_presets(Some(code));
                 set_prop(&obj, code, &to_js(&pack)?);
             }

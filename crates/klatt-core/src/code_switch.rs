@@ -1,8 +1,9 @@
 use crate::detect::{
-    contains_kana, contains_script_han, contains_strictly_japanese_kanji,
+    contains_hangul, contains_kana, contains_script_han, contains_strictly_japanese_kanji,
     contains_strictly_simplified_zh, detect_language, is_all_explicit_mandarin_pinyin_chunk,
-    is_inline_phonetic_span_candidate, is_kana_char, is_script_han, is_strictly_japanese_kanji,
-    is_strictly_simplified_zh_char, is_universal_ipa_text_candidate, normalize_language_code,
+    is_hangul_char, is_inline_phonetic_span_candidate, is_kana_char, is_script_han,
+    is_strictly_japanese_kanji, is_strictly_simplified_zh_char, is_universal_ipa_text_candidate,
+    normalize_language_code,
 };
 use crate::types::{
     CodeSwitchSpan, CompileMultilingualMeta, CompileMultilingualResult,
@@ -11,6 +12,7 @@ use crate::types::{
 use klatt_english::try_compile_english_utterance;
 use klatt_ipa::{try_compile_ipa_utterance, IpaInputFormat};
 use klatt_japanese::{try_compile_japanese_utterance, try_parse_japanese_sequence};
+use klatt_korean::try_compile_korean_utterance;
 use klatt_mandarin::try_compile_mandarin_utterance;
 use klatt_types::{
     resolve_voice_profile, ConsonantDescriptor, GroundTruth, GroundTruthEvent, GroundTruthPhone,
@@ -502,9 +504,14 @@ pub fn should_segment_as_mixed_string(raw_text: &str) -> bool {
         return false;
     }
 
+    let has_hangul = contains_hangul(&text_without_spans);
     let has_kana = contains_kana(&text_without_spans);
     let has_han = contains_script_han(&text_without_spans);
     let has_latin = text_without_spans.chars().any(is_latin_letter);
+
+    if has_hangul && (has_han || has_kana || has_latin) {
+        return true;
+    }
 
     if has_kana && has_latin {
         return true;
@@ -595,6 +602,21 @@ fn scan_clause_tokens(body: &str) -> Vec<&str> {
                     continue;
                 }
             }
+        }
+
+        // 1b. Contiguous Hangul run
+        if is_hangul_char(ch) {
+            let start = i;
+            let mut k_end = i + 1;
+            while k_end < n && is_hangul_char(chars[k_end].1) {
+                k_end += 1;
+            }
+            let tok = body[byte_end(start)..byte_end(k_end)].trim();
+            if !tok.is_empty() {
+                out.push(tok);
+            }
+            i = k_end;
+            continue;
         }
 
         // 2. `(?:Kana+ | Han+(?=Kana))+(?:Han+)?`
@@ -815,6 +837,10 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
             let has_prior_zh = clause_chunks.iter().any(|c| c.0 == PhoneticsLanguage::Zh)
                 || spans.iter().any(|sp| sp.lang == PhoneticsLanguage::Zh);
 
+            if contains_hangul(tok) {
+                clause_chunks.push((PhoneticsLanguage::Ko, tok.to_string()));
+                continue;
+            }
             if contains_kana(tok) {
                 if let Some((zh_prefix, ja_rest)) =
                     peel_leading_zh_prefix_if_needed(tok, has_prior_zh)
@@ -1046,15 +1072,16 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
                             .next()
                             .is_some_and(|c| is_script_han(c) || is_kana_char(c));
                         // Do NOT insert a space between digits and CJK units/years ("2026年") in ZH/JA!
-                        let sep = if ch_lang == PhoneticsLanguage::En {
-                            " "
-                        } else if prev_ends_digit_pct && next_starts_cjk {
-                            ""
-                        } else if prev_ends_alnum_pct || next_starts_alnum {
-                            " "
-                        } else {
-                            ""
-                        };
+                        let sep =
+                            if matches!(ch_lang, PhoneticsLanguage::En | PhoneticsLanguage::Ko) {
+                                " "
+                            } else if prev_ends_digit_pct && next_starts_cjk {
+                                ""
+                            } else if prev_ends_alnum_pct || next_starts_alnum {
+                                " "
+                            } else {
+                                ""
+                            };
                         prev.1 = format!("{}{sep}{ch_text}", prev.1);
                     }
                     continue;
@@ -1083,7 +1110,7 @@ pub fn segment_code_switched_utterance(raw_text: &str) -> Vec<CodeSwitchSpan> {
                         (false, false) => unreachable!(),
                     };
                     last_chunk.1 = format!("/{clean_ipa} {mark}/");
-                } else if last_chunk.0 == PhoneticsLanguage::En {
+                } else if matches!(last_chunk.0, PhoneticsLanguage::En | PhoneticsLanguage::Ko) {
                     if has_question {
                         last_chunk.1.push('?');
                     }
@@ -1144,6 +1171,10 @@ fn compile_single_frontend(
         PhoneticsLanguage::En => {
             let ov = overrides.to_english_overrides();
             try_compile_english_utterance(input, Some(&ov)).map(Into::into)
+        }
+        PhoneticsLanguage::Ko => {
+            let ov = overrides.to_korean_overrides();
+            try_compile_korean_utterance(input, Some(&ov)).map(Into::into)
         }
         PhoneticsLanguage::Ipa => {
             let ov = overrides.to_ipa_overrides();
@@ -1291,6 +1322,20 @@ fn span_has_wh_marker(lang: PhoneticsLanguage, text: &str) -> bool {
             "どうして",
             "どちら",
             "どれ",
+        ]
+        .iter()
+        .any(|kw| text.contains(kw)),
+        PhoneticsLanguage::Ko => [
+            "무엇",
+            "뭐",
+            "어디",
+            "언제",
+            "누구",
+            "왜",
+            "어떻게",
+            "어느",
+            "얼마",
+            "몇",
         ]
         .iter()
         .any(|kw| text.contains(kw)),
@@ -1444,6 +1489,8 @@ fn compile_mixed_language_utterance(
             (PhoneticsLanguage::Ja, VoiceGender::Female) => 220.0,
             (PhoneticsLanguage::En, VoiceGender::Male) => 122.0,
             (PhoneticsLanguage::En, VoiceGender::Female) => 212.0,
+            (PhoneticsLanguage::Ko, VoiceGender::Male) => 128.0,
+            (PhoneticsLanguage::Ko, VoiceGender::Female) => 220.0,
             (PhoneticsLanguage::Ipa, VoiceGender::Male) => 132.0,
             (PhoneticsLanguage::Ipa, VoiceGender::Female) => 225.0,
         }

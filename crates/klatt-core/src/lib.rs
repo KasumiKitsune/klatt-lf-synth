@@ -12,6 +12,7 @@ pub use klatt_types::*;
 pub use klatt_english as english;
 pub use klatt_ipa as ipa;
 pub use klatt_japanese as japanese;
+pub use klatt_korean as korean;
 pub use klatt_mandarin as mandarin;
 pub use klatt_singing as singing;
 
@@ -45,6 +46,11 @@ pub use klatt_japanese::{
     JapanesePresetGroup, JapanesePresetItem, JapaneseSyllableToken, ParsedJapaneseToken,
     JAPANESE_PRESETS,
 };
+pub use klatt_korean::{
+    compile_korean_utterance, korean_presets, try_compile_korean_utterance, CompileKoreanMeta,
+    CompileKoreanResult, KoreanCompileOverrides, KoreanPauseToken, KoreanPresetGroup,
+    KoreanPresetItem, KoreanSyllableToken, ParsedKoreanToken, KOREAN_PRESETS,
+};
 pub use klatt_mandarin::{
     compile_mandarin_utterance, convert_arabic_number_to_mandarin, format_marked_pinyin,
     hanzi_to_pinyin, parse_pinyin_sequence, try_compile_mandarin_utterance, CompileMandarinMeta,
@@ -66,8 +72,8 @@ pub use klatt_singing::{
     SingingNote, SingingPresetCategory, SingingPresetGroup, SingingPresetItem, SingingScoreInput,
     SingingStyle, StereoSingResult, TempoCurve, TempoEvent, TempoMapResolver, VibratoConfig,
     VibratoConfigPatch, VibratoOverride, VocalAutomation, VocalScore, CANTONESE_SINGING_PRESETS,
-    ENGLISH_SINGING_PRESETS, JAPANESE_SINGING_PRESETS, MANDARIN_SINGING_PRESETS,
-    MAX_SING_DURATION_SEC, SINGING_PRESETS, SINGING_PRESET_GROUPS,
+    ENGLISH_SINGING_PRESETS, JAPANESE_SINGING_PRESETS, KOREAN_SINGING_PRESETS,
+    MANDARIN_SINGING_PRESETS, MAX_SING_DURATION_SEC, SINGING_PRESETS, SINGING_PRESET_GROUPS,
 };
 
 pub use code_switch::{

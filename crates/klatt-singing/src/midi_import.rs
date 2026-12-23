@@ -605,6 +605,7 @@ fn default_singable_syllable(lang: Option<SingingLanguage>) -> &'static str {
     match lang {
         Some(SingingLanguage::Ja) => "あ",
         Some(SingingLanguage::En) => "la",
+        Some(SingingLanguage::Ko) => "아",
         Some(SingingLanguage::Ipa) => "/a/",
         Some(SingingLanguage::Zh) | None => "a",
     }

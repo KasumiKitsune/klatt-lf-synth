@@ -1,11 +1,12 @@
 use crate::detect::{
-    contains_kana, contains_script_han, is_universal_ipa_text_candidate,
+    contains_hangul, contains_kana, contains_script_han, is_universal_ipa_text_candidate,
     normalize_language_code_opt,
 };
 use crate::types::PhoneticsLanguage;
 use klatt_english::{parse_english_sequence, ENGLISH_PRESETS};
 use klatt_ipa::IPA_PRESETS;
 use klatt_japanese::JAPANESE_PRESETS;
+use klatt_korean::KOREAN_PRESETS;
 use klatt_mandarin::{
     format_marked_pinyin, parse_pinyin_sequence, PinyinTokenKind, MANDARIN_PRESETS,
 };
@@ -29,6 +30,10 @@ pub struct PresetLikeObject {
     pub kana: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub romaji: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hangul: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub romanized: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ipa: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -109,6 +114,7 @@ pub fn get_language_presets(lang: Option<&str>) -> LanguagePresetPack {
         PhoneticsLanguage::Zh => convert_groups_via_json(MANDARIN_PRESETS),
         PhoneticsLanguage::Ja => convert_groups_via_json(JAPANESE_PRESETS),
         PhoneticsLanguage::En => convert_groups_via_json(ENGLISH_PRESETS),
+        PhoneticsLanguage::Ko => convert_groups_via_json(KOREAN_PRESETS),
         PhoneticsLanguage::Ipa => convert_groups_via_json(IPA_PRESETS),
     };
     LanguagePresetPack {
@@ -149,6 +155,10 @@ pub fn extract_preset_input(item: &PresetLikeObject, lang: Option<&str>) -> Stri
                     .to_string()
             }
         }
+        Some(PhoneticsLanguage::Ko) => non_empty_trimmed(item.text.as_ref())
+            .or_else(|| non_empty_trimmed(item.hangul.as_ref()))
+            .unwrap_or("")
+            .to_string(),
         Some(PhoneticsLanguage::Ipa) => non_empty_trimmed(item.ipa.as_ref())
             .or_else(|| non_empty_trimmed(item.xsampa.as_ref()))
             .or_else(|| non_empty_trimmed(item.text.as_ref()))
@@ -269,6 +279,11 @@ pub fn extract_preset_display_sub(item: &PresetLikeObject, lang: Option<&str>) -
         .unwrap_or_else(|| {
             if non_empty_trimmed(item.pinyin.as_ref()).is_some() {
                 PhoneticsLanguage::Zh
+            } else if non_empty_trimmed(item.hangul.as_ref()).is_some()
+                || non_empty_trimmed(item.romanized.as_ref()).is_some()
+                || item.text.as_deref().is_some_and(contains_hangul)
+            {
+                PhoneticsLanguage::Ko
             } else if non_empty_trimmed(item.kana.as_ref()).is_some()
                 || non_empty_trimmed(item.romaji.as_ref()).is_some()
             {
@@ -312,6 +327,11 @@ pub fn extract_preset_display_sub(item: &PresetLikeObject, lang: Option<&str>) -
                 .unwrap_or("");
             format_english_ipa_sub(txt)
         }
+        PhoneticsLanguage::Ko => non_empty_trimmed(item.romanized.as_ref())
+            .or_else(|| non_empty_trimmed(item.hangul.as_ref()))
+            .or_else(|| non_empty_trimmed(item.text.as_ref()))
+            .unwrap_or("")
+            .to_string(),
         PhoneticsLanguage::Ipa => non_empty_trimmed(item.ipa.as_ref())
             .or_else(|| non_empty_trimmed(item.xsampa.as_ref()))
             .or_else(|| non_empty_trimmed(item.text.as_ref()))

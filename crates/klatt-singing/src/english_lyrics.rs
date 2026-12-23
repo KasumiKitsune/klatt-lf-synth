@@ -629,6 +629,15 @@ fn strip_outer_non_word_chars(raw: &str) -> String {
 
 /// Auto-detect `'zh' | 'ja' | 'en' | 'ipa'` from score note lyrics.
 pub fn detect_singing_language(notes: &[SingingNote]) -> SingingLanguage {
+    if notes.iter().any(|n| {
+        n.lyric
+            .as_deref()
+            .unwrap_or("")
+            .chars()
+            .any(klatt_korean::is_korean_char)
+    }) {
+        return SingingLanguage::Ko;
+    }
     let mut saw_kana = false;
     let mut saw_hanzi = false;
     let mut saw_universal_ipa = false;
@@ -848,6 +857,7 @@ pub fn is_likely_english_code_switch_lyric(raw: &str, host_lang: SingingLanguage
             has_distinctive_english_orthography(&lower) && !is_zh_py && lower.len() >= 3
         }
         SingingLanguage::En => true,
+        SingingLanguage::Ko => true,
         SingingLanguage::Ipa => false,
     }
 }

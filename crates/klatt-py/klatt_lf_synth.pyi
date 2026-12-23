@@ -12,8 +12,8 @@ else:
 __version__: str
 
 SUPPORTED_VOICES: Final[tuple[VoiceId, ...]]
-SUPPORTED_LANGUAGES: Final[tuple[Literal["zh", "ja", "en"], ...]]
-ALL_PHONETICS_LANGUAGES: Final[tuple[Literal["zh", "ja", "en", "ipa"], ...]]
+SUPPORTED_LANGUAGES: Final[tuple[Literal["zh", "ja", "en", "ko"], ...]]
+ALL_PHONETICS_LANGUAGES: Final[tuple[Literal["zh", "ja", "en", "ko", "ipa"], ...]]
 MAX_SPEECH_DURATION_SEC: Final[float]
 MAX_SING_DURATION_SEC: Final[float]
 MAX_SYNTH_DURATION_SEC: Final[float]
@@ -31,8 +31,8 @@ VoiceId: TypeAlias = Literal[
     "male_deep",
 ]
 
-LanguageCode: TypeAlias = Literal["zh", "ja", "en", "ipa", "xsampa", "auto", "mix"]
-SingingLanguageCode: TypeAlias = Literal["zh", "ja", "en", "ipa"]
+LanguageCode: TypeAlias = Literal["zh", "ja", "en", "ko", "ipa", "xsampa", "auto", "mix"]
+SingingLanguageCode: TypeAlias = Literal["zh", "ja", "en", "ko", "ipa"]
 SingingStyleId: TypeAlias = Literal[
     "pop",
     "ballad",
@@ -858,7 +858,7 @@ def extract_voice_print(
 ) -> VoicePrintDict: ...
 
 class CodeSwitchSpanDict(TypedDict):
-    lang: Literal["zh", "ja", "en", "ipa"]
+    lang: Literal["zh", "ja", "en", "ko", "ipa"]
     text: str
     pauseAfterSec: float
 
@@ -876,7 +876,7 @@ class PresetLikeDict(TypedDict, total=False):
     lang: str
 
 def detect_language(text: str, hint: str | None = None) -> str: ...
-def normalize_language_code(lang: str | None = None) -> Literal["zh", "ja", "en", "ipa"] | None: ...
+def normalize_language_code(lang: str | None = None) -> Literal["zh", "ja", "en", "ko", "ipa"] | None: ...
 def segment_code_switched_utterance(text: str) -> list[CodeSwitchSpanDict]: ...
 def hanzi_to_pinyin(text: str) -> str: ...
 def xsampa_to_ipa(xsampa: str) -> str: ...

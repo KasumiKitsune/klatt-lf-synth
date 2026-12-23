@@ -11,6 +11,7 @@ klatt-mandarin.workspace = true
 klatt-japanese.workspace = true
 klatt-english.workspace = true
 klatt-ipa.workspace = true
+klatt-korean.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

@@ -17,6 +17,7 @@ pub mod english_lyrics;
 pub mod ensemble;
 pub mod ipa_lyrics;
 pub mod japanese_lyrics;
+pub mod korean_lyrics;
 pub mod mandarin_singing;
 pub mod midi_import;
 pub mod pitch_model;
@@ -67,6 +68,10 @@ pub use klatt_types::{
     encode_wav_stereo, singing_ground_truth_to_ass, singing_ground_truth_to_lrc, AssExportOptions,
     LrcExportOptions, SingingGroundTruth, SingingNoteGroundTruth,
 };
+pub use korean_lyrics::{
+    korean_syllable_to_singing_ipa, resolve_korean_note_lyrics, KoreanNoteKind,
+    ResolvedKoreanNoteItem,
+};
 pub use mandarin_singing::{
     compute_erhua_singing_split, decompose_mandarin_singing_syllable,
     resolve_mandarin_singing_lyrics, ErhuaSingingDurationSplit, MandarinNoteKind,
@@ -84,8 +89,8 @@ pub use pitch_parser::{
 };
 pub use presets::{
     get_singing_preset_by_id, get_singing_presets, singing_presets, CANTONESE_SINGING_PRESETS,
-    ENGLISH_SINGING_PRESETS, JAPANESE_SINGING_PRESETS, MANDARIN_SINGING_PRESETS, SINGING_PRESETS,
-    SINGING_PRESET_GROUPS,
+    ENGLISH_SINGING_PRESETS, JAPANESE_SINGING_PRESETS, KOREAN_SINGING_PRESETS,
+    MANDARIN_SINGING_PRESETS, SINGING_PRESETS, SINGING_PRESET_GROUPS,
 };
 pub use types::{
     AutoDoubleTrackOptions, AutomationInterp, AutomationLane, AutomationPoint, ChoirPart,

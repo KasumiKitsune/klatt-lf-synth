@@ -17,6 +17,7 @@ klatt-dsp.workspace = true
 klatt-mandarin.workspace = true
 klatt-japanese.workspace = true
 klatt-english.workspace = true
+klatt-korean.workspace = true
 klatt-ipa.workspace = true
 klatt-singing = { path = "../klatt-singing" }
 serde.workspace = true

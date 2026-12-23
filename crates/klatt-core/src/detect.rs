@@ -221,6 +221,9 @@ pub fn normalize_language_code(lang: &str) -> Option<PhoneticsLanguage> {
         }
         "ja" | "ja-jp" | "jp" | "jpn" | "japanese" => Some(PhoneticsLanguage::Ja),
         "en" | "en-us" | "en-gb" | "eng" | "english" => Some(PhoneticsLanguage::En),
+        "ko" | "ko-kr" | "kor" | "korean" | "kr" | "한국어" | "韩语" | "朝鲜语" => {
+            Some(PhoneticsLanguage::Ko)
+        }
         "ipa" | "xsampa" | "x-sampa" | "phonetic" => Some(PhoneticsLanguage::Ipa),
         _ => None,
     }
@@ -238,6 +241,14 @@ pub(crate) fn is_kana_char(ch: char) -> bool {
 }
 
 #[inline]
+pub(crate) fn is_hangul_char(c: char) -> bool {
+    klatt_korean::is_korean_char(c)
+}
+
+pub(crate) fn contains_hangul(s: &str) -> bool {
+    s.chars().any(is_hangul_char)
+}
+
 pub(crate) fn contains_kana(s: &str) -> bool {
     s.chars().any(is_kana_char)
 }
@@ -752,6 +763,9 @@ pub fn detect_language(input: &str, hint: Option<&str>) -> PhoneticsLanguage {
         return h;
     }
 
+    if contains_hangul(input) {
+        return PhoneticsLanguage::Ko;
+    }
     if contains_kana(input) {
         return PhoneticsLanguage::Ja;
     }

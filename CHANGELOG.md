@@ -2,6 +2,13 @@
 
 All notable changes to `klatt-lf-synth` are documented in this file.
 
+## [0.7.4]
+
+### Added
+- **Korean speech synthesis (`crates/klatt-korean`)**: New zero-dependency Korean frontend with Hangul Jamo decomposition, standard Korean phonological rules, acoustic formant/duration tables, prosody compilation, and built-in Korean speech presets.
+- **Korean singing synthesis (`crates/klatt-singing`)**: Added `SingingLanguage::Ko`, Hangul lyric resolution (`korean_lyrics.rs`) with cross-note liaison and resonant batchim handling, and the `ko_arirang` (*Arirang*) preset.
+- **Multilingual & binding integration**: Integrated `ko` across `klatt-core` (auto-detection, code-switching, presets, `SUPPORTED_LANGUAGES` = `["zh", "ja", "en", "ko"]`, `ALL_PHONETICS_LANGUAGES` = `["zh", "ja", "en", "ko", "ipa"]`), `canonical-exports.json`, `klatt-py`, and `klatt-wasm` (including Korean preset/test parity).
+
 ## [0.7.3]
 
 ### Breaking / Behavioral Alignment Changes

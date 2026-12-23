@@ -1649,7 +1649,7 @@ pub fn parse_pitch_str_to_midi(pitch: &str, key_base_midi: f64) -> PyResult<Opti
     klatt_core::parse_pitch_str_to_midi(pitch, key_base_midi).map_err(PyValueError::new_err)
 }
 
-/// Detect canonical singing language (`"zh"`, `"ja"`, `"en"`, `"ipa"`) from a DSL string, `VocalScore` dict, or list of `SingingNote` dicts.
+/// Detect canonical singing language (`"zh"`, `"ja"`, `"en"`, `"ko"`, `"ipa"`) from a DSL string, `VocalScore` dict, or list of `SingingNote` dicts.
 #[pyfunction]
 pub fn detect_singing_language(
     py: Python<'_>,
@@ -2033,14 +2033,14 @@ pub fn extract_voice_print<'py>(
     serialize_to_pydict(py, &vp)
 }
 
-/// Detect canonical language/notation code (`"zh"`, `"ja"`, `"en"`, `"ipa"`).
+/// Detect canonical language/notation code (`"zh"`, `"ja"`, `"en"`, `"ko"`, `"ipa"`).
 #[pyfunction]
 #[pyo3(signature = (text, hint = None))]
 pub fn detect_language(text: &str, hint: Option<&str>) -> String {
     klatt_core::detect_language(text, hint).as_str().to_owned()
 }
 
-/// Normalize BCP-47 / human language aliases to `"zh"`, `"ja"`, `"en"`, `"ipa"`, or `None` if unknown.
+/// Normalize BCP-47 / human language aliases to `"zh"`, `"ja"`, `"en"`, `"ko"`, `"ipa"`, or `None` if unknown.
 #[pyfunction]
 #[pyo3(signature = (lang = None))]
 pub fn normalize_language_code(lang: Option<&str>) -> Option<String> {
@@ -2220,8 +2220,8 @@ pub fn supported_voices() -> Vec<String> {
 
 /// Return pedagogical speech presets:
 /// - When `lang` is `None` (or empty), returns the default `"zh"` `LanguagePresetPack` dict (matching `klatt-core` and WASM `getPresets()`).
-/// - When `lang` is `"all"` or `"*"`, returns `{"zh": ..., "ja": ..., "en": ..., "ipa": ...}`.
-/// - When `lang` is a specific language code (`"zh"`, `"ja"`, `"en"`, `"ipa"`), returns its `LanguagePresetPack` dict.
+/// - When `lang` is `"all"` or `"*"`, returns `{"zh": ..., "ja": ..., "en": ..., "ko": ..., "ipa": ...}`.
+/// - When `lang` is a specific language code (`"zh"`, `"ja"`, `"en"`, `"ko"`, `"ipa"`), returns its `LanguagePresetPack` dict.
 #[pyfunction]
 #[pyo3(signature = (lang = None))]
 pub fn presets<'py>(py: Python<'py>, lang: Option<&str>) -> PyResult<Bound<'py, PyDict>> {
@@ -2250,7 +2250,7 @@ pub fn presets<'py>(py: Python<'py>, lang: Option<&str>) -> PyResult<Bound<'py, 
     }
 }
 
-/// Return curated public-domain singing presets (`list[dict]`), optionally filtered by `lang` (`"zh"`, `"ja"`, `"en"`, `"yue"`, `"ipa"`).
+/// Return curated public-domain singing presets (`list[dict]`), optionally filtered by `lang` (`"zh"`, `"ja"`, `"en"`, `"ko"`, `"yue"`, `"ipa"`).
 #[pyfunction]
 #[pyo3(signature = (lang = None))]
 pub fn singing_presets<'py>(py: Python<'py>, lang: Option<&str>) -> PyResult<Bound<'py, PyList>> {

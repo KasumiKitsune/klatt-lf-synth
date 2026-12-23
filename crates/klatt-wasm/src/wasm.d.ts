@@ -1,5 +1,5 @@
 /**
- * klatt-lf-synth v0.7.3 — Complete TypeScript Declarations for the External-WASM Entry Point (`klatt-lf-synth/wasm`)
+ * klatt-lf-synth v0.7.4 — Complete TypeScript Declarations for the External-WASM Entry Point (`klatt-lf-synth/wasm`)
  */
 
 export * from './types.js';

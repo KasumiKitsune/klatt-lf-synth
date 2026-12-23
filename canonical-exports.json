@@ -15,12 +15,12 @@
     {
       "name": "SUPPORTED_LANGUAGES",
       "type": "sequence",
-      "value": ["zh", "ja", "en"]
+      "value": ["zh", "ja", "en", "ko"]
     },
     {
       "name": "ALL_PHONETICS_LANGUAGES",
       "type": "sequence",
-      "value": ["zh", "ja", "en", "ipa"]
+      "value": ["zh", "ja", "en", "ko", "ipa"]
     },
     {
       "name": "MAX_SPEECH_DURATION_SEC",
