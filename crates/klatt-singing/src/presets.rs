@@ -374,7 +374,9 @@ pub fn get_singing_presets(lang: Option<&str>) -> &'static [SingingPresetItem] {
         }
         "ja" | "ja-jp" | "jp" | "jpn" | "japanese" => JAPANESE_SINGING_PRESETS,
         "en" | "en-us" | "en-gb" | "eng" | "english" => ENGLISH_SINGING_PRESETS,
-        "ko" | "ko-kr" | "kor" | "korean" | "kr" | "한국어" | "韩语" | "朝鲜语" => KOREAN_SINGING_PRESETS,
+        "ko" | "ko-kr" | "kor" | "korean" | "kr" | "한국어" | "韩语" | "朝鲜语" => {
+            KOREAN_SINGING_PRESETS
+        }
         "yue" | "zh-yue" | "zh-hk" | "cantonese" | "ipa" | "xsampa" => CANTONESE_SINGING_PRESETS,
         _ => EMPTY_SINGING_PRESETS,
     }

@@ -43,11 +43,12 @@ fn main() {
         .unwrap_or_else(|e| panic!("failed {filename}: {e}"));
         let path = out_dir.join(filename);
         fs::write(&path, &res.wav).expect("write wav");
-        let peak = res
+        let peak = res.pcm.iter().fold(0.0_f32, |acc, &x| acc.max(x.abs()));
+        let rms = (res
             .pcm
             .iter()
-            .fold(0.0_f32, |acc, &x| acc.max(x.abs()));
-        let rms = (res.pcm.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>()
+            .map(|&x| (x as f64) * (x as f64))
+            .sum::<f64>()
             / res.pcm.len().max(1) as f64)
             .sqrt();
         println!(

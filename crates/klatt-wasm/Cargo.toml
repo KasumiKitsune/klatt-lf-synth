@@ -19,3 +19,6 @@ js-sys.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde-wasm-bindgen.workspace = true
+
+[lints]
+workspace = true

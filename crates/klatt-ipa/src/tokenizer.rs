@@ -405,11 +405,7 @@ pub fn is_universal_ipa_string(input: &str) -> bool {
                 if ('0'..='5').contains(&cj) {
                     return true;
                 }
-                if cj.is_ascii_lowercase()
-                    || is_ipa_en_core_glyph(cj)
-                    || cj == 'ː'
-                    || cj == '?'
-                {
+                if cj.is_ascii_lowercase() || is_ipa_en_core_glyph(cj) || cj == 'ː' || cj == '?' {
                     j += 1;
                 } else {
                     break;
@@ -469,34 +465,24 @@ fn is_qmark_excluded_prev(ch: char) -> bool {
     ch.is_whitespace()
         || matches!(
             ch,
-            '|' | '‖'
-                | ','
-                | '.'
-                | ';'
-                | '!'
-                | '?'
-                | '↗'
-                | '↘'
-                | '/'
-                | '['
-                | ']'
-                | '0'..='5'
-                | '⁰'
-                | '¹'
-                | '²'
-                | '³'
-                | '⁴'
-                | '⁵'
-                | '˥'
-                | '˦'
-                | '˧'
-                | '˨'
-                | '˩'
-                | '꜒'
-                | '꜓'
-                | '꜔'
-                | '꜕'
-                | '꜖'
+            '|' | '‖' | ',' | '.' | ';' | '!' | '?' | '↗' | '↘' | '/' | '[' | ']' | '0'
+                ..='5'
+                    | '⁰'
+                    | '¹'
+                    | '²'
+                    | '³'
+                    | '⁴'
+                    | '⁵'
+                    | '˥'
+                    | '˦'
+                    | '˧'
+                    | '˨'
+                    | '˩'
+                    | '꜒'
+                    | '꜓'
+                    | '꜔'
+                    | '꜕'
+                    | '꜖'
         )
 }
 
@@ -1246,8 +1232,8 @@ fn scan_word_atoms(word: &str) -> Result<Vec<WordAtom>, String> {
         );
 
         if tied_from_prev && (base_str == "z" || base_str == "ʐ") && mods.syllabic {
-            let (cat, v) = lookup_consonant_info(&base_str)
-                .unwrap_or((IpaSegmentCategory::Fricative, true));
+            let (cat, v) =
+                lookup_consonant_info(&base_str).unwrap_or((IpaSegmentCategory::Fricative, true));
             raw_atoms.push(WordAtom::Seg(ScannedSegmentAtom {
                 raw: raw_str,
                 base: base_str,
@@ -1262,7 +1248,10 @@ fn scan_word_atoms(word: &str) -> Result<Vec<WordAtom>, String> {
 
         let Some((res_base, res_cat, res_voiced)) = resolve_base_info(&base_str, &mut mods) else {
             let is_ascii_upper = base_str.len() == 1
-                && base_str.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+                && base_str
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_uppercase());
             let err_msg = if is_ascii_upper {
                 format!(
                     "Unknown IPA symbol '{}' in \"{}\". If this is X-SAMPA input, set format: \"xsampa\".",
@@ -1412,8 +1401,8 @@ fn scan_word_atoms(word: &str) -> Result<Vec<WordAtom>, String> {
                         let has_aspiration =
                             cur.mods.aspirated || nxt.mods.aspirated || nxt.mods.breathy;
                         let at_word_onset = !has_preceding_syllabic(j, &tie_merged);
-                        let before_syllabic =
-                            j + 2 <= tie_merged.len() && has_following_syllabic_in_span(j + 2, &tie_merged);
+                        let before_syllabic = j + 2 <= tie_merged.len()
+                            && has_following_syllabic_in_span(j + 2, &tie_merged);
                         if has_aspiration || at_word_onset || before_syllabic {
                             let merged_mods = MutableModifiers::merge(&cur.mods, &nxt.mods);
                             let (_, info_voiced) = lookup_consonant_info(&pair_base)
@@ -2388,9 +2377,7 @@ fn split_top_level_pieces(normalized: &str) -> Vec<TopPiece> {
     let mut i = 0usize;
 
     let flush_word = |buf: &mut String, pieces: &mut Vec<TopPiece>| {
-        let trimmed = buf
-            .trim_matches(|c| matches!(c, '/' | '[' | ']'))
-            .trim();
+        let trimmed = buf.trim_matches(|c| matches!(c, '/' | '[' | ']')).trim();
         if !trimmed.is_empty() {
             pieces.push(TopPiece::Word(trimmed.to_string()));
         }
@@ -2571,7 +2558,8 @@ pub fn try_parse_ipa_sequence(
     } else {
         trimmed.to_string()
     };
-    let normalized = normalize_ipa_string(&ipa_source, opts.tone_diacritic_mode.unwrap_or_default());
+    let normalized =
+        normalize_ipa_string(&ipa_source, opts.tone_diacritic_mode.unwrap_or_default());
     let top_pieces = split_top_level_pieces(&normalized);
 
     let mut out: Vec<ParsedIpaToken> = Vec::new();

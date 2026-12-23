@@ -41,14 +41,19 @@ fn assert_pcm_clean(pcm: &[f32], label: &str) -> (f32, f64) {
 
 /// Measure steady-state F0 error (in cents) from synthesized curves (`curves.f0`) across `[42%..72%]`
 /// of sustained notes (`>= 0.30s`), averaging over vibrato cycles.
-fn measure_curve_steady_mae_cents(res: &klatt_singing::SingResult, min_note_dur: f64) -> (f64, usize) {
+fn measure_curve_steady_mae_cents(
+    res: &klatt_singing::SingResult,
+    min_note_dur: f64,
+) -> (f64, usize) {
     let times = &res.curves.times;
     let f0_curve = &res.curves.f0;
     let mut total_err = 0.0_f64;
     let mut count = 0usize;
 
     for syl in &res.ground_truth.syllables {
-        let Some(target_midi) = syl.midi else { continue };
+        let Some(target_midi) = syl.midi else {
+            continue;
+        };
         if syl.is_rest {
             continue;
         }
@@ -86,7 +91,13 @@ fn measure_curve_steady_mae_cents(res: &klatt_singing::SingResult, min_note_dur:
 }
 
 /// Time-domain YIN F0 estimator on steady-state PCM windows to verify actual acoustic waveform pitch.
-fn estimate_yin_f0_hz(pcm: &[f32], sr: u32, t_center: f64, f0_min: f64, f0_max: f64) -> Option<f64> {
+fn estimate_yin_f0_hz(
+    pcm: &[f32],
+    sr: u32,
+    t_center: f64,
+    f0_min: f64,
+    f0_max: f64,
+) -> Option<f64> {
     let win_len = ((0.042 * (sr as f64)).round() as usize).max(256);
     let half = win_len / 2;
     let center_idx = (t_center * (sr as f64)).round() as usize;
@@ -166,7 +177,14 @@ fn test_pitch_parser_dsl_and_serde_json_compat() {
     assert_eq!(parse_pitch_str_to_midi("R", 60.0).unwrap(), None);
     assert_eq!(parse_pitch_str_to_midi("0", 60.0).unwrap(), None);
     assert_eq!(parse_pitch_str_to_midi("rest", 60.0).unwrap(), None);
-    assert!((parse_pitch_to_midi(&NotePitchInput::from(440.0), 60.0).unwrap().unwrap() - 69.0).abs() < 1e-6);
+    assert!(
+        (parse_pitch_to_midi(&NotePitchInput::from(440.0), 60.0)
+            .unwrap()
+            .unwrap()
+            - 69.0)
+            .abs()
+            < 1e-6
+    );
     assert!((midi_to_hz(69.0) - 440.0).abs() < 1e-9);
 
     // Jianpu bar-score with lyric binding (`1=C 4/4 92bpm | 3 3 5 6 | 1' 1' 6 5 |`)
@@ -318,7 +336,12 @@ fn test_mandarin_singing_pcenter_melisma_erhua_and_ornamental_tones() {
         .plan
         .knots
         .iter()
-        .min_by(|a, b| (a.t - mid_t).abs().partial_cmp(&(b.t - mid_t).abs()).unwrap())
+        .min_by(|a, b| {
+            (a.t - mid_t)
+                .abs()
+                .partial_cmp(&(b.t - mid_t).abs())
+                .unwrap()
+        })
         .and_then(|k| k.f3)
         .unwrap();
     let f3_tail = pe_res
@@ -326,7 +349,12 @@ fn test_mandarin_singing_pcenter_melisma_erhua_and_ornamental_tones() {
         .knots
         .iter()
         .filter(|k| k.t <= erhua_syl.xmax + 0.002)
-        .min_by(|a, b| (a.t - tail_t).abs().partial_cmp(&(b.t - tail_t).abs()).unwrap())
+        .min_by(|a, b| {
+            (a.t - tail_t)
+                .abs()
+                .partial_cmp(&(b.t - tail_t).abs())
+                .unwrap()
+        })
         .and_then(|k| k.f3)
         .unwrap();
     assert!(
@@ -411,9 +439,18 @@ fn test_japanese_sakura_senbon_chorus_affricates_and_compound_mora() {
         .filter(|p| p.role == "moraic_nasal")
         .map(|p| p.text.as_str())
         .collect();
-    assert!(nasal_phones.contains(&"m"), "expected bilabial [m] before ぼ: {nasal_phones:?}");
-    assert!(nasal_phones.contains(&"ŋ"), "expected velar [ŋ] before か: {nasal_phones:?}");
-    assert!(nasal_phones.contains(&"ɴ"), "expected uvular [ɴ] at phrase end: {nasal_phones:?}");
+    assert!(
+        nasal_phones.contains(&"m"),
+        "expected bilabial [m] before ぼ: {nasal_phones:?}"
+    );
+    assert!(
+        nasal_phones.contains(&"ŋ"),
+        "expected velar [ŋ] before か: {nasal_phones:?}"
+    );
+    assert!(
+        nasal_phones.contains(&"ɴ"),
+        "expected uvular [ɴ] at phrase end: {nasal_phones:?}"
+    );
     assert!(
         ch_res
             .ground_truth
@@ -438,7 +475,10 @@ fn test_english_singing_twinkle_male_deep_clusters_and_low_f1_law() {
     .expect("sing en_amazing_grace");
     assert_pcm_clean(&am_res.pcm, "en_amazing_grace");
     let (am_mae, _) = measure_curve_steady_mae_cents(&am_res, 0.30);
-    assert!(am_mae < 18.0, "en_amazing_grace MAE {am_mae:.2} >= 18 cents");
+    assert!(
+        am_mae < 18.0,
+        "en_amazing_grace MAE {am_mae:.2} >= 18 cents"
+    );
 
     // 2. Post-`/s/` stop de-aspiration (`star`, `sky`, `spring`) + closed consonant low-F1 law on high soprano
     let cluster_score = VocalScore {
@@ -486,7 +526,12 @@ fn test_english_singing_twinkle_male_deep_clusters_and_low_f1_law() {
         .plan
         .knots
         .iter()
-        .min_by(|a, b| (a.t - m_mid_t).abs().partial_cmp(&(b.t - m_mid_t).abs()).unwrap())
+        .min_by(|a, b| {
+            (a.t - m_mid_t)
+                .abs()
+                .partial_cmp(&(b.t - m_mid_t).abs())
+                .unwrap()
+        })
         .unwrap();
     assert!(
         m_knot.f1.unwrap() <= 360.0,
@@ -498,7 +543,12 @@ fn test_english_singing_twinkle_male_deep_clusters_and_low_f1_law() {
         .plan
         .knots
         .iter()
-        .min_by(|a, b| (a.t - v_mid_t).abs().partial_cmp(&(b.t - v_mid_t).abs()).unwrap())
+        .min_by(|a, b| {
+            (a.t - v_mid_t)
+                .abs()
+                .partial_cmp(&(b.t - v_mid_t).abs())
+                .unwrap()
+        })
         .unwrap();
     assert!(
         v_knot.f1.unwrap() >= moon_gt.f0_hz + 25.0,
@@ -520,7 +570,10 @@ fn test_english_singing_twinkle_male_deep_clusters_and_low_f1_law() {
     assert_pcm_clean(&auld_res.pcm, "en_auld_lang_syne");
     assert_eq!(auld_res.meta.voice, PhoneticsVoice::MaleDeep);
     let (auld_mae, _) = measure_curve_steady_mae_cents(&auld_res, 0.30);
-    assert!(auld_mae < 18.0, "en_auld_lang_syne MAE {auld_mae:.2} >= 18 cents");
+    assert!(
+        auld_mae < 18.0,
+        "en_auld_lang_syne MAE {auld_mae:.2} >= 18 cents"
+    );
 }
 
 #[test]
@@ -545,7 +598,10 @@ fn test_cantonese_latin_french_and_inline_ipa_singing() {
     assert_pcm_clean(&ipa_res.pcm, "universal_ipa");
     assert_eq!(ipa_res.meta.lang, SingingLanguage::Ipa);
     let (ipa_mae, _) = measure_curve_steady_mae_cents(&ipa_res, 0.30);
-    assert!(ipa_mae < 18.0, "IPA steady pitch MAE {ipa_mae:.2} >= 18 cents");
+    assert!(
+        ipa_mae < 18.0,
+        "IPA steady pitch MAE {ipa_mae:.2} >= 18 cents"
+    );
 
     // Verify melisma deferred `[kʷɔːŋ]` `-ŋ` coda onto note 1 (index 1), trill phone, French nasalization, and unreleased `-p̚`
     assert!(
@@ -571,7 +627,10 @@ fn test_cantonese_latin_french_and_inline_ipa_singing() {
         .knots
         .iter()
         .any(|k| (k.t - bon_mid).abs() < 0.08 && k.w_nas.unwrap_or(0.0) >= 0.27);
-    assert!(has_nasal_vowel_knot, "French [bɔ̃] must activate nasal coupling w_nas");
+    assert!(
+        has_nasal_vowel_knot,
+        "French [bɔ̃] must activate nasal coupling w_nas"
+    );
 
     // 2. Inline `[sakɯɾa]` / `[kʷɔːŋ]` inside a Mandarin score
     let mixed_dsl = "@bpm 90 @lang zh @voice female\nC4/1 春 D4/1 [kʷɔːŋ] E4/1 [sakɯɾa] G4/1 花";
@@ -635,7 +694,11 @@ fn test_full_senbonzakura_162_bars_json_release_benchmark() {
     let json_ms = t_json0.elapsed().as_secs_f64() * 1000.0;
 
     assert_eq!(score.bpm, Some(154.0));
-    assert!(score.notes.len() >= 500, "expected >=500 notes, got {}", score.notes.len());
+    assert!(
+        score.notes.len() >= 500,
+        "expected >=500 notes, got {}",
+        score.notes.len()
+    );
     let total_beats: f64 = score.notes.iter().map(|n| n.beats.unwrap_or(1.0)).sum();
     assert!(
         (total_beats - 648.0).abs() < 1e-6,
@@ -675,7 +738,10 @@ fn test_full_senbonzakura_162_bars_json_release_benchmark() {
 
     // Steady-state pitch accuracy on sustained notes (both F0 control curve and acoustic YIN on PCM)
     let (curve_mae, curve_n) = measure_curve_steady_mae_cents(&res, 0.30);
-    assert!(curve_n >= 80, "expected >=80 sustained notes in full song, got {curve_n}");
+    assert!(
+        curve_n >= 80,
+        "expected >=80 sustained notes in full song, got {curve_n}"
+    );
     assert!(
         curve_mae < 18.0,
         "Full Senbonzakura curve pitch MAE must be < 18 cents, got {curve_mae:.2}"
@@ -684,7 +750,9 @@ fn test_full_senbonzakura_162_bars_json_release_benchmark() {
     let mut yin_err_sum = 0.0_f64;
     let mut yin_n = 0usize;
     for syl in &res.ground_truth.syllables {
-        let Some(target_midi) = syl.midi else { continue };
+        let Some(target_midi) = syl.midi else {
+            continue;
+        };
         let dur = syl.xmax - syl.beat_time;
         if dur < 0.50 {
             continue;
@@ -704,7 +772,10 @@ fn test_full_senbonzakura_162_bars_json_release_benchmark() {
     } else {
         0.0
     };
-    assert!(yin_n >= 20, "expected >=20 long notes for YIN probe, got {yin_n}");
+    assert!(
+        yin_n >= 20,
+        "expected >=20 long notes for YIN probe, got {yin_n}"
+    );
     assert!(
         yin_mae < 18.0,
         "Full Senbonzakura acoustic YIN MAE must be < 18 cents, got {yin_mae:.2}"
@@ -851,20 +922,29 @@ fn test_p0_p1_registers_expression_singers_formant_and_nasal_zero() {
             .plan
             .knots
             .iter()
-            .min_by(|a, b| (a.t - t_target).abs().partial_cmp(&(b.t - t_target).abs()).unwrap())
+            .min_by(|a, b| {
+                (a.t - t_target)
+                    .abs()
+                    .partial_cmp(&(b.t - t_target).abs())
+                    .unwrap()
+            })
             .unwrap()
     };
     let belt_k = knot_near(
-        0.5 * (reg_res.ground_truth.syllables[0].beat_time + reg_res.ground_truth.syllables[0].xmax),
+        0.5 * (reg_res.ground_truth.syllables[0].beat_time
+            + reg_res.ground_truth.syllables[0].xmax),
     );
     let fal_k = knot_near(
-        0.5 * (reg_res.ground_truth.syllables[1].beat_time + reg_res.ground_truth.syllables[1].xmax),
+        0.5 * (reg_res.ground_truth.syllables[1].beat_time
+            + reg_res.ground_truth.syllables[1].xmax),
     );
     let br_k = knot_near(
-        0.5 * (reg_res.ground_truth.syllables[2].beat_time + reg_res.ground_truth.syllables[2].xmax),
+        0.5 * (reg_res.ground_truth.syllables[2].beat_time
+            + reg_res.ground_truth.syllables[2].xmax),
     );
     let fry_k = knot_near(
-        0.5 * (reg_res.ground_truth.syllables[3].beat_time + reg_res.ground_truth.syllables[3].xmax),
+        0.5 * (reg_res.ground_truth.syllables[3].beat_time
+            + reg_res.ground_truth.syllables[3].xmax),
     );
 
     assert!(
@@ -921,7 +1001,10 @@ fn test_p0_p1_registers_expression_singers_formant_and_nasal_zero() {
                 k.f5.is_some_and(|f5| (2900.0..=3900.0).contains(&f5))
                     && k.bw5.is_some_and(|bw5| (80.0..=260.0).contains(&bw5))
             });
-            assert!(has_f5, "{style:?} must emit F5 Singer's Formant Cluster knots");
+            assert!(
+                has_f5,
+                "{style:?} must emit F5 Singer's Formant Cluster knots"
+            );
         }
     }
 
@@ -933,14 +1016,15 @@ fn test_p0_p1_registers_expression_singers_formant_and_nasal_zero() {
     .expect("zh -ng");
     assert!(
         zh_ng.plan.knots.iter().any(|k| {
-            k.nas_zero_direct == Some(true)
-                && k.nas_zero_hz.is_some_and(|hz| hz > 2000.0)
+            k.nas_zero_direct == Some(true) && k.nas_zero_hz.is_some_and(|hz| hz > 2000.0)
         }),
         "Mandarin -ng must use high velar nas_zero_hz > 2000 Hz with nas_zero_direct=true"
     );
 
     let ipa_phonation = compile_singing(
-        &SingingScoreInput::from("@bpm 88 @lang ipa @voice female\nG4/1 [bʱa] A4/1 [a̰] G4/1 [kʷɔːŋ]"),
+        &SingingScoreInput::from(
+            "@bpm 88 @lang ipa @voice female\nG4/1 [bʱa] A4/1 [a̰] G4/1 [kʷɔːŋ]",
+        ),
         None,
     )
     .expect("ipa breathy/creaky/velar");
@@ -1018,13 +1102,19 @@ fn test_p0_legato_detachment_onset_continuity_and_audible_breath() {
         ],
         ..VocalScore::default()
     };
-    let rv_comp = compile_singing(&SingingScoreInput::Score(rest_voiced), None).expect("rest voiced");
+    let rv_comp =
+        compile_singing(&SingingScoreInput::Score(rest_voiced), None).expect("rest voiced");
     let ma_beat = rv_comp.ground_truth.syllables[1].beat_time;
     let ma_beat_k = rv_comp
         .plan
         .knots
         .iter()
-        .min_by(|a, b| (a.t - ma_beat).abs().partial_cmp(&(b.t - ma_beat).abs()).unwrap())
+        .min_by(|a, b| {
+            (a.t - ma_beat)
+                .abs()
+                .partial_cmp(&(b.t - ma_beat).abs())
+                .unwrap()
+        })
         .unwrap();
     assert!(
         ma_beat_k.av.unwrap_or(0.0) >= 0.35,
@@ -1274,13 +1364,23 @@ fn test_p2_pitch_ornaments_and_external_pitch_curve() {
         .plan
         .knots
         .iter()
-        .min_by(|a, b| (a.t - t_fall_mid).abs().partial_cmp(&(b.t - t_fall_mid).abs()).unwrap())
+        .min_by(|a, b| {
+            (a.t - t_fall_mid)
+                .abs()
+                .partial_cmp(&(b.t - t_fall_mid).abs())
+                .unwrap()
+        })
         .unwrap();
     let k_ftail = orn_res
         .plan
         .knots
         .iter()
-        .min_by(|a, b| (a.t - t_fall_tail).abs().partial_cmp(&(b.t - t_fall_tail).abs()).unwrap())
+        .min_by(|a, b| {
+            (a.t - t_fall_tail)
+                .abs()
+                .partial_cmp(&(b.t - t_fall_tail).abs())
+                .unwrap()
+        })
         .unwrap();
     assert!(
         k_ftail.f0.unwrap_or(999.0) < k_fmid.f0.unwrap_or(0.0) - 20.0,
@@ -1328,7 +1428,8 @@ fn test_p2_pitch_ornaments_and_external_pitch_curve() {
         }),
         ..VocalScore::default()
     };
-    let rep_res = sing(&SingingScoreInput::Score(ext_replace_score), None).expect("sing Replace F0");
+    let rep_res =
+        sing(&SingingScoreInput::Score(ext_replace_score), None).expect("sing Replace F0");
     assert_pcm_clean(&rep_res.pcm, "p2_ext_f0_replace");
     let k_1s = rep_res
         .plan
@@ -1356,7 +1457,8 @@ fn test_p2_pitch_ornaments_and_external_pitch_curve() {
         }),
         ..VocalScore::default()
     };
-    let resid_res = sing(&SingingScoreInput::Score(ext_resid_score), None).expect("sing Residual F0");
+    let resid_res =
+        sing(&SingingScoreInput::Score(ext_resid_score), None).expect("sing Residual F0");
     assert_pcm_clean(&resid_res.pcm, "p2_ext_f0_residual");
     let syl_r = &resid_res.ground_truth.syllables[0];
     let t_rmid = 0.5 * (syl_r.beat_time + syl_r.xmax);
@@ -1364,7 +1466,12 @@ fn test_p2_pitch_ornaments_and_external_pitch_curve() {
         .plan
         .knots
         .iter()
-        .min_by(|a, b| (a.t - t_rmid).abs().partial_cmp(&(b.t - t_rmid).abs()).unwrap())
+        .min_by(|a, b| {
+            (a.t - t_rmid)
+                .abs()
+                .partial_cmp(&(b.t - t_rmid).abs())
+                .unwrap()
+        })
         .unwrap();
     assert!(
         (k_rmid.f0.unwrap_or(0.0) - 466.16).abs() < 12.0,
@@ -1457,7 +1564,10 @@ fn test_p2_ensemble_adt_and_stereo_wav_export() {
         bpm: Some(100.0),
         lang: Some("ja".to_string()),
         style: Some(SingingStyle::Choir),
-        notes: vec![SingingNote::new(p1, 1.0, "あ"), SingingNote::new(p2, 1.5, "お")],
+        notes: vec![
+            SingingNote::new(p1, 1.0, "あ"),
+            SingingNote::new(p2, 1.5, "お"),
+        ],
         ..VocalScore::default()
     };
     let parts = vec![
@@ -1532,7 +1642,10 @@ fn test_p2_ensemble_adt_and_stereo_wav_export() {
         lang: Some("en".to_string()),
         voice: Some(PhoneticsVoice::Female),
         style: Some(SingingStyle::Pop),
-        notes: vec![SingingNote::new("G4", 1.0, "la"), SingingNote::new("A4", 1.0, "so")],
+        notes: vec![
+            SingingNote::new("G4", 1.0, "la"),
+            SingingNote::new("A4", 1.0, "so"),
+        ],
         ..VocalScore::default()
     };
     let adt = sing_auto_double_track(
@@ -1557,7 +1670,10 @@ fn test_p2_ensemble_adt_and_stereo_wav_export() {
     assert_eq!(&wav_stereo[0..4], b"RIFF");
     assert_eq!(&wav_stereo[8..12], b"WAVE");
     let channels = u16::from_le_bytes([wav_stereo[22], wav_stereo[23]]);
-    assert_eq!(channels, 2, "encode_wav_stereo must emit 2-channel stereo WAV");
+    assert_eq!(
+        channels, 2,
+        "encode_wav_stereo must emit 2-channel stereo WAV"
+    );
     assert_eq!(wav_stereo.len(), 44 + adt.pcm_left.len() * 4);
 }
 
@@ -1698,11 +1814,12 @@ fn test_p2_lrc_and_ass_karaoke_export() {
     );
     assert!(lrc_std.contains("[ti:Twinkle Demo]"));
     assert!(lrc_std.contains("[ar:Klatt]"));
-    let timed_lines: Vec<&str> = lrc_std
-        .lines()
-        .filter(|l| l.starts_with("[0"))
-        .collect();
-    assert_eq!(timed_lines.len(), 2, "Expected 2 LRC lines separated by rest: {lrc_std}");
+    let timed_lines: Vec<&str> = lrc_std.lines().filter(|l| l.starts_with("[0")).collect();
+    assert_eq!(
+        timed_lines.len(),
+        2,
+        "Expected 2 LRC lines separated by rest: {lrc_std}"
+    );
 
     // 2. Enhanced LRC (`<mm:ss.xx>` syllable karaoke tags)
     let lrc_enh = singing_ground_truth_to_lrc(
@@ -1732,8 +1849,14 @@ fn test_p2_lrc_and_ass_karaoke_export() {
     assert!(ass.contains("[Script Info]"));
     assert!(ass.contains("[V4+ Styles]"));
     assert!(ass.contains("[Events]"));
-    assert!(ass.contains("Dialogue:"), "ASS must emit Dialogue events: {ass}");
-    assert!(ass.contains("{\\k"), "ASS must emit {{\\k<cs>}} karaoke tags: {ass}");
+    assert!(
+        ass.contains("Dialogue:"),
+        "ASS must emit Dialogue events: {ass}"
+    );
+    assert!(
+        ass.contains("{\\k"),
+        "ASS must emit {{\\k<cs>}} karaoke tags: {ass}"
+    );
 }
 
 #[test]
@@ -1758,12 +1881,8 @@ fn test_mandarin_singing_phrase_sandhi_label_sync_and_t3_chains() {
 
     // 1. Built-in phrase sandhi + GroundTruth / TextGrid / TSV export verification
     let phrases_score = make_zh_score(&[
-        "一", "只", "r",
-        "一", "行", "泪", "r",
-        "一", "目", "了", "然", "r",
-        "只", "好", "r",
-        "只", "有", "r",
-        "少", "许",
+        "一", "只", "r", "一", "行", "泪", "r", "一", "目", "了", "然", "r", "只", "好", "r", "只",
+        "有", "r", "少", "许",
     ]);
     let res = sing_to_wav(&SingingScoreInput::Score(phrases_score), None)
         .expect("sing_to_wav phrase sandhi");
@@ -1777,17 +1896,15 @@ fn test_mandarin_singing_phrase_sandhi_label_sync_and_t3_chains() {
     assert_eq!(
         phonetics,
         vec![
-            "yì", "zhī",
-            "yì", "háng", "lèi",
-            "yí", "mù", "liǎo", "rán",
-            "zhí", "hǎo",
-            "zhí", "yǒu",
-            "sháo", "xǔ",
+            "yì", "zhī", "yì", "háng", "lèi", "yí", "mù", "liǎo", "rán", "zhí", "hǎo", "zhí",
+            "yǒu", "sháo", "xǔ",
         ]
     );
     assert!(res.text_grid.contains("ooTextFile"));
     assert!(res.text_grid.contains("IntervalTier"));
-    for expected_hanzi in ["一", "只", "行", "泪", "目", "了", "然", "好", "有", "少", "许"] {
+    for expected_hanzi in [
+        "一", "只", "行", "泪", "目", "了", "然", "好", "有", "少", "许",
+    ] {
         assert!(
             res.text_grid.contains(expected_hanzi),
             "TextGrid should contain lyric `{expected_hanzi}`"
@@ -1853,8 +1970,8 @@ fn test_mandarin_singing_phrase_sandhi_label_sync_and_t3_chains() {
 
     // 4. Right-to-left T3 chains: 3-syllable (`我很好` -> 3-2-3) and 4-syllable (`我也很好` -> 2-3-2-3)
     let t3_score = make_zh_score(&["我", "很", "好", "r", "我", "也", "很", "好"]);
-    let t3_res = sing_to_wav(&SingingScoreInput::Score(t3_score), None)
-        .expect("sing_to_wav T3 chains");
+    let t3_res =
+        sing_to_wav(&SingingScoreInput::Score(t3_score), None).expect("sing_to_wav T3 chains");
     let t3_phonetics: Vec<&str> = t3_res
         .ground_truth
         .syllables
@@ -1949,7 +2066,10 @@ fn assert_tsv_rows_monotonic(tsv: &str, label: &str) {
         prev_end = Some(end);
         row_count += 1;
     }
-    assert!(row_count >= 2, "{label}: expected TSV rows, got {row_count}");
+    assert!(
+        row_count >= 2,
+        "{label}: expected TSV rows, got {row_count}"
+    );
 }
 
 #[test]
@@ -2027,8 +2147,7 @@ fn test_variable_tempo_map_short_notes_preserve_analytic_grid_and_monotonic_expo
     assert_tsv_rows_monotonic(&tsv, "accel_short");
 
     // Verify full synthesis succeeds with clean PCM (no NaNs/Infs/panics) on sub-32ms notes
-    let accel_sung =
-        sing(&SingingScoreInput::from(accel_dsl), None).expect("sing @accel sub-32ms");
+    let accel_sung = sing(&SingingScoreInput::from(accel_dsl), None).expect("sing @accel sub-32ms");
     assert_pcm_clean(&accel_sung.pcm, "accel_sub_32ms_en");
 
     // 2. Mid-song high `@bpm` step change with sub-32ms notes across Japanese, Mandarin, and IPA
@@ -2155,7 +2274,11 @@ fn test_short_rest_and_geminate_beat_unified_floor_and_export_monotonicity() {
         .ground_truth
         .phones
         .iter()
-        .find(|p| !p.text.is_empty() && p.xmax > star_syl.xmin + 1e-4 && p.xmin < star_syl.beat_time - 1e-4)
+        .find(|p| {
+            !p.text.is_empty()
+                && p.xmax > star_syl.xmin + 1e-4
+                && p.xmin < star_syl.beat_time - 1e-4
+        })
         .expect("expected onset consonant phone before 'star' beat");
     assert!(
         (star_first_phone.xmin - star_syl.xmin).abs() < 1e-4,
@@ -2164,10 +2287,8 @@ fn test_short_rest_and_geminate_beat_unified_floor_and_export_monotonicity() {
         star_syl.xmin
     );
 
-    let en_tg = singing_ground_truth_to_textgrid(
-        &en_comp.ground_truth,
-        TextGridExportOptions::default(),
-    );
+    let en_tg =
+        singing_ground_truth_to_textgrid(&en_comp.ground_truth, TextGridExportOptions::default());
     let en_tsv = singing_ground_truth_to_tsv(&en_comp.ground_truth, TsvExportOptions::default());
     assert_textgrid_intervals_monotonic(&en_tg, "en_50ms_rest");
     assert_tsv_rows_monotonic(&en_tsv, "en_50ms_rest");
@@ -2214,7 +2335,12 @@ fn test_short_rest_and_geminate_beat_unified_floor_and_export_monotonicity() {
         .ground_truth
         .phones
         .iter()
-        .find(|p| !p.text.is_empty() && p.text != "Q" && p.xmax > sa_syl.xmin + 1e-4 && p.xmin < sa_syl.beat_time - 1e-4)
+        .find(|p| {
+            !p.text.is_empty()
+                && p.text != "Q"
+                && p.xmax > sa_syl.xmin + 1e-4
+                && p.xmin < sa_syl.beat_time - 1e-4
+        })
         .expect("expected onset consonant phone before 'さ' beat");
     assert!(
         (sa_onset_phone.xmin - sa_syl.xmin).abs() < 1e-4,
@@ -2223,10 +2349,8 @@ fn test_short_rest_and_geminate_beat_unified_floor_and_export_monotonicity() {
         sa_syl.xmin
     );
 
-    let ja_tg = singing_ground_truth_to_textgrid(
-        &ja_comp.ground_truth,
-        TextGridExportOptions::default(),
-    );
+    let ja_tg =
+        singing_ground_truth_to_textgrid(&ja_comp.ground_truth, TextGridExportOptions::default());
     let ja_tsv = singing_ground_truth_to_tsv(&ja_comp.ground_truth, TsvExportOptions::default());
     assert_textgrid_intervals_monotonic(&ja_tg, "ja_50ms_geminate");
     assert_tsv_rows_monotonic(&ja_tsv, "ja_50ms_geminate");

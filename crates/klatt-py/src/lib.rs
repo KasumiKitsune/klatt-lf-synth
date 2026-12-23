@@ -804,7 +804,10 @@ impl StereoSingResult {
 // 3. Pythonic Top-Level Synthesis, Singing, VoicePrint & Utility Functions
 // ============================================================================
 
-fn parse_singing_score_arg(py: Python<'_>, score: &Bound<'_, PyAny>) -> PyResult<SingingScoreInput> {
+fn parse_singing_score_arg(
+    py: Python<'_>,
+    score: &Bound<'_, PyAny>,
+) -> PyResult<SingingScoreInput> {
     if let Ok(s) = score.downcast::<PyString>() {
         return Ok(SingingScoreInput::Dsl(s.to_str()?.to_owned()));
     }
@@ -1648,7 +1651,10 @@ pub fn parse_pitch_str_to_midi(pitch: &str, key_base_midi: f64) -> PyResult<Opti
 
 /// Detect canonical singing language (`"zh"`, `"ja"`, `"en"`, `"ko"`, `"ipa"`) from a DSL string, `VocalScore` dict, or list of `SingingNote` dicts.
 #[pyfunction]
-pub fn detect_singing_language(py: Python<'_>, score_or_notes: &Bound<'_, PyAny>) -> PyResult<String> {
+pub fn detect_singing_language(
+    py: Python<'_>,
+    score_or_notes: &Bound<'_, PyAny>,
+) -> PyResult<String> {
     if let Ok(dsl) = score_or_notes.downcast::<PyString>() {
         let parsed = klatt_core::parse_singing_dsl(dsl.to_str()?, None, None)
             .map_err(PyValueError::new_err)?;
@@ -1668,7 +1674,9 @@ pub fn detect_singing_language(py: Python<'_>, score_or_notes: &Bound<'_, PyAny>
         let json_val = py_to_json_value(py, score_or_notes, true)?;
         let notes: Vec<SingingNote> = serde_json::from_value(json_val)
             .map_err(|e| PyValueError::new_err(format!("Invalid SingingNote list: {e}")))?;
-        return Ok(klatt_core::detect_singing_language(&notes).as_str().to_owned());
+        return Ok(klatt_core::detect_singing_language(&notes)
+            .as_str()
+            .to_owned());
     }
     Err(PyTypeError::new_err(
         "score_or_notes must be a DSL str, VocalScore dict, or sequence of SingingNote dicts",
@@ -1701,9 +1709,9 @@ fn parse_choir_parts_arg(py: Python<'_>, parts: &Bound<'_, PyAny>) -> PyResult<V
         let dict = item
             .downcast::<PyDict>()
             .map_err(|_| PyTypeError::new_err("Each choir part must be a dict"))?;
-        let score_obj = dict
-            .get_item("score")?
-            .ok_or_else(|| PyValueError::new_err("ChoirPart dict is missing required key 'score'"))?;
+        let score_obj = dict.get_item("score")?.ok_or_else(|| {
+            PyValueError::new_err("ChoirPart dict is missing required key 'score'")
+        })?;
         let score = parse_vocal_score_arg(py, &score_obj)?;
 
         let mut map = serde_json::Map::with_capacity(dict.len());
@@ -1772,8 +1780,7 @@ pub fn sing_ensemble(
         ("normalizePeak", normalize_peak),
         ("baseSeed", base_seed),
     ];
-    let opts: Option<EnsembleOptions> =
-        deserialize_merged_options(py, options, &explicit, kwargs)?;
+    let opts: Option<EnsembleOptions> = deserialize_merged_options(py, options, &explicit, kwargs)?;
     let res = py
         .allow_threads(move || klatt_core::sing_ensemble(&parsed_parts, opts))
         .map_err(PyValueError::new_err)?;
@@ -1926,9 +1933,8 @@ pub fn encode_wav_stereo<'py>(
 ) -> PyResult<Bound<'py, PyBytes>> {
     let l_vec = extract_f32_pcm(py, left)?;
     let r_vec = extract_f32_pcm(py, right)?;
-    let wav = py.allow_threads(move || {
-        klatt_core::encode_wav_stereo(&l_vec, &r_vec, sample_rate, dither)
-    });
+    let wav = py
+        .allow_threads(move || klatt_core::encode_wav_stereo(&l_vec, &r_vec, sample_rate, dither));
     Ok(PyBytes::new(py, &wav))
 }
 
@@ -2143,16 +2149,19 @@ pub fn encode_wav<'py>(
 
 /// Decode mono/stereo 16-bit PCM or 32-bit float RIFF WAVE bytes into `(AudioSamples, sample_rate)`.
 #[pyfunction]
-pub fn decode_wav<'py>(
-    py: Python<'py>,
-    wav_bytes: &[u8],
-) -> PyResult<Bound<'py, PyTuple>> {
+pub fn decode_wav<'py>(py: Python<'py>, wav_bytes: &[u8]) -> PyResult<Bound<'py, PyTuple>> {
     let owned = wav_bytes.to_vec();
     let (pcm, sr) = py
         .allow_threads(move || klatt_core::decode_wav_mono_f32(&owned))
         .map_err(PyValueError::new_err)?;
     let audio = Py::new(py, AudioSamples::from_vec(pcm))?;
-    PyTuple::new(py, &[audio.into_bound(py).into_any(), sr.into_pyobject(py)?.into_any()])
+    PyTuple::new(
+        py,
+        &[
+            audio.into_bound(py).into_any(),
+            sr.into_pyobject(py)?.into_any(),
+        ],
+    )
 }
 
 /// Return the 6 frozen studio `VoicePrint` profiles keyed by voice ID (`"female"`, `"male"`, etc.).
@@ -2231,7 +2240,9 @@ pub fn presets<'py>(py: Python<'py>, lang: Option<&str>) -> PyResult<Bound<'py, 
         }
         Some(raw_lang) => {
             let norm = klatt_core::normalize_language_code(raw_lang).ok_or_else(|| {
-                PyValueError::new_err(format!("Unsupported language code for presets: {raw_lang:?}"))
+                PyValueError::new_err(format!(
+                    "Unsupported language code for presets: {raw_lang:?}"
+                ))
             })?;
             let pack = klatt_core::get_language_presets(Some(norm.as_str()));
             serialize_to_pydict(py, &pack)
@@ -2312,8 +2323,9 @@ pub fn synthesize_from_plan(
         }
         plan_map.insert(camel_k, py_to_json_value(py, &v, true)?);
     }
-    let mut plan_struct: SynthesisPlan = serde_json::from_value(serde_json::Value::Object(plan_map))
-        .map_err(|e| PyValueError::new_err(format!("Invalid SynthesisPlan dictionary: {e}")))?;
+    let mut plan_struct: SynthesisPlan =
+        serde_json::from_value(serde_json::Value::Object(plan_map))
+            .map_err(|e| PyValueError::new_err(format!("Invalid SynthesisPlan dictionary: {e}")))?;
     plan_struct.voice_print = plan_vp;
     plan_struct.voice_slice = plan_vs;
 
@@ -2330,9 +2342,8 @@ pub fn synthesize_from_plan(
         o.voice_print = opt_vp;
         o.voice_slice = opt_vs;
     }
-    let rendered = py.allow_threads(move || {
-        klatt_core::synthesize_from_plan(&plan_struct, opts.as_ref())
-    });
+    let rendered =
+        py.allow_threads(move || klatt_core::synthesize_from_plan(&plan_struct, opts.as_ref()));
     PlanSynthResult::from_output(py, rendered)
 }
 
@@ -2532,8 +2543,8 @@ fn convert_py_ground_truth_like(
                 return None;
             }
             fn non_empty(o: &Option<String>) -> Option<&str> {
-            o.as_deref().filter(|v| !v.is_empty())
-        }
+                o.as_deref().filter(|v| !v.is_empty())
+            }
             let label = non_empty(&ev.label)
                 .or_else(|| non_empty(&ev.mark))
                 .or_else(|| non_empty(&ev.text))
@@ -2644,18 +2655,17 @@ pub fn ground_truth_to_tsv(
 
 /// Register custom runtime Japanese lexicon overrides (`{"表面形": "かな"}` or `{"表面形": {"kana": "かな", "accent": 0}}`).
 #[pyfunction]
-pub fn register_japanese_lexicon(
-    py: Python<'_>,
-    entries: &Bound<'_, PyDict>,
-) -> PyResult<()> {
+pub fn register_japanese_lexicon(py: Python<'_>, entries: &Bound<'_, PyDict>) -> PyResult<()> {
     let mut parsed: Vec<(String, JapaneseLexiconResult)> = Vec::with_capacity(entries.len());
     for (k, v) in entries.iter() {
-        let surface: String = k.extract().map_err(|_| {
-            PyTypeError::new_err("register_japanese_lexicon keys must be strings")
-        })?;
+        let surface: String = k
+            .extract()
+            .map_err(|_| PyTypeError::new_err("register_japanese_lexicon keys must be strings"))?;
         let jv = py_to_json_value(py, &v, true)?;
         let res: JapaneseLexiconResult = serde_json::from_value(jv).map_err(|e| {
-            PyValueError::new_err(format!("Invalid Japanese lexicon entry for {surface:?}: {e}"))
+            PyValueError::new_err(format!(
+                "Invalid Japanese lexicon entry for {surface:?}: {e}"
+            ))
         })?;
         parsed.push((surface, res));
     }

@@ -231,10 +231,22 @@ mod tests {
 
     #[test]
     fn test_phonetics_voice_case_insensitive_from_str() {
-        assert_eq!("Female".parse::<PhoneticsVoice>(), Ok(PhoneticsVoice::Female));
-        assert_eq!("MALE_BRIGHT".parse::<PhoneticsVoice>(), Ok(PhoneticsVoice::MaleBright));
-        assert_eq!("female-warm".parse::<PhoneticsVoice>(), Ok(PhoneticsVoice::FemaleWarm));
-        assert_eq!("  Male_Deep ".parse::<PhoneticsVoice>(), Ok(PhoneticsVoice::MaleDeep));
+        assert_eq!(
+            "Female".parse::<PhoneticsVoice>(),
+            Ok(PhoneticsVoice::Female)
+        );
+        assert_eq!(
+            "MALE_BRIGHT".parse::<PhoneticsVoice>(),
+            Ok(PhoneticsVoice::MaleBright)
+        );
+        assert_eq!(
+            "female-warm".parse::<PhoneticsVoice>(),
+            Ok(PhoneticsVoice::FemaleWarm)
+        );
+        assert_eq!(
+            "  Male_Deep ".parse::<PhoneticsVoice>(),
+            Ok(PhoneticsVoice::MaleDeep)
+        );
         assert!("unknown".parse::<PhoneticsVoice>().is_err());
     }
 }

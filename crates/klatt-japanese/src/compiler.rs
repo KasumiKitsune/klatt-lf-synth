@@ -394,7 +394,10 @@ fn eval_japanese_subglottal_envelope(
     } else {
         &sy.mora_pitches[..]
     };
-    let last_pitch = vowel_pitches.last().copied().unwrap_or(JapanesePitchLabel::L);
+    let last_pitch = vowel_pitches
+        .last()
+        .copied()
+        .unwrap_or(JapanesePitchLabel::L);
     let cur_vowel_mora_idx = if vowel_pitches.len() > 1 && cu >= 0.5 {
         1
     } else {
@@ -522,7 +525,10 @@ fn eval_japanese_pitch_st(
     } else {
         &sy.mora_pitches[..]
     };
-    let last_pitch = vowel_pitches.last().copied().unwrap_or(JapanesePitchLabel::L);
+    let last_pitch = vowel_pitches
+        .last()
+        .copied()
+        .unwrap_or(JapanesePitchLabel::L);
     let cur_vowel_mora_idx = if vowel_pitches.len() > 1 && cu >= 0.5 {
         1usize
     } else {
@@ -542,7 +548,11 @@ fn eval_japanese_pitch_st(
 
     if sy.is_question_final {
         let q_lift = if sy.is_wh_question {
-            if pm.is_sentence { 1.9 } else { 2.3 }
+            if pm.is_sentence {
+                1.9
+            } else {
+                2.3
+            }
         } else if pm.is_sentence {
             4.4
         } else {
@@ -615,7 +625,11 @@ fn eval_japanese_pitch_st(
         JapanesePitchLabel::L => {
             if ds >= 1.0 || is_post_nuclear_low_in_word {
                 2.15 + 0.60 * ds.min(2.0)
-                    + (if is_post_nuclear_low_in_word { 0.45 } else { 0.0 })
+                    + (if is_post_nuclear_low_in_word {
+                        0.45
+                    } else {
+                        0.0
+                    })
                     + subg_env.tilt_add_db * 0.65
             } else {
                 0.75 * (1.0 - 0.50 * cu) + subg_env.tilt_add_db
@@ -859,7 +873,9 @@ pub fn try_compile_japanese_utterance(
     let open_glot_bw2_mid = (if is_male { 124.0 } else { 140.0 }) * profile.bw_scale[1];
     let default_nas_zero = (if is_male { 1420.0 } else { 1660.0 }) * inv_vt * profile_cons_mul;
 
-    let prosody_ctx = ov.prosody_context.unwrap_or_else(SpanProsodyContext::standalone);
+    let prosody_ctx = ov
+        .prosody_context
+        .unwrap_or_else(SpanProsodyContext::standalone);
 
     let mut tokens = try_parse_japanese_sequence(input)?;
     if tokens.is_empty() {
@@ -929,37 +945,49 @@ pub fn try_compile_japanese_utterance(
             .or_else(|| japanese_vowel_formant_by_gender(profile.gender, "a"))
             .unwrap();
         [
-            raw[0] * inv_vt * profile.formant_scale[0] * if apply_vowel_shift { f1_mul } else { 1.0 },
-            raw[1] * inv_vt * profile.formant_scale[1] * if apply_vowel_shift { f2_mul } else { 1.0 },
-            raw[2] * inv_vt * profile.formant_scale[2] * if apply_vowel_shift { f3_mul } else { 1.0 },
+            raw[0]
+                * inv_vt
+                * profile.formant_scale[0]
+                * if apply_vowel_shift { f1_mul } else { 1.0 },
+            raw[1]
+                * inv_vt
+                * profile.formant_scale[1]
+                * if apply_vowel_shift { f2_mul } else { 1.0 },
+            raw[2]
+                * inv_vt
+                * profile.formant_scale[2]
+                * if apply_vowel_shift { f3_mul } else { 1.0 },
             raw[3] * inv_vt * profile.formant_scale[3],
         ]
     };
 
-    let get_syllable_initial_target_formants =
-        |sy: Option<&JapaneseSyllableToken>| -> FormantQuad {
-            let Some(sy) = sy else {
-                return get_vowel_formants("a", true);
-            };
-            if sy.unit_type == JapaneseUnitType::N {
-                return get_vowel_formants("N_uvular", false);
-            }
-            let sk = select_consonant_spec_key(&sy.cons, &sy.vowel);
-            if let Some(sp) = japanese_consonant_spec_female(sk) {
-                if let Some(loc) = sp.locus {
-                    return [
-                        loc[0] * locus_freq_scale,
-                        loc[1] * locus_freq_scale,
-                        loc[2] * locus_freq_scale,
-                        loc[3] * locus_freq_scale,
-                    ];
-                }
-            }
-            get_vowel_formants(select_vowel_key(&sy.cons, &sy.vowel), true)
+    let get_syllable_initial_target_formants = |sy: Option<&JapaneseSyllableToken>| -> FormantQuad {
+        let Some(sy) = sy else {
+            return get_vowel_formants("a", true);
         };
+        if sy.unit_type == JapaneseUnitType::N {
+            return get_vowel_formants("N_uvular", false);
+        }
+        let sk = select_consonant_spec_key(&sy.cons, &sy.vowel);
+        if let Some(sp) = japanese_consonant_spec_female(sk) {
+            if let Some(loc) = sp.locus {
+                return [
+                    loc[0] * locus_freq_scale,
+                    loc[1] * locus_freq_scale,
+                    loc[2] * locus_freq_scale,
+                    loc[3] * locus_freq_scale,
+                ];
+            }
+        }
+        get_vowel_formants(select_vowel_key(&sy.cons, &sy.vowel), true)
+    };
 
     let f0_from_st = |st: f64| -> f64 {
-        clamp(f0_ref * 2.0_f64.powf((st * f0_span_eff) / 12.0), 58.0, 560.0)
+        clamp(
+            f0_ref * 2.0_f64.powf((st * f0_span_eff) / 12.0),
+            58.0,
+            560.0,
+        )
     };
 
     let get_model = |t_idx: usize| -> Option<&FujisakiPhraseModel> {
@@ -1285,10 +1313,9 @@ pub fn try_compile_japanese_utterance(
                         Some(nt) => get_syllable_initial_target_formants(Some(nt)),
                         None => nas_form,
                     };
-                    let nas_subg =
-                        eval_japanese_subglottal_envelope(tok_idx, tok, 0.5, phr_model);
-                    let core_nas_av = (if is_occlusive_moraic_n { 0.78 } else { 0.76 })
-                        * nas_subg.gain_mul;
+                    let nas_subg = eval_japanese_subglottal_envelope(tok_idx, tok, 0.5, phr_model);
+                    let core_nas_av =
+                        (if is_occlusive_moraic_n { 0.78 } else { 0.76 }) * nas_subg.gain_mul;
 
                     if prev_ended_voiced {
                         let entry_av = if is_occlusive_moraic_n {
@@ -1303,7 +1330,12 @@ pub fn try_compile_japanese_utterance(
                             )
                         };
                         kb.push(
-                            t_start + (n_dur * 0.14).min(if is_occlusive_moraic_n { 0.004 } else { 0.008 }),
+                            t_start
+                                + (n_dur * 0.14).min(if is_occlusive_moraic_n {
+                                    0.004
+                                } else {
+                                    0.008
+                                }),
                             KnotProps {
                                 f0: Some(0.55 * prev_end_f0 + 0.45 * f0_n(tc0.st)),
                                 av: Some(entry_av),
@@ -1379,8 +1411,12 @@ pub fn try_compile_japanese_utterance(
                     );
 
                     if clean_end {
-                        let off_span =
-                            (if has_next_in_phrase { 0.011_f64 } else { 0.016_f64 }).min(n_dur * 0.24);
+                        let off_span = (if has_next_in_phrase {
+                            0.011_f64
+                        } else {
+                            0.016_f64
+                        })
+                        .min(n_dur * 0.24);
                         let exit_form = if has_next_in_phrase {
                             blend_formants(nas_form, next_after_n_form, 0.28)
                         } else {
@@ -1522,7 +1558,13 @@ pub fn try_compile_japanese_utterance(
                         kind: "元音结束".to_string(),
                         label: format!("{} 拨音结束", tok.kana),
                     });
-                    add_phone(&mut phones_gt, t_start, t_end, nas_info.phone_label, "moraic_nasal");
+                    add_phone(
+                        &mut phones_gt,
+                        t_start,
+                        t_end,
+                        nas_info.phone_label,
+                        "moraic_nasal",
+                    );
                     target_guide_segments.push(TargetGuideSegment {
                         label: nas_info.phone_label.to_string(),
                         pinyin_part: "n".to_string(),
@@ -1631,8 +1673,7 @@ pub fn try_compile_japanese_utterance(
                 let tc_onset = eval_japanese_pitch_st(tok_idx, tok, 0.0, prev_end_st, phr_model);
                 let f0_onset = f0_from_st(tc_onset.st);
                 let has_accent_star = tok.mora_pitches.contains(&JapanesePitchLabel::HStar);
-                let syl_subg_mid =
-                    eval_japanese_subglottal_envelope(tok_idx, tok, 0.45, phr_model);
+                let syl_subg_mid = eval_japanese_subglottal_envelope(tok_idx, tok, 0.45, phr_model);
                 let raw_ja_av_peak = if has_accent_star {
                     0.95
                 } else if tok.is_phrase_final {
@@ -1911,9 +1952,11 @@ pub fn try_compile_japanese_utterance(
                             hp_stages: Some(spec.hp_stages.unwrap_or(1)),
                             soft_lp_hz: spec.soft_lp_hz.map(|v| v * cons_freq_scale),
                             step_mix: Some(spec.step_mix.unwrap_or(0.22)),
-                            burst_peak_mul: spec
-                                .burst_peak_mul
-                                .or(if is_velar_k { Some(1.64) } else { None }),
+                            burst_peak_mul: spec.burst_peak_mul.or(if is_velar_k {
+                                Some(1.64)
+                            } else {
+                                None
+                            }),
                             amp_rel: Some(
                                 (burst_amp
                                     * (if tok.geminate {
@@ -1953,8 +1996,7 @@ pub fn try_compile_japanese_utterance(
                             consonants.push(ConsonantDescriptor {
                                 start: t_rel + burst_dur * 0.60,
                                 end: (t_voi + 0.012).max(
-                                    t_dev_end
-                                        - if has_next_in_phrase { 0.004 } else { 0.002 },
+                                    t_dev_end - if has_next_in_phrase { 0.004 } else { 0.002 },
                                 ),
                                 kind: Some("fricative".to_string()),
                                 use_jet_model: Some(is_palatal_stop),
@@ -1997,9 +2039,8 @@ pub fn try_compile_japanese_utterance(
                                 };
                                 consonants.push(ConsonantDescriptor {
                                     start: t_rel + burst_dur * tail_start_mul,
-                                    end: (t_voi + 0.002).min(
-                                        t_rel + burst_dur + if is_ku { 0.022 } else { 0.019 },
-                                    ),
+                                    end: (t_voi + 0.002)
+                                        .min(t_rel + burst_dur + if is_ku { 0.022 } else { 0.019 }),
                                     kind: Some("affricate".to_string()),
                                     use_jet_model: Some(matches!(spec_key, "k_i" | "kj" | "k_e")),
                                     manner: Some("affricate_unasp".to_string()),
@@ -2262,8 +2303,7 @@ pub fn try_compile_japanese_utterance(
                                 t_cl_start + cl_dur * 0.52,
                                 KnotProps {
                                     f0: Some(
-                                        f0_onset
-                                            * if post_silence_voiced { 0.988 } else { 0.956 },
+                                        f0_onset * if post_silence_voiced { 0.988 } else { 0.956 },
                                     ),
                                     av: Some(voice_bar_av * 0.98),
                                     rd: Some(base_rd + 0.048),
@@ -2278,8 +2318,7 @@ pub fn try_compile_japanese_utterance(
                                 t_rel - 0.002,
                                 KnotProps {
                                     f0: Some(
-                                        f0_onset
-                                            * if post_silence_voiced { 0.992 } else { 0.964 },
+                                        f0_onset * if post_silence_voiced { 0.992 } else { 0.964 },
                                     ),
                                     av: Some(voice_bar_av * 0.96),
                                     rd: Some(base_rd + 0.04),
@@ -2294,8 +2333,7 @@ pub fn try_compile_japanese_utterance(
                                 t_voi - 0.0012,
                                 KnotProps {
                                     f0: Some(
-                                        f0_onset
-                                            * if post_silence_voiced { 0.996 } else { 0.974 },
+                                        f0_onset * if post_silence_voiced { 0.996 } else { 0.974 },
                                     ),
                                     av: Some(0.74),
                                     rd: Some(spec.onset_rd),
@@ -2598,11 +2636,12 @@ pub fn try_compile_japanese_utterance(
                         } else {
                             t_voi + 0.004
                         };
-                        let pal_lip_shift = if tok.cons == "tɕ" && matches!(tok.vowel.as_str(), "u" | "o") {
-                            0.92
-                        } else {
-                            1.0
-                        };
+                        let pal_lip_shift =
+                            if tok.cons == "tɕ" && matches!(tok.vowel.as_str(), "u" | "o") {
+                                0.92
+                            } else {
+                                1.0
+                            };
                         consonants.push(ConsonantDescriptor {
                             start: t_rel,
                             end: aff_end,
@@ -2621,9 +2660,7 @@ pub fn try_compile_japanese_utterance(
                             w2: spec.w2,
                             jet_mix: spec.jet_mix,
                             jet_low: Some(jet_low * pal_lip_shift * cons_freq_scale),
-                            jet_shelf_db: Some(
-                                spec.jet_shelf_db.unwrap_or(3.0) + 0.7 * fast_ratio,
-                            ),
+                            jet_shelf_db: Some(spec.jet_shelf_db.unwrap_or(3.0) + 0.7 * fast_ratio),
                             ear_dip_db: spec.ear_dip_db,
                             hp_stages: spec.hp_stages,
                             lp_stages: spec.lp_stages,
@@ -2705,10 +2742,9 @@ pub fn try_compile_japanese_utterance(
                         } else {
                             scale_cons_dur(closure_sec).max(0.011)
                         };
-                        let fric_dur = scale_cons_dur(
-                            fric_sec * if is_lenited_medial { 0.92 } else { 1.0 },
-                        )
-                        .max(0.018);
+                        let fric_dur =
+                            scale_cons_dur(fric_sec * if is_lenited_medial { 0.92 } else { 1.0 })
+                                .max(0.018);
                         let t_cl_start = cursor;
                         let t_rel = t_cl_start + cl_dur;
                         let t_voi = t_rel + fric_dur;
@@ -2741,7 +2777,11 @@ pub fn try_compile_japanese_utterance(
                                 } else {
                                     f0_onset * start_aff_f0_mul
                                 }),
-                                av: Some(if is_lenited_medial { 0.44 } else { voice_bar_av }),
+                                av: Some(if is_lenited_medial {
+                                    0.44
+                                } else {
+                                    voice_bar_av
+                                }),
                                 rd: Some(base_rd + 0.04),
                                 tilt_db: Some(tc_onset.tilt_db + 0.6),
                                 w_nas: Some(0.0),
@@ -2778,9 +2818,7 @@ pub fn try_compile_japanese_utterance(
                         kb.push(
                             t_rel + fric_dur * 0.48,
                             KnotProps {
-                                f0: Some(
-                                    f0_onset * if post_silence_aff { 0.995 } else { 0.980 },
-                                ),
+                                f0: Some(f0_onset * if post_silence_aff { 0.995 } else { 0.980 }),
                                 av: Some(voice_bar_av * 1.06),
                                 rd: Some(base_rd + 0.048),
                                 tilt_db: Some(tc_onset.tilt_db + 0.3),
@@ -2795,9 +2833,7 @@ pub fn try_compile_japanese_utterance(
                         kb.push(
                             t_voi - 0.002,
                             KnotProps {
-                                f0: Some(
-                                    f0_onset * if post_silence_aff { 0.998 } else { 0.988 },
-                                ),
+                                f0: Some(f0_onset * if post_silence_aff { 0.998 } else { 0.988 }),
                                 av: Some(0.68),
                                 rd: Some(base_rd + 0.032),
                                 tilt_db: Some(tc_onset.tilt_db),
@@ -2836,11 +2872,12 @@ pub fn try_compile_japanese_utterance(
                             });
                         }
 
-                        let dz_lip_shift = if tok.cons == "dʑ" && matches!(tok.vowel.as_str(), "u" | "o") {
-                            0.92
-                        } else {
-                            1.0
-                        };
+                        let dz_lip_shift =
+                            if tok.cons == "dʑ" && matches!(tok.vowel.as_str(), "u" | "o") {
+                                0.92
+                            } else {
+                                1.0
+                            };
                         let peak1_hz = peaks[0] * dz_lip_shift * cons_freq_scale;
                         let peak2_hz = peaks[1] * dz_lip_shift * cons_freq_scale;
                         consonants.push(ConsonantDescriptor {
@@ -2957,8 +2994,7 @@ pub fn try_compile_japanese_utterance(
                         let v_bar_av = spec.voice_bar_av.unwrap_or(0.48);
                         let v_stop_amt = spec.voiced_stop.unwrap_or(0.32);
 
-                        let single_fric =
-                            scale_cons_dur(fric_sec * medial_cons_scale).max(0.020);
+                        let single_fric = scale_cons_dur(fric_sec * medial_cons_scale).max(0.020);
                         let fric_dur = if tok.geminate {
                             base_mora * 0.78 + single_fric * 0.85
                         } else {
@@ -3017,9 +3053,7 @@ pub fn try_compile_japanese_utterance(
                         kb.push(
                             t_start + fric_dur * 0.55,
                             KnotProps {
-                                f0: Some(
-                                    f0_onset * if post_silence_v { 0.995 } else { 0.984 },
-                                ),
+                                f0: Some(f0_onset * if post_silence_v { 0.995 } else { 0.984 }),
                                 av: Some(v_bar_av * 1.10),
                                 ah: Some(0.0),
                                 rd: Some(base_rd + 0.040),
@@ -3035,9 +3069,7 @@ pub fn try_compile_japanese_utterance(
                         kb.push(
                             t_end - 0.002,
                             KnotProps {
-                                f0: Some(
-                                    f0_onset * if post_silence_v { 0.998 } else { 0.992 },
-                                ),
+                                f0: Some(f0_onset * if post_silence_v { 0.998 } else { 0.992 }),
                                 av: Some(0.68),
                                 ah: Some(0.0),
                                 rd: Some(spec.onset_rd),
@@ -3110,8 +3142,7 @@ pub fn try_compile_japanese_utterance(
                             label: disp_label,
                             pinyin_part: "v".to_string(),
                             role: "initial".to_string(),
-                            hint: "声带周期振动叠加柔和宽带唇齿湍流 [v] → 平滑进入元音"
-                                .to_string(),
+                            hint: "声带周期振动叠加柔和宽带唇齿湍流 [v] → 平滑进入元音".to_string(),
                         });
 
                         t_syl_start = t_start;
@@ -3201,7 +3232,8 @@ pub fn try_compile_japanese_utterance(
                             );
                         }
 
-                        let is_voiced_medial_h = spec.kind == JapaneseConsonantType::FricativeGlottal
+                        let is_voiced_medial_h = spec.kind
+                            == JapaneseConsonantType::FricativeGlottal
                             && prev_ended_voiced
                             && !tok.geminate
                             && !tok.devoiced;
@@ -3216,7 +3248,9 @@ pub fn try_compile_japanese_utterance(
                                 av: Some(if is_voiced_medial_h { 0.34 } else { 0.0 }),
                                 ah: Some(if is_voiced_medial_h { 0.16 } else { 0.0 }),
                                 rd: Some(base_rd + if is_voiced_medial_h { 0.16 } else { 0.12 }),
-                                tilt_db: Some(tc_onset.tilt_db + if is_voiced_medial_h { 1.2 } else { 0.0 }),
+                                tilt_db: Some(
+                                    tc_onset.tilt_db + if is_voiced_medial_h { 1.2 } else { 0.0 },
+                                ),
                                 bw1: Some(open_glot_bw1_mid),
                                 bw2: Some(open_glot_bw2_mid),
                                 formants: if spec.kind == JapaneseConsonantType::FricativeGlottal {
@@ -3301,8 +3335,13 @@ pub fn try_compile_japanese_utterance(
                                     f0: Some(f0_onset * 1.010),
                                     av: Some(if is_voiced_medial_h { 0.28 } else { 0.0 }),
                                     ah: Some(raw_ah_mid),
-                                    rd: Some(base_rd + if is_voiced_medial_h { 0.17 } else { 0.13 }),
-                                    tilt_db: Some(tc_onset.tilt_db + if is_voiced_medial_h { 1.4 } else { 0.0 }),
+                                    rd: Some(
+                                        base_rd + if is_voiced_medial_h { 0.17 } else { 0.13 },
+                                    ),
+                                    tilt_db: Some(
+                                        tc_onset.tilt_db
+                                            + if is_voiced_medial_h { 1.4 } else { 0.0 },
+                                    ),
                                     bw1: Some(open_glot_bw1_full),
                                     bw2: Some(open_glot_bw2_full),
                                     formants: blend_formants(
@@ -3313,8 +3352,8 @@ pub fn try_compile_japanese_utterance(
                                     ..Default::default()
                                 },
                             );
-                            let t_fric_mid2 =
-                                (t_end - 0.0076).min((t_start + fric_dur * 0.60).max(t_end - 0.014));
+                            let t_fric_mid2 = (t_end - 0.0076)
+                                .min((t_start + fric_dur * 0.60).max(t_end - 0.014));
                             if t_fric_mid2 > t_fric_mid1 + 0.0012 {
                                 kb.push(
                                     t_fric_mid2,
@@ -3322,8 +3361,13 @@ pub fn try_compile_japanese_utterance(
                                         f0: Some(f0_onset * 1.015),
                                         av: Some(if is_voiced_medial_h { 0.36 } else { 0.0 }),
                                         ah: Some(raw_ah_mid * 0.32),
-                                        rd: Some(base_rd + if is_voiced_medial_h { 0.14 } else { 0.12 }),
-                                        tilt_db: Some(tc_onset.tilt_db + if is_voiced_medial_h { 0.8 } else { 0.0 }),
+                                        rd: Some(
+                                            base_rd + if is_voiced_medial_h { 0.14 } else { 0.12 },
+                                        ),
+                                        tilt_db: Some(
+                                            tc_onset.tilt_db
+                                                + if is_voiced_medial_h { 0.8 } else { 0.0 },
+                                        ),
                                         bw1: Some(open_glot_bw1_mid),
                                         bw2: Some(open_glot_bw2_mid),
                                         formants: blend_formants(
@@ -3438,7 +3482,12 @@ pub fn try_compile_japanese_utterance(
                         let eff_amp_rel = (if is_final_devoiced_su {
                             fric_amp * 0.92
                         } else {
-                            fric_amp * if tok.geminate { 1.06 } else { devoiced_fric_boost }
+                            fric_amp
+                                * if tok.geminate {
+                                    1.06
+                                } else {
+                                    devoiced_fric_boost
+                                }
                         }) * speed_fric_clarity;
 
                         let attack_ms_val = if is_weak_devoiced_fric {
@@ -3529,7 +3578,11 @@ pub fn try_compile_japanese_utterance(
                         t_voicing_onset = t_end;
                         cons_consumed_in_mora = single_fric
                             * if spec.kind == JapaneseConsonantType::FricativeGlottal {
-                                if tok.is_phrase_initial { 0.92 } else { 0.86 }
+                                if tok.is_phrase_initial {
+                                    0.92
+                                } else {
+                                    0.86
+                                }
                             } else if tok.is_phrase_initial {
                                 0.78
                             } else {
@@ -3666,8 +3719,7 @@ pub fn try_compile_japanese_utterance(
                                     t_start + (hold_dur * 0.30).min(0.012),
                                     KnotProps {
                                         f0: Some(
-                                            f0_onset
-                                                * if post_silence_nas { 0.998 } else { 0.988 },
+                                            f0_onset * if post_silence_nas { 0.998 } else { 0.988 },
                                         ),
                                         av: Some(hold_av * db_to_gain(-1.2)),
                                         rd: Some(base_rd + 0.036),
@@ -3841,9 +3893,7 @@ pub fn try_compile_japanese_utterance(
                         kb.push(
                             t_mid,
                             KnotProps {
-                                f0: Some(
-                                    f0_onset * if is_intervocalic_tap { 0.98 } else { 0.99 },
-                                ),
+                                f0: Some(f0_onset * if is_intervocalic_tap { 0.98 } else { 0.99 }),
                                 av: Some(if is_palatal_tap { 0.055 } else { 0.065 }),
                                 rd: Some(base_rd + 0.068),
                                 tilt_db: Some(tc_onset.tilt_db + 0.7),
@@ -4485,9 +4535,7 @@ pub fn try_compile_japanese_utterance(
                         resolve_moraic_nasal_for_token(tokens.get(tok_idx + 2)).nas_zero_female
                             * cons_freq_scale
                     } else if next_is_nasal_onset {
-                        next_spec
-                            .and_then(|nsp| nsp.nas_zero_hz)
-                            .unwrap_or(1660.0)
+                        next_spec.and_then(|nsp| nsp.nas_zero_hz).unwrap_or(1660.0)
                             * cons_freq_scale
                     } else {
                         default_nas_zero
@@ -4500,8 +4548,7 @@ pub fn try_compile_japanese_utterance(
                                               bw_relax_frac: f64,
                                               is_final_mute: bool|
                      -> f64 {
-                        let frac =
-                            clamp((t_k - t_voicing_onset) / vowel_dur.max(1e-4), 0.0, 1.0);
+                        let frac = clamp((t_k - t_voicing_onset) / vowel_dur.max(1e-4), 0.0, 1.0);
                         let tc = eval_japanese_pitch_st(tok_idx, tok, frac, prev_end_st, phr_model);
                         let dt_on = t_k - t_voicing_onset;
                         let micro_f0 = if dt_on < 0.022 {
@@ -4699,8 +4746,7 @@ pub fn try_compile_japanese_utterance(
                         );
                     }
 
-                    let last_onset_knot_t =
-                        kb.knots.last().map(|k| k.t).unwrap_or(t_voicing_onset);
+                    let last_onset_knot_t = kb.knots.last().map(|k| k.t).unwrap_or(t_voicing_onset);
                     let interior_fracs: &[f64] = if tok.long {
                         &[0.14, 0.26, 0.38, 0.50, 0.62, 0.74, 0.85]
                     } else {

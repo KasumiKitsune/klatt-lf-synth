@@ -495,9 +495,17 @@ fn emit_trill_trajectory<P, F>(
         2
     };
     let clos_dur = if is_bilabial_trill {
-        clamp(0.017 * (dur / (0.048 * n_taps as f64).max(0.095)), 0.013, 0.020)
+        clamp(
+            0.017 * (dur / (0.048 * n_taps as f64).max(0.095)),
+            0.013,
+            0.020,
+        )
     } else {
-        clamp(0.012 * (dur / (0.035 * n_taps as f64).max(0.085)), 0.0085, 0.0125)
+        clamp(
+            0.012 * (dur / (0.035 * n_taps as f64).max(0.085)),
+            0.0085,
+            0.0125,
+        )
     };
     let open_total = (dur - n_taps as f64 * clos_dur).max(0.016);
     let lead_open = if n_taps >= 3 {
@@ -586,7 +594,11 @@ fn emit_trill_trajectory<P, F>(
     let (p_lead_f0, p_lead_tilt, p_lead_amp) = eval_f0_at(t_lead_mid);
     let mut k_lead = KnotInput::new(p_lead_f0, open_form);
     k_lead.av = Some(if spec.voiced { 0.79 * p_lead_amp } else { 0.0 });
-    k_lead.ah = Some(if spec.voiced { 0.0 } else { spec.ah_level.max(0.68) });
+    k_lead.ah = Some(if spec.voiced {
+        0.0
+    } else {
+        spec.ah_level.max(0.68)
+    });
     k_lead.rd = Some(base_rd + spec.onset_rd_delta);
     k_lead.tilt_db = Some(p_lead_tilt);
     k_lead.voiced_stop = Some(0.0);
@@ -594,7 +606,11 @@ fn emit_trill_trajectory<P, F>(
 
     let mut cur = t0 + lead_open;
     let v_stop_val = if spec.voiced {
-        if is_bilabial_trill { 0.24 } else { 0.06 }
+        if is_bilabial_trill {
+            0.24
+        } else {
+            0.06
+        }
     } else {
         0.0
     };
@@ -645,7 +661,11 @@ fn emit_trill_trajectory<P, F>(
             );
         }
 
-        let open_span = if k + 1 < n_taps { inter_open } else { tail_open };
+        let open_span = if k + 1 < n_taps {
+            inter_open
+        } else {
+            tail_open
+        };
         let t_open_mid = c_end + (0.52 * open_span).max(0.002);
         let (p_open_f0, p_open_tilt, p_open_amp) = eval_f0_at(t_open_mid);
         let out_form = if is_bilabial_trill {
@@ -733,7 +753,11 @@ fn emit_tap_trajectory<P>(
     } else {
         0.0
     });
-    k0.ah = Some(if spec.voiced { 0.0 } else { spec.ah_level.max(0.36) });
+    k0.ah = Some(if spec.voiced {
+        0.0
+    } else {
+        spec.ah_level.max(0.36)
+    });
     k0.rd = Some(base_rd);
     k0.w_lat = Some(spec.w_lat);
     k0.lat_zero_hz = spec.lat_zero_hz;
@@ -776,7 +800,13 @@ fn build_silent_fallback_result(
         .f0
         .filter(|v| v.is_finite() && *v > 0.0)
         .map(|v| clamp(v, 48.0, 960.0))
-        .unwrap_or((if profile.gender == VoiceGender::Male { 132.0 } else { 225.0 }) * profile.f0_scale);
+        .unwrap_or(
+            (if profile.gender == VoiceGender::Male {
+                132.0
+            } else {
+                225.0
+            }) * profile.f0_scale,
+        );
     let vt_scale = clamp(
         overrides.vt_scale.filter(|v| v.is_finite()).unwrap_or(1.0),
         0.72,
@@ -878,10 +908,8 @@ pub fn try_compile_ipa_from_tokens(
     let default_ov = IpaCompileOverrides::default();
     let ov = overrides.unwrap_or(&default_ov);
 
-    let active_syl_tokens: Vec<&ParsedIpaSyllableToken> = tokens
-        .iter()
-        .filter_map(|t| t.as_syllable())
-        .collect();
+    let active_syl_tokens: Vec<&ParsedIpaSyllableToken> =
+        tokens.iter().filter_map(|t| t.as_syllable()).collect();
     if tokens.is_empty() || active_syl_tokens.is_empty() {
         return Err("Cannot compile IPA utterance: no valid syllable tokens provided.".to_string());
     }
@@ -927,7 +955,11 @@ pub fn try_compile_ipa_from_tokens(
                 225.0
             }) * profile.f0_scale,
         );
-    let vt_scale = clamp(ov.vt_scale.filter(|v| v.is_finite()).unwrap_or(1.0), 0.72, 1.35);
+    let vt_scale = clamp(
+        ov.vt_scale.filter(|v| v.is_finite()).unwrap_or(1.0),
+        0.72,
+        1.35,
+    );
     let plan_vt_scale = if matches!(voice, PhoneticsVoice::Female | PhoneticsVoice::Male) {
         vt_scale
     } else {
@@ -1072,8 +1104,7 @@ pub fn try_compile_ipa_from_tokens(
                             && c.base != "ʔ"
                             && (c.modifiers.unreleased || tok.tone.is_checked)
                 );
-                let is_checked =
-                    tok.tone.is_checked || is_glottal_coda || is_unreleased_stop_coda;
+                let is_checked = tok.tone.is_checked || is_glottal_coda || is_unreleased_stop_coda;
                 let is_neutral = tok.tone.kind == IpaToneKind::Neutral;
 
                 // 1a. Resolve nucleus & medial/offglide targets
@@ -1081,7 +1112,8 @@ pub fn try_compile_ipa_from_tokens(
                     && !is_known_ipa_vowel_base(&tok.nucleus.base);
                 let (mut nuc_target, nuc_w_lat, nuc_lat_zero, nuc_lat_pole) = if is_syllabic_cons {
                     let (t, wl) = resolve_syllabic_sonorant_target(&tok.nucleus, voice, vt_scale);
-                    let c_sp = resolve_ipa_consonant_spec_for_voice(&tok.nucleus, voice, vt_scale, None);
+                    let c_sp =
+                        resolve_ipa_consonant_spec_for_voice(&tok.nucleus, voice, vt_scale, None);
                     (t, wl, c_sp.lat_zero_hz, c_sp.lat_pole_hz)
                 } else {
                     (
@@ -1165,8 +1197,7 @@ pub fn try_compile_ipa_from_tokens(
                 reversed_specs.reverse();
                 let onset_specs = reversed_specs;
 
-                let mut onset_items: Vec<PlannedOnsetItem> =
-                    Vec::with_capacity(tok.onset.len());
+                let mut onset_items: Vec<PlannedOnsetItem> = Vec::with_capacity(tok.onset.len());
                 let mut onset_total_dur = 0.0;
                 for (k, c_seg) in tok.onset.iter().enumerate() {
                     let sp = onset_specs[k].clone();
@@ -1199,7 +1230,8 @@ pub fn try_compile_ipa_from_tokens(
                                     closure_dur = total_clos;
                                 }
                                 burst_dur = sp.burst_sec;
-                                if sp.transient_mode.as_deref() == Some("click") && sp.fric_sec > 0.0
+                                if sp.transient_mode.as_deref() == Some("click")
+                                    && sp.fric_sec > 0.0
                                 {
                                     fric_dur =
                                         (sp.fric_sec * eff_cons_scale).max(0.35 * sp.fric_sec);
@@ -1264,12 +1296,14 @@ pub fn try_compile_ipa_from_tokens(
                             dur_sec = (sp.hold_sec * eff_cons_scale.max(0.55)).max(min_trill);
                         }
                         IpaSegmentCategory::Tap => {
-                            dur_sec =
-                                clamp(sp.hold_sec * clamp(cons_speed_mul, 0.72, 1.15), 0.020, 0.032);
+                            dur_sec = clamp(
+                                sp.hold_sec * clamp(cons_speed_mul, 0.72, 1.15),
+                                0.020,
+                                0.032,
+                            );
                         }
                         _ => {
-                            let raw_hold =
-                                (sp.hold_sec * eff_cons_scale).max(0.35 * sp.hold_sec);
+                            let raw_hold = (sp.hold_sec * eff_cons_scale).max(0.35 * sp.hold_sec);
                             dur_sec = if sp.base == "ɥ" && speed <= 1.05 {
                                 raw_hold.max(0.058)
                             } else {
@@ -1328,10 +1362,7 @@ pub fn try_compile_ipa_from_tokens(
                         1.18
                     };
                 } else if let Some(p_meta) = phrase_pos_by_token_idx.get(&t_idx) {
-                    if p_meta.phrase_syl_count >= 3
-                        && tok.stress == 0
-                        && !is_checked
-                        && !is_neutral
+                    if p_meta.phrase_syl_count >= 3 && tok.stress == 0 && !is_checked && !is_neutral
                     {
                         let idx_in_phr = p_meta.syl_idx_in_phrase;
                         let n_phr = p_meta.phrase_syl_count;
@@ -1506,9 +1537,11 @@ pub fn try_compile_ipa_from_tokens(
                                 };
                                 (sp.hold_sec * cons_speed_mul.max(0.55)).max(min_trill)
                             }
-                            IpaSegmentCategory::Tap => {
-                                clamp(sp.hold_sec * clamp(cons_speed_mul, 0.72, 1.15), 0.020, 0.032)
-                            }
+                            IpaSegmentCategory::Tap => clamp(
+                                sp.hold_sec * clamp(cons_speed_mul, 0.72, 1.15),
+                                0.020,
+                                0.032,
+                            ),
                             IpaSegmentCategory::Stop => {
                                 let clos =
                                     (sp.closure_sec * 0.85 * cons_speed_mul * coda_cluster_scale)
@@ -1552,11 +1585,13 @@ pub fn try_compile_ipa_from_tokens(
                 let t_end = t_vocalic_end + coda_total_dur;
 
                 let prep_formants = match onset_items.first() {
-                    Some(first_onset) if first_onset.spec.locus_weight > 0.05 => blend_ipa_formants(
-                        first_vocalic_formants,
-                        first_onset.spec.locus,
-                        first_onset.spec.locus_weight,
-                    ),
+                    Some(first_onset) if first_onset.spec.locus_weight > 0.05 => {
+                        blend_ipa_formants(
+                            first_vocalic_formants,
+                            first_onset.spec.locus,
+                            first_onset.spec.locus_weight,
+                        )
+                    }
                     _ => first_vocalic_formants,
                 };
                 let onset_f0_perturb_st = onset_items
@@ -1761,29 +1796,25 @@ pub fn try_compile_ipa_from_tokens(
         });
     };
 
-    let add_phone = |phones_vec: &mut Vec<GroundTruthPhone>,
-                     xmin: f64,
-                     xmax: f64,
-                     text: &str,
-                     role: &str| {
-        let start = phones_vec.last().map(|p| p.xmax).unwrap_or(xmin);
-        let end = xmax.max(start + 1e-4);
-        phones_vec.push(GroundTruthPhone {
-            xmin: start,
-            xmax: end,
-            text: text.to_string(),
-            role: role.to_string(),
-        });
-    };
-
-    let add_event =
-        |events_vec: &mut Vec<GroundTruthEvent>, t: f64, kind: &str, label: String| {
-            events_vec.push(GroundTruthEvent {
-                t: clamp(t, 0.0, total_duration),
-                kind: kind.to_string(),
-                label,
+    let add_phone =
+        |phones_vec: &mut Vec<GroundTruthPhone>, xmin: f64, xmax: f64, text: &str, role: &str| {
+            let start = phones_vec.last().map(|p| p.xmax).unwrap_or(xmin);
+            let end = xmax.max(start + 1e-4);
+            phones_vec.push(GroundTruthPhone {
+                xmin: start,
+                xmax: end,
+                text: text.to_string(),
+                role: role.to_string(),
             });
         };
+
+    let add_event = |events_vec: &mut Vec<GroundTruthEvent>, t: f64, kind: &str, label: String| {
+        events_vec.push(GroundTruthEvent {
+            t: clamp(t, 0.0, total_duration),
+            kind: kind.to_string(),
+            label,
+        });
+    };
 
     let apply_vowel_high_pitch_f1_guard =
         |formants: IpaFormantQuad, f0_hz: f64, av_val: f64| -> IpaFormantQuad {
@@ -1796,19 +1827,18 @@ pub fn try_compile_ipa_from_tokens(
             }
         };
 
-    let find_next_planned_syllable =
-        |from_idx: usize| -> Option<(&PlannedSyllable, usize)> {
-            let mut seq = 0usize;
-            for (i, it) in planned.iter().enumerate() {
-                if let PlannedItem::Syllable(syl) = it {
-                    if i >= from_idx {
-                        return Some((syl, seq));
-                    }
-                    seq += 1;
+    let find_next_planned_syllable = |from_idx: usize| -> Option<(&PlannedSyllable, usize)> {
+        let mut seq = 0usize;
+        for (i, it) in planned.iter().enumerate() {
+            if let PlannedItem::Syllable(syl) = it {
+                if i >= from_idx {
+                    return Some((syl, seq));
                 }
+                seq += 1;
             }
-            None
-        };
+        }
+        None
+    };
 
     let (first_syl, _) = find_next_planned_syllable(0).expect("at least 1 syllable exists");
     let (first_prep_f0, _, _, first_prep_tilt, _, _) =
@@ -1925,8 +1955,11 @@ pub fn try_compile_ipa_from_tokens(
 
                     let (c_pros_f0, _, _, _, _, c_pros_amp) =
                         eval_prosody_for_syllable(p_syl, syl_seq_idx, t_c0);
-                    let f0_onset =
-                        clamp(c_pros_f0 * 2.0_f64.powf(sp.f0_perturb_st / 12.0), 48.0, 960.0);
+                    let f0_onset = clamp(
+                        c_pros_f0 * 2.0_f64.powf(sp.f0_perturb_st / 12.0),
+                        48.0,
+                        960.0,
+                    );
 
                     match sp.category {
                         IpaSegmentCategory::Stop => {
@@ -1996,18 +2029,18 @@ pub fn try_compile_ipa_from_tokens(
                                     ..StopClosureInterval::default()
                                 });
 
-                                let raw_bar_av = if sp.voiced && sp.phonation == IpaPhonationMode::Breathy
-                                {
-                                    if tok.word_initial {
-                                        0.0
-                                    } else if prev_ended_voiced {
-                                        0.16
+                                let raw_bar_av =
+                                    if sp.voiced && sp.phonation == IpaPhonationMode::Breathy {
+                                        if tok.word_initial {
+                                            0.0
+                                        } else if prev_ended_voiced {
+                                            0.16
+                                        } else {
+                                            sp.voice_bar_av
+                                        }
                                     } else {
                                         sp.voice_bar_av
-                                    }
-                                } else {
-                                    sp.voice_bar_av
-                                };
+                                    };
                                 let bar_av = if sp.voiced {
                                     raw_bar_av * c_pros_amp
                                 } else {
@@ -2017,11 +2050,7 @@ pub fn try_compile_ipa_from_tokens(
                                 let is_implosive =
                                     sp.transient_mode.as_deref() == Some("implosive");
                                 let mut kc0 = KnotInput::new(f0_onset, coart_locus);
-                                kc0.av = Some(if is_implosive {
-                                    bar_av * 0.62
-                                } else {
-                                    bar_av
-                                });
+                                kc0.av = Some(if is_implosive { bar_av * 0.62 } else { bar_av });
                                 kc0.ah = Some(0.0);
                                 kc0.rd = Some(
                                     base_rd
@@ -2081,8 +2110,7 @@ pub fn try_compile_ipa_from_tokens(
                                             _ => 0.88,
                                         }
                                     };
-                                    let is_labial_velar =
-                                        matches!(sp.base.as_str(), "kp" | "ɡb");
+                                    let is_labial_velar = matches!(sp.base.as_str(), "kp" | "ɡb");
                                     if is_labial_velar {
                                         // Doubly-articulated k͡p/ɡ͡b: velar onset pop + 5ms delayed labial pop
                                         let mut vel_sp = sp.clone();
@@ -2244,8 +2272,9 @@ pub fn try_compile_ipa_from_tokens(
                                 }
 
                                 if o_item.vot_dur > 0.002 {
-                                    let t_burst_end = (t_release + o_item.burst_dur + o_item.fric_dur)
-                                        .min(t_c1 - 0.001);
+                                    let t_burst_end =
+                                        (t_release + o_item.burst_dur + o_item.fric_dur)
+                                            .min(t_c1 - 0.001);
                                     if sp.ejective {
                                         // Dead-silent 38–52ms glottalic lag between loud ejective burst and pressed vowel onset
                                         if t_c1 - t_burst_end > 0.004 {
@@ -2311,11 +2340,8 @@ pub fn try_compile_ipa_from_tokens(
                                         push_knot(&mut knots, t_c1 - 0.001, kcl1);
                                     } else if sp.nasal_release || sp.lateral_release {
                                         let mut kr0 = KnotInput::new(f0_onset, coart_locus);
-                                        kr0.av = Some(if sp.voiced {
-                                            0.64 * c_pros_amp
-                                        } else {
-                                            0.0
-                                        });
+                                        kr0.av =
+                                            Some(if sp.voiced { 0.64 * c_pros_amp } else { 0.0 });
                                         kr0.ah = Some(if sp.voiced { 0.0 } else { 0.28 });
                                         kr0.rd = Some(base_rd + sp.onset_rd_delta);
                                         if sp.nasal_release {
@@ -2333,11 +2359,8 @@ pub fn try_compile_ipa_from_tokens(
                                             f0_onset,
                                             blend_ipa_formants(coart_locus, next_target_form, 0.55),
                                         );
-                                        kr1.av = Some(if sp.voiced {
-                                            0.74 * c_pros_amp
-                                        } else {
-                                            0.0
-                                        });
+                                        kr1.av =
+                                            Some(if sp.voiced { 0.74 * c_pros_amp } else { 0.0 });
                                         kr1.ah = Some(if sp.voiced { 0.0 } else { 0.14 });
                                         kr1.rd = Some(base_rd + sp.onset_rd_delta);
                                         if sp.nasal_release {
@@ -2350,7 +2373,8 @@ pub fn try_compile_ipa_from_tokens(
                                             kr1.lat_pole_hz = sp.lat_pole_hz.or(Some(3080.0));
                                         }
                                         push_knot(&mut knots, t_c1 - 0.001, kr1);
-                                    } else if sp.phonation == IpaPhonationMode::Breathy && sp.voiced {
+                                    } else if sp.phonation == IpaPhonationMode::Breathy && sp.voiced
+                                    {
                                         let t_mid_breathy = 0.5 * (t_release + t_c1);
                                         let slack_rd = base_rd + sp.onset_rd_delta;
                                         let mut kb0 = KnotInput::new(f0_onset, coart_locus);
@@ -2369,7 +2393,8 @@ pub fn try_compile_ipa_from_tokens(
                                         let mut kb1 = KnotInput::new(
                                             clamp(
                                                 nuc_pros_f0
-                                                    * 2.0_f64.powf((sp.f0_perturb_st * 0.65) / 12.0),
+                                                    * 2.0_f64
+                                                        .powf((sp.f0_perturb_st * 0.65) / 12.0),
                                                 48.0,
                                                 960.0,
                                             ),
@@ -2389,7 +2414,8 @@ pub fn try_compile_ipa_from_tokens(
                                         let mut kb2 = KnotInput::new(
                                             clamp(
                                                 nuc_pros_f0
-                                                    * 2.0_f64.powf((sp.f0_perturb_st * 0.35) / 12.0),
+                                                    * 2.0_f64
+                                                        .powf((sp.f0_perturb_st * 0.35) / 12.0),
                                                 48.0,
                                                 960.0,
                                             ),
@@ -2453,11 +2479,8 @@ pub fn try_compile_ipa_from_tokens(
                                         push_knot(&mut knots, t_c1 - 0.001, ka2);
                                     } else {
                                         let mut kt0 = KnotInput::new(f0_onset, coart_locus);
-                                        kt0.av = Some(if sp.voiced {
-                                            0.54 * c_pros_amp
-                                        } else {
-                                            0.0
-                                        });
+                                        kt0.av =
+                                            Some(if sp.voiced { 0.54 * c_pros_amp } else { 0.0 });
                                         kt0.ah = Some(if sp.voiced { 0.0 } else { sp.ah_level });
                                         kt0.rd = Some(base_rd + sp.onset_rd_delta);
                                         kt0.voiced_stop = Some(0.0);
@@ -2467,16 +2490,10 @@ pub fn try_compile_ipa_from_tokens(
                                             f0_onset,
                                             blend_ipa_formants(coart_locus, next_target_form, 0.42),
                                         );
-                                        kt1.av = Some(if sp.voiced {
-                                            0.72 * c_pros_amp
-                                        } else {
-                                            0.0
-                                        });
-                                        kt1.ah = Some(if sp.voiced {
-                                            0.0
-                                        } else {
-                                            sp.ah_level * 0.35
-                                        });
+                                        kt1.av =
+                                            Some(if sp.voiced { 0.72 * c_pros_amp } else { 0.0 });
+                                        kt1.ah =
+                                            Some(if sp.voiced { 0.0 } else { sp.ah_level * 0.35 });
                                         kt1.rd = Some(base_rd + sp.onset_rd_delta);
                                         kt1.voiced_stop = Some(0.0);
                                         push_knot(&mut knots, t_c1 - 0.001, kt1);
@@ -2702,11 +2719,7 @@ pub fn try_compile_ipa_from_tokens(
                                 push_knot(&mut knots, t_c1 - 0.001, ka2);
                             } else {
                                 let mut ku0 = KnotInput::new(f0_onset, coart_locus);
-                                ku0.av = Some(if sp.voiced {
-                                    0.52 * c_pros_amp
-                                } else {
-                                    0.0
-                                });
+                                ku0.av = Some(if sp.voiced { 0.52 * c_pros_amp } else { 0.0 });
                                 ku0.ah = Some(if sp.voiced { 0.04 } else { 0.10 });
                                 ku0.rd = Some(base_rd + sp.onset_rd_delta);
                                 ku0.w_lat = Some(sp.w_lat);
@@ -2781,8 +2794,11 @@ pub fn try_compile_ipa_from_tokens(
                                     let av_g = (0.35 + (0.72 - 0.35) * rise_u) * pr_amp;
                                     let rd_g = base_rd + 0.34 + (0.12 - 0.34) * cs;
                                     let ah_g = 0.08 + (0.02 - 0.08) * cs;
-                                    let guarded_next =
-                                        apply_vowel_high_pitch_f1_guard(next_target_form, f0_g, av_g);
+                                    let guarded_next = apply_vowel_high_pitch_f1_guard(
+                                        next_target_form,
+                                        f0_g,
+                                        av_g,
+                                    );
                                     let mut kg = KnotInput::new(f0_g, guarded_next);
                                     kg.av = Some(av_g);
                                     kg.ah = Some(ah_g);
@@ -2831,7 +2847,8 @@ pub fn try_compile_ipa_from_tokens(
                                 push_knot(&mut knots, t_c1 - 0.001, kh2);
                             } else if sp.base == "ʕ" || sp.base == "ʢ" {
                                 // Pharyngeal ʕ / Epiglottal ʢ: high-F1 constriction + ~48-52 Hz aryepiglottic trill
-                                let (p1_end, p2_end) = compute_coart_peak_ends(sp, next_target_form);
+                                let (p1_end, p2_end) =
+                                    compute_coart_peak_ends(sp, next_target_form);
                                 if sp.fric_amp > 1e-4 {
                                     push_consonant_turbulence(
                                         &mut consonants,
@@ -2854,8 +2871,10 @@ pub fn try_compile_ipa_from_tokens(
                                 let n_ph_steps = ((o_item.dur_sec / 0.005).ceil() as usize).max(6);
                                 for ps in 0..=n_ph_steps {
                                     let u = ps as f64 / n_ph_steps as f64;
-                                    let tt = t_c0 + 0.0015 + u * (o_item.dur_sec - 0.0025).max(0.002);
-                                    let mod_wave = 0.5 + 0.5 * (2.0 * PI * trill_hz * (tt - t_c0)).cos();
+                                    let tt =
+                                        t_c0 + 0.0015 + u * (o_item.dur_sec - 0.0025).max(0.002);
+                                    let mod_wave =
+                                        0.5 + 0.5 * (2.0 * PI * trill_hz * (tt - t_c0)).cos();
                                     let av_ph = (0.30 + 0.44 * mod_wave) * c_pros_amp;
                                     let form_ph = blend_ipa_formants(
                                         sp.locus,
@@ -2874,7 +2893,8 @@ pub fn try_compile_ipa_from_tokens(
                             } else {
                                 let t_fric_only_end = (t_c0 + o_item.fric_dur).min(t_c1);
                                 let is_lat_fric = matches!(sp.base.as_str(), "ɬ" | "ɮ");
-                                let (p1_end, p2_end) = compute_coart_peak_ends(sp, next_target_form);
+                                let (p1_end, p2_end) =
+                                    compute_coart_peak_ends(sp, next_target_form);
                                 if sp.fric_amp > 1e-4 {
                                     push_consonant_turbulence(
                                         &mut consonants,
@@ -3067,8 +3087,11 @@ pub fn try_compile_ipa_from_tokens(
                                 } else {
                                     0.0
                                 };
-                                let form =
-                                    blend_ipa_formants(coart_locus, next_target_form, blend_to_next);
+                                let form = blend_ipa_formants(
+                                    coart_locus,
+                                    next_target_form,
+                                    blend_to_next,
+                                );
                                 let son_av = if sp.voiced { sp.hold_av * pr_amp } else { 0.0 };
                                 let mut ks = KnotInput::new(
                                     clamp(
@@ -3087,8 +3110,7 @@ pub fn try_compile_ipa_from_tokens(
                                     sp.ah_level.max(0.45)
                                 });
                                 ks.rd = Some(base_rd + sp.onset_rd_delta + pr_rd);
-                                ks.tilt_db =
-                                    Some(pr_tilt + if sp.w_nas > 0.4 { 1.2 } else { 0.4 });
+                                ks.tilt_db = Some(pr_tilt + if sp.w_nas > 0.4 { 1.2 } else { 0.4 });
                                 ks.w_nas = Some(if is_nasal_onset {
                                     sp.w_nas
                                 } else {
@@ -3251,10 +3273,14 @@ pub fn try_compile_ipa_from_tokens(
                 // P2: Dynamic post-release glides for secondary articulations (ʲ, ʷ, ˠ, ˤ) & CˤV emphatic spread
                 let is_male_v = profile.gender == VoiceGender::Male;
                 let inv_vt_v = 1.0 / clamp(vt_scale, 0.70, 1.40);
-                let v_s1 = (if is_male_v { 0.865 } else { 1.0 }) * inv_vt_v * profile.formant_scale[0];
-                let v_s2 = (if is_male_v { 0.848 } else { 1.0 }) * inv_vt_v * profile.formant_scale[1];
-                let v_s3 = (if is_male_v { 0.868 } else { 1.0 }) * inv_vt_v * profile.formant_scale[2];
-                let v_s4 = (if is_male_v { 0.858 } else { 1.0 }) * inv_vt_v * profile.formant_scale[3];
+                let v_s1 =
+                    (if is_male_v { 0.865 } else { 1.0 }) * inv_vt_v * profile.formant_scale[0];
+                let v_s2 =
+                    (if is_male_v { 0.848 } else { 1.0 }) * inv_vt_v * profile.formant_scale[1];
+                let v_s3 =
+                    (if is_male_v { 0.868 } else { 1.0 }) * inv_vt_v * profile.formant_scale[2];
+                let v_s4 =
+                    (if is_male_v { 0.858 } else { 1.0 }) * inv_vt_v * profile.formant_scale[3];
 
                 let onset_mods = last_onset_item.map(|it| it.seg.modifiers);
                 let coda_pharyng = first_coda.is_some_and(|fc| fc.seg.modifiers.pharyngealized);
@@ -3262,21 +3288,33 @@ pub fn try_compile_ipa_from_tokens(
                     onset_mods.is_some_and(|m| m.pharyngealized) || coda_pharyng;
                 let sec_art_glide: Option<(IpaFormantQuad, f64)> = onset_mods.and_then(|m| {
                     if m.palatalized {
-                        Some(([295.0 * v_s1, 2520.0 * v_s2, 3220.0 * v_s3, 4150.0 * v_s4], 0.034))
+                        Some((
+                            [295.0 * v_s1, 2520.0 * v_s2, 3220.0 * v_s3, 4150.0 * v_s4],
+                            0.034,
+                        ))
                     } else if m.labialized {
-                        Some(([330.0 * v_s1, 780.0 * v_s2, 2560.0 * v_s3, 3920.0 * v_s4], 0.034))
+                        Some((
+                            [330.0 * v_s1, 780.0 * v_s2, 2560.0 * v_s3, 3920.0 * v_s4],
+                            0.034,
+                        ))
                     } else if m.velarized {
-                        Some(([420.0 * v_s1, 1020.0 * v_s2, 2740.0 * v_s3, 3960.0 * v_s4], 0.032))
+                        Some((
+                            [420.0 * v_s1, 1020.0 * v_s2, 2740.0 * v_s3, 3960.0 * v_s4],
+                            0.032,
+                        ))
                     } else if m.pharyngealized {
-                        Some(([780.0 * v_s1, 1080.0 * v_s2, 2640.0 * v_s3, 3920.0 * v_s4], 0.036))
+                        Some((
+                            [780.0 * v_s1, 1080.0 * v_s2, 2640.0 * v_s3, 3920.0 * v_s4],
+                            0.036,
+                        ))
                     } else {
                         None
                     }
                 });
                 let last_onset_is_implosive = last_onset_spec
                     .is_some_and(|sp| sp.transient_mode.as_deref() == Some("implosive"));
-                let last_onset_is_click = last_onset_spec
-                    .is_some_and(|sp| sp.transient_mode.as_deref() == Some("click"));
+                let last_onset_is_click =
+                    last_onset_spec.is_some_and(|sp| sp.transient_mode.as_deref() == Some("click"));
                 let last_onset_is_ejective = last_onset_spec.is_some_and(|sp| sp.ejective);
                 let last_onset_nasal_carry: Option<(f64, f64)> = last_onset_spec.and_then(|sp| {
                     if sp.category == IpaSegmentCategory::Nasal && sp.w_nas >= 0.55 {
@@ -3330,7 +3368,11 @@ pub fn try_compile_ipa_from_tokens(
                     let mut bah_m = cur.node.target.breathy_ah;
                     let mut cr_m = cur.node.target.creak_min;
 
-                    let fwd_split = if cur.node.role == "medial" { 0.58 } else { 0.45 };
+                    let fwd_split = if cur.node.role == "medial" {
+                        0.58
+                    } else {
+                        0.45
+                    };
                     let bwd_split = if idx > 0 && v_spans[idx - 1].node.role == "medial" {
                         0.34
                     } else {
@@ -3403,8 +3445,7 @@ pub fn try_compile_ipa_from_tokens(
                         if has_unrel_stop_coda {
                             let pinch_win = (v_total * 0.45).min(0.024);
                             if v_end - tt <= pinch_win {
-                                let u_pinch =
-                                    cos_smooth(1.0 - (v_end - tt) / pinch_win.max(1e-4));
+                                let u_pinch = cos_smooth(1.0 - (v_end - tt) / pinch_win.max(1e-4));
                                 form = blend_ipa_formants(form, fc.spec.locus, 0.84 * u_pinch);
                             }
                         } else if has_glottal_coda {
@@ -3418,8 +3459,7 @@ pub fn try_compile_ipa_from_tokens(
                         } else {
                             let coda_win = (v_total * 0.36).min(0.036);
                             if v_end - tt <= coda_win && fc.spec.locus_weight > 0.05 {
-                                let u_coda =
-                                    cos_smooth(1.0 - (v_end - tt) / coda_win.max(1e-4));
+                                let u_coda = cos_smooth(1.0 - (v_end - tt) / coda_win.max(1e-4));
                                 form = blend_ipa_formants(form, fc.spec.locus, 0.46 * u_coda);
                                 if has_nasal_coda && w_nas < 0.40 {
                                     w_nas = w_nas.max(0.40 * u_coda);
@@ -3436,9 +3476,9 @@ pub fn try_compile_ipa_from_tokens(
                         if !next_syl.onset_items.is_empty() {
                             let next_win = (v_total * 0.20).min(0.016);
                             if v_end - tt <= next_win {
-                                let u_next =
-                                    cos_smooth(1.0 - (v_end - tt) / next_win.max(1e-4));
-                                form = blend_ipa_formants(form, next_syl.prep_formants, 0.26 * u_next);
+                                let u_next = cos_smooth(1.0 - (v_end - tt) / next_win.max(1e-4));
+                                form =
+                                    blend_ipa_formants(form, next_syl.prep_formants, 0.26 * u_next);
                             }
                         }
                     }
@@ -3776,8 +3816,7 @@ pub fn try_compile_ipa_from_tokens(
                             );
                             ks.ah = Some(if sp.voiced { sp.ah_level } else { 0.45 });
                             ks.rd = Some(base_rd + pr_rd + 0.05);
-                            ks.tilt_db =
-                                Some(pr_tilt + if sp.w_nas > 0.4 { 1.6 } else { 0.8 });
+                            ks.tilt_db = Some(pr_tilt + if sp.w_nas > 0.4 { 1.6 } else { 0.8 });
                             ks.w_nas = Some(sp.w_nas);
                             ks.nas_zero_hz = Some(sp.nas_zero_hz);
                             if sp.category == IpaSegmentCategory::Nasal {
@@ -3926,8 +3965,7 @@ pub fn try_compile_ipa_from_tokens(
                                 ((c_item.dur_sec / 0.012).ceil() as usize).max(3);
                             for fs in 0..=n_fric_coda_steps {
                                 let u = fs as f64 / n_fric_coda_steps as f64;
-                                let tt =
-                                    t_c0 + 0.0015 + u * (c_item.dur_sec - 0.0025).max(0.002);
+                                let tt = t_c0 + 0.0015 + u * (c_item.dur_sec - 0.0025).max(0.002);
                                 let (pr_f0, _, pr_rd, pr_tilt, pr_creak, pr_amp) =
                                     eval_prosody_for_syllable(p_syl, syl_seq_idx, tt);
                                 let is_terminal =
@@ -3953,9 +3991,8 @@ pub fn try_compile_ipa_from_tokens(
                                         + sp.onset_rd_delta
                                         + if is_terminal { 0.14 * u } else { 0.04 },
                                 );
-                                kf.tilt_db = Some(
-                                    pr_tilt + 1.2 + if is_terminal { 1.8 * u } else { 0.0 },
-                                );
+                                kf.tilt_db =
+                                    Some(pr_tilt + 1.2 + if is_terminal { 1.8 * u } else { 0.0 });
                                 kf.w_lat = Some(sp.w_lat);
                                 kf.lat_zero_hz = sp.lat_zero_hz;
                                 kf.lat_pole_hz = sp.lat_pole_hz;
@@ -4015,13 +4052,8 @@ pub fn try_compile_ipa_from_tokens(
                 }
 
                 if p_syl.coda_items.is_empty() {
-                    prev_ended_voiced = !p_syl
-                        .vocalic_nodes
-                        .last()
-                        .unwrap()
-                        .seg
-                        .modifiers
-                        .voiceless;
+                    prev_ended_voiced =
+                        !p_syl.vocalic_nodes.last().unwrap().seg.modifiers.voiceless;
                     prev_was_open_word_final = p_syl.token.word_final && prev_ended_voiced;
                 } else {
                     prev_was_open_word_final = false;

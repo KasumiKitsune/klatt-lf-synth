@@ -114,24 +114,40 @@ pub fn synthesize_from_plan(
             } else if let Some(vp) = vp_opt.custom_voice_print() {
                 Some(Cow::Borrowed(vp))
             } else if let Some(sl) = options.and_then(|o| o.voice_slice.as_ref()) {
-                Some(Cow::Owned(extract_voice_print(&sl.pcm, sl.sample_rate, None)))
+                Some(Cow::Owned(extract_voice_print(
+                    &sl.pcm,
+                    sl.sample_rate,
+                    None,
+                )))
             } else {
                 Some(Cow::Borrowed(get_studio_voice_print_ref(profile.id)))
             }
         } else if let Some(sl) = options.and_then(|o| o.voice_slice.as_ref()) {
-            Some(Cow::Owned(extract_voice_print(&sl.pcm, sl.sample_rate, None)))
+            Some(Cow::Owned(extract_voice_print(
+                &sl.pcm,
+                sl.sample_rate,
+                None,
+            )))
         } else if let Some(vp_plan) = plan.voice_print.as_ref() {
             if vp_plan.is_disabled() {
                 None
             } else if let Some(vp) = vp_plan.custom_voice_print() {
                 Some(Cow::Borrowed(vp))
             } else if let Some(sl) = plan.voice_slice.as_ref() {
-                Some(Cow::Owned(extract_voice_print(&sl.pcm, sl.sample_rate, None)))
+                Some(Cow::Owned(extract_voice_print(
+                    &sl.pcm,
+                    sl.sample_rate,
+                    None,
+                )))
             } else {
                 Some(Cow::Borrowed(get_studio_voice_print_ref(profile.id)))
             }
         } else if let Some(sl) = plan.voice_slice.as_ref() {
-            Some(Cow::Owned(extract_voice_print(&sl.pcm, sl.sample_rate, None)))
+            Some(Cow::Owned(extract_voice_print(
+                &sl.pcm,
+                sl.sample_rate,
+                None,
+            )))
         } else if principles.studio_voice_print {
             Some(Cow::Borrowed(get_studio_voice_print_ref(profile.id)))
         } else {
@@ -785,8 +801,16 @@ pub fn synthesize_from_plan(
     };
 
     let nas_scale_ref = inv_vt * profile.formant_scale[0];
-    let def_nas_pole_f = (if voice == VoiceGender::Male { 255.0 } else { 290.0 }) * nas_scale_ref;
-    let def_nas_zero_bw = if voice == VoiceGender::Male { 136.0 } else { 148.0 };
+    let def_nas_pole_f = (if voice == VoiceGender::Male {
+        255.0
+    } else {
+        290.0
+    }) * nas_scale_ref;
+    let def_nas_zero_bw = if voice == VoiceGender::Male {
+        136.0
+    } else {
+        148.0
+    };
     let nas_pole_arr = if has_w_nas && has_nas_pole {
         let vals: Vec<f64> = knots
             .iter()
@@ -835,8 +859,16 @@ pub fn synthesize_from_plan(
     } else {
         None
     };
-    let def_nas_pole2_f = (if voice == VoiceGender::Male { 1020.0 } else { 1160.0 }) * nas_scale_ref;
-    let def_nas_zero2_f = (if voice == VoiceGender::Male { 1620.0 } else { 1840.0 }) * nas_scale_ref;
+    let def_nas_pole2_f = (if voice == VoiceGender::Male {
+        1020.0
+    } else {
+        1160.0
+    }) * nas_scale_ref;
+    let def_nas_zero2_f = (if voice == VoiceGender::Male {
+        1620.0
+    } else {
+        1840.0
+    }) * nas_scale_ref;
     let nas_pole2_arr = if has_w_nas && has_nas2 {
         let vals: Vec<f64> = knots
             .iter()
@@ -887,8 +919,16 @@ pub fn synthesize_from_plan(
     };
 
     let lat_scale_ref = inv_vt * profile.formant_scale[2];
-    let def_lat_pole_f = (if voice == VoiceGender::Male { 2680.0 } else { 3080.0 }) * lat_scale_ref;
-    let def_lat_zero_f = (if voice == VoiceGender::Male { 2040.0 } else { 2260.0 }) * lat_scale_ref;
+    let def_lat_pole_f = (if voice == VoiceGender::Male {
+        2680.0
+    } else {
+        3080.0
+    }) * lat_scale_ref;
+    let def_lat_zero_f = (if voice == VoiceGender::Male {
+        2040.0
+    } else {
+        2260.0
+    }) * lat_scale_ref;
     let lat_zero_arr = if has_w_lat && has_lat_custom {
         let vals: Vec<f64> = knots
             .iter()
@@ -939,7 +979,11 @@ pub fn synthesize_from_plan(
     };
 
     let f5_ov_arr = if has_f5_ov {
-        let f5_def_tmp = (if voice == VoiceGender::Male { 4460.0 } else { 5080.0 }) * high_inv_vt;
+        let f5_def_tmp = (if voice == VoiceGender::Male {
+            4460.0
+        } else {
+            5080.0
+        }) * high_inv_vt;
         let vals: Vec<f64> = knots.iter().map(|k| valid_num(k.f5, f5_def_tmp)).collect();
         Some(eval_dual_scale_track(
             &ts,
@@ -961,7 +1005,11 @@ pub fn synthesize_from_plan(
         None
     };
     let bw5_ov_arr = if has_bw5_ov {
-        let bw5_def_tmp = if voice == VoiceGender::Male { 295.0 } else { 335.0 };
+        let bw5_def_tmp = if voice == VoiceGender::Male {
+            295.0
+        } else {
+            335.0
+        };
         let vals: Vec<f64> = knots
             .iter()
             .map(|k| clamp(valid_num(k.bw5, bw5_def_tmp), 80.0, 1800.0))
@@ -1156,12 +1204,20 @@ pub fn synthesize_from_plan(
     }) * if is_singing { 0.38 } else { 1.0 };
     let open_rad_slope = if is_singing { 0.14 } else { 0.28 };
 
-    let num_blocks = (n + DSP_FASTPATH_BLOCK - 1) / DSP_FASTPATH_BLOCK;
+    let num_blocks = n.div_ceil(DSP_FASTPATH_BLOCK);
     let mut block_max_av = vec![0.0_f32; num_blocks];
     let mut block_max_ah = vec![0.0_f32; num_blocks];
     let vel_step = ((0.004 * sr_f).round() as usize).max(1);
-    let bw2_base_floor = if voice == VoiceGender::Male { 108.0 } else { 118.0 };
-    let bw3_base_floor = if voice == VoiceGender::Male { 155.0 } else { 170.0 };
+    let bw2_base_floor = if voice == VoiceGender::Male {
+        108.0
+    } else {
+        118.0
+    };
+    let bw3_base_floor = if voice == VoiceGender::Male {
+        155.0
+    } else {
+        170.0
+    };
 
     for i in 0..n {
         let ah = if ah_arr[i] > 0.0 { ah_arr[i] } else { 0.0 };
@@ -1205,8 +1261,7 @@ pub fn synthesize_from_plan(
         let wall_loss = (-boxy_dist * boxy_dist).exp();
         let low_f1_wall_yield = 26.0 * clamp((390.0 - f1_arr[i]) / 160.0, 0.0, 1.0);
         let open_rad_loss = (f1_arr[i] - open_jaw_thr).max(0.0) * open_rad_slope;
-        let soft_effort_bw =
-            18.0 * clamp((0.78 - av) / 0.42, 0.0, 1.0) * clamp(av * 4.0, 0.0, 1.0);
+        let soft_effort_bw = 18.0 * clamp((0.78 - av) / 0.42, 0.0, 1.0) * clamp(av * 4.0, 0.0, 1.0);
 
         let delta_b1_ah = (if voice == VoiceGender::Male {
             235.0
@@ -1503,7 +1558,9 @@ pub fn synthesize_from_plan(
     let br_norm: f64;
     {
         let mut br_rand = create_prng(seed ^ 0x510e_527f);
+        #[allow(clippy::approx_constant)]
         let hp_c = biquad_coeffs_hpf(clamp(2300.0, 15.0, 0.445 * sr_f), sr_f, 0.7071);
+        #[allow(clippy::approx_constant)]
         let lp_c = biquad_coeffs_lpf(
             clamp(7600.0_f64.min(0.465 * sr_f), 2340.0, 0.482 * sr_f),
             sr_f,
@@ -1667,12 +1724,8 @@ pub fn synthesize_from_plan(
             } else {
                 1.0
             };
-            let f1_scale_comp = clamp(
-                f1_ref_cascade / f1_tract_arr[i].max(210.0),
-                0.56,
-                1.85,
-            )
-            .powf(0.08)
+            let f1_scale_comp = clamp(f1_ref_cascade / f1_tract_arr[i].max(210.0), 0.56, 1.85)
+                .powf(0.08)
                 * wide_open_atten;
             excitation *= f1_scale_comp;
 
@@ -1698,7 +1751,8 @@ pub fn synthesize_from_plan(
                     0.0
                 };
                 let adduct_gate = 1.0 - (0.985 - rd_abduct) * adduct_frac;
-                let ah_scale = ah * 0.42 * src_ref_rms * adduct_gate * f1_scale_comp * glottal_mod50[i];
+                let ah_scale =
+                    ah * 0.42 * src_ref_rms * adduct_gate * f1_scale_comp * glottal_mod50[i];
                 excitation += ah_scale * scratch_b[i] * asp_norm;
             }
 
@@ -1783,9 +1837,17 @@ pub fn synthesize_from_plan(
                     &mut sig,
                     wn,
                     ParamTrack::Slice(p2),
-                    ParamTrack::Const(if voice == VoiceGender::Male { 185.0 } else { 210.0 }),
+                    ParamTrack::Const(if voice == VoiceGender::Male {
+                        185.0
+                    } else {
+                        210.0
+                    }),
                     ParamTrack::Slice(z2),
-                    ParamTrack::Const(if voice == VoiceGender::Male { 215.0 } else { 240.0 }),
+                    ParamTrack::Const(if voice == VoiceGender::Male {
+                        215.0
+                    } else {
+                        240.0
+                    }),
                     0.06,
                     sr_f,
                     Some(&period_boundary),
@@ -1897,9 +1959,21 @@ pub fn synthesize_from_plan(
         }
     }
 
-    let delta_bw1 = if principles.open_phase_breath { 48.0 } else { 0.0 };
-    let delta_bw2 = if principles.open_phase_breath { 34.0 } else { 0.0 };
-    let delta_bw3 = if principles.open_phase_breath { 16.0 } else { 0.0 };
+    let delta_bw1 = if principles.open_phase_breath {
+        48.0
+    } else {
+        0.0
+    };
+    let delta_bw2 = if principles.open_phase_breath {
+        34.0
+    } else {
+        0.0
+    };
+    let delta_bw3 = if principles.open_phase_breath {
+        16.0
+    } else {
+        0.0
+    };
 
     run_normal_form_resonator_in_place(
         &mut sig,
@@ -2017,10 +2091,10 @@ pub fn synthesize_from_plan(
     let raw_closure_atten_db = build_closure_atten_db(&plan.stop_closures, n, sr);
 
     // Optional implosive larynx-lowering crescendo murmur envelope during pre-release closure
-    let has_implosive = plan
-        .consonants
-        .iter()
-        .any(|c| c.transient_mode.as_deref() == Some("implosive") && c.implosive_crescendo_db.unwrap_or(0.0) > 0.1);
+    let has_implosive = plan.consonants.iter().any(|c| {
+        c.transient_mode.as_deref() == Some("implosive")
+            && c.implosive_crescendo_db.unwrap_or(0.0) > 0.1
+    });
     let implosive_cresc_mul = if has_implosive {
         let mut mul = vec![1.0_f64; n];
         for c in &plan.consonants {
@@ -2230,13 +2304,20 @@ mod differentiator_tests {
     #[test]
     fn test_lip_radiation_dir_base_24khz_calibration_and_clamping() {
         // Exact 24 kHz voiced radiation calibration must be preserved.
-        assert_eq!(compute_lip_radiation_dir_base(VoiceGender::Male, 24000.0), 3.25);
-        assert_eq!(compute_lip_radiation_dir_base(VoiceGender::Female, 24000.0), 2.72);
+        assert_eq!(
+            compute_lip_radiation_dir_base(VoiceGender::Male, 24000.0),
+            3.25
+        );
+        assert_eq!(
+            compute_lip_radiation_dir_base(VoiceGender::Female, 24000.0),
+            2.72
+        );
 
         // Linear scaling across 16 kHz..96 kHz.
         for &(sr, ratio) in &[(16000.0, 16.0 / 24.0), (48000.0, 2.0), (96000.0, 4.0)] {
             assert!(
-                (compute_lip_radiation_dir_base(VoiceGender::Male, sr) - 3.25 * ratio).abs() < 1e-12
+                (compute_lip_radiation_dir_base(VoiceGender::Male, sr) - 3.25 * ratio).abs()
+                    < 1e-12
             );
             assert!(
                 (compute_lip_radiation_dir_base(VoiceGender::Female, sr) - 2.72 * ratio).abs()
@@ -2375,7 +2456,9 @@ mod ref_rms_tests {
     /// utterance-wide RMS leveling cancels out cleanly.
     fn relative_residual_rms(test_pcm: &[f32], base_pcm: &[f32], sr: u32, t0: f64, t1: f64) -> f64 {
         let i0 = ((t0 * sr as f64).round() as usize).min(test_pcm.len());
-        let i1 = ((t1 * sr as f64).round() as usize).min(test_pcm.len()).min(base_pcm.len());
+        let i1 = ((t1 * sr as f64).round() as usize)
+            .min(test_pcm.len())
+            .min(base_pcm.len());
         let mut dot = 0.0_f64;
         let mut base_sq = 0.0_f64;
         for i in i0..i1 {
@@ -2384,7 +2467,10 @@ mod ref_rms_tests {
             dot += x * b;
             base_sq += b * b;
         }
-        assert!(base_sq > 1e-18, "base signal is silent in measurement window");
+        assert!(
+            base_sq > 1e-18,
+            "base signal is silent in measurement window"
+        );
         let alpha = dot / base_sq;
         let mut res_sq = 0.0_f64;
         for i in i0..i1 {
@@ -2401,8 +2487,7 @@ mod ref_rms_tests {
             .map(|i| 0.35 * (TWO_PI * 140.0 * (i as f64) / 24000.0).sin())
             .collect();
         let fallback = 0.396;
-        let expected_unit_rms =
-            (unit_sig.iter().map(|s| s * s).sum::<f64>() / (n as f64)).sqrt();
+        let expected_unit_rms = (unit_sig.iter().map(|s| s * s).sum::<f64>() / (n as f64)).sqrt();
 
         // 1. Invariance across av = 0.05, 0.24, 0.26, 0.30, 1.00 and exact match at av = 1.00.
         let mut rms_vals = Vec::new();
@@ -2478,7 +2563,11 @@ mod ref_rms_tests {
             let rd_arr = vec![1.0_f64; n];
             let z_dir = ((-TWO_PI * 255.0) / sr_f).exp();
             let dir_base = compute_lip_radiation_dir_base(voice, sr_f);
-            let chest_weight = if voice == VoiceGender::Male { 0.93 } else { 0.81 };
+            let chest_weight = if voice == VoiceGender::Male {
+                0.93
+            } else {
+                0.81
+            };
 
             let mut src_refs = Vec::new();
             let mut exc_hnr_dbs = Vec::new();
@@ -2512,7 +2601,14 @@ mod ref_rms_tests {
                     shaped[i] = g * chest_weight + dir_base * (g - z_dir * prev_g);
                     prev_g = g;
                 }
-                let tilt_arr = vec![if voice == VoiceGender::Male { 1.15 } else { 1.56 }; n];
+                let tilt_arr = vec![
+                    if voice == VoiceGender::Male {
+                        1.15
+                    } else {
+                        1.56
+                    };
+                    n
+                ];
                 let mut sig = vec![0.0_f64; n];
                 run_klatt_tilt_filter(
                     &shaped,
@@ -2527,7 +2623,8 @@ mod ref_rms_tests {
 
                 // Verify av = 1.00 matches legacy av > 0.25 calibration within < 0.5 dB (in fact < 0.01 dB).
                 if (av - 1.0).abs() < 1e-9 {
-                    let legacy_glot = (glottal.iter().map(|g| g * g).sum::<f64>() / n as f64).sqrt();
+                    let legacy_glot =
+                        (glottal.iter().map(|g| g * g).sum::<f64>() / n as f64).sqrt();
                     let legacy_src = (sig.iter().map(|s| s * s).sum::<f64>() / n as f64).sqrt();
                     assert!(
                         20.0 * (glot_ref_rms / legacy_glot).log10().abs() < 0.01,
@@ -2652,8 +2749,7 @@ mod ref_rms_tests {
                         ..Default::default()
                     }),
                 );
-                let bah_ratio =
-                    relative_residual_rms(&bah_out.pcm, &base_out.pcm, sr, 0.10, 0.36);
+                let bah_ratio = relative_residual_rms(&bah_out.pcm, &base_out.pcm, sr, 0.10, 0.36);
                 assert!(bah_ratio.is_finite() && bah_ratio > 0.0);
                 bah_unit_rel_db.push(20.0 * (av * bah_ratio).log10());
             }

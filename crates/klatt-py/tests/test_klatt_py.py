@@ -60,7 +60,14 @@ def test_gate1_wheel_abi3_pyi_and_zero_dependencies() -> None:
 
     # ABI3 tag check on wheel filename
     assert "-abi3-" in whl_path.name, f"Expected abi3 wheel tag, got {whl_path.name}"
-    assert 50 * 1024 <= size_bytes <= 5 * 1024 * 1024, f"Unexpected wheel size: {size_bytes} B"
+    max_wheel_bytes = (
+        50 * 1024 * 1024
+        if klatt.has_japanese_dict()
+        else (10 * 1024 * 1024 if klatt.is_jpreprocess_enabled() else 5 * 1024 * 1024)
+    )
+    assert 50 * 1024 <= size_bytes <= max_wheel_bytes, (
+        f"Unexpected wheel size: {size_bytes} B (cap={max_wheel_bytes} B)"
+    )
 
     with zipfile.ZipFile(whl_path, "r") as zf:
         names = zf.namelist()
@@ -327,8 +334,10 @@ def test_gate4_senbonzakura_162_bars_and_multithreaded_gil_release() -> None:
     seq_lengths = [len(klatt.speak(txt, lang=lg, voice=vc, sample_rate=24000).pcm) for txt, lg, vc in tasks]
     t_seq = time.perf_counter() - t_seq0
 
+    cpu_count = os.cpu_count() or 1
+    workers = min(4, max(2, cpu_count))
     t_par0 = time.perf_counter()
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         futs = [
             pool.submit(klatt.speak, txt, lang=lg, voice=vc, sample_rate=24000)
             for txt, lg, vc in tasks
@@ -340,9 +349,14 @@ def test_gate4_senbonzakura_162_bars_and_multithreaded_gil_release() -> None:
     assert par_lengths == seq_lengths
     speedup = t_seq / max(t_par, 1e-9)
     print(
-        f"[Gate 4] ThreadPoolExecutor(4) 6 utterances: seq={t_seq * 1000:.1f}ms, "
+        f"[Gate 4] ThreadPoolExecutor({workers}) 6 utterances: seq={t_seq * 1000:.1f}ms, "
         f"par={t_par * 1000:.1f}ms, speedup={speedup:.2f}x"
     )
+    if cpu_count >= 2:
+        assert speedup > 1.0, (
+            f"Expected GIL-releasing parallel speedup > 1.0 on {cpu_count} CPUs, "
+            f"got {speedup:.2f}x (seq={t_seq:.3f}s, par={t_par:.3f}s)"
+        )
 
 
 # ============================================================================
@@ -754,6 +768,245 @@ def test_canonical_export_manifest_parity() -> None:
             assert val == tuple(const_entry["value"]), f"{name} mismatch: {val!r}"
         else:
             assert val == pytest.approx(const_entry["value"]), f"{name} mismatch: {val!r}"
+
+
+# ============================================================================
+# Gate 7: 100% PyO3 Export Coverage, 1-D Buffer Guard, LazyPyDict Isolation & Adversarial FFI
+# ============================================================================
+
+
+def _make_minimal_smf_bytes(midi_note: int = 60, lyric: bytes = b"la") -> bytes:
+    """Build a minimal valid Standard MIDI File (Type 0, 120 BPM, 1 vocal note)."""
+    track_body = bytearray()
+    # Set tempo = 500,000 us/beat (120 BPM)
+    track_body.extend(b"\x00\xFF\x51\x03\x07\xA1\x20")
+    # Lyric meta event
+    track_body.extend(b"\x00\xFF\x05" + bytes([len(lyric)]) + lyric)
+    # Note On (ch 0, vel 100)
+    track_body.extend(bytes([0x00, 0x90, midi_note & 0x7F, 100]))
+    # Delta 480 ticks (VLQ 0x83 0x60), Note Off
+    track_body.extend(bytes([0x83, 0x60, 0x80, midi_note & 0x7F, 0]))
+    # End of track
+    track_body.extend(b"\x00\xFF\x2F\x00")
+    header = b"MThd" + struct.pack(">IHHH", 6, 0, 1, 480)
+    track = b"MTrk" + struct.pack(">I", len(track_body)) + bytes(track_body)
+    return header + track
+
+
+def test_complete_pyo3_export_surface_coverage() -> None:
+    """Exercise all remaining PyO3 exports so 100% of wrap_pyfunction! symbols are covered."""
+    # 1. compile_multilingual_utterance + synthesize_from_plan
+    compiled = klatt.compile_multilingual_utterance("Hello world", lang="en", voice="female")
+    assert isinstance(compiled, dict) and "plan" in compiled and "groundTruth" in compiled
+    plan_res = klatt.synthesize_from_plan(compiled["plan"], sample_rate=24000)
+    assert isinstance(plan_res, klatt.PlanSynthResult)
+    assert len(plan_res.pcm) > 1000 and plan_res.sample_rate == 24000
+    assert isinstance(plan_res.curves, dict) and "f0" in plan_res.curves
+    assert "pcm" in plan_res.to_dict() and "PlanSynthResult" in repr(plan_res)
+
+    # 2. ground_truth_to_tsv
+    tsv = klatt.ground_truth_to_tsv(compiled["groundTruth"], tier="units")
+    assert len(tsv.strip().splitlines()) >= 1
+
+    # 3. Singing pitch, DSL, compiler, language detection, MIDI import & karaoke exporters
+    assert klatt.midi_to_hz(69.0) == pytest.approx(440.0, abs=1e-6)
+    assert klatt.hz_to_midi(440.0) == pytest.approx(69.0, abs=1e-6)
+    assert klatt.parse_pitch_str_to_midi("A4") == pytest.approx(69.0, abs=1e-6)
+    assert klatt.parse_pitch_str_to_midi("C4") == pytest.approx(60.0, abs=1e-6)
+
+    dsl = "@bpm 100 @lang en @voice female\nC4/1 hello G4/1 world"
+    parsed_score = klatt.parse_singing_dsl(dsl)
+    assert isinstance(parsed_score, dict) and len(parsed_score["notes"]) >= 2
+    assert klatt.detect_singing_language(dsl) == "en"
+    assert klatt.detect_singing_language(parsed_score) == "en"
+    assert klatt.detect_singing_language(parsed_score["notes"]) == "en"
+
+    smf = _make_minimal_smf_bytes(60, b"la")
+    imported = klatt.import_midi_vocal(smf)
+    assert isinstance(imported, dict) and len(imported["notes"]) >= 1
+
+    sing_res = klatt.sing(dsl, sample_rate=24000)
+    lrc = klatt.singing_ground_truth_to_lrc(sing_res.ground_truth, title="Test")
+    ass = klatt.singing_ground_truth_to_ass(sing_res.ground_truth, title="Test")
+    assert "[00:" in lrc
+    assert "[Script Info]" in ass and "Dialogue:" in ass
+
+    # 4. Voice profiles, studio voiceprints & singing preset queries
+    profiles = klatt.get_voice_profiles()
+    assert isinstance(profiles, list) and len(profiles) == 6
+    resolved = klatt.resolve_voice_profile("female_warm")
+    assert isinstance(resolved, dict) and "f0Scale" in resolved
+    vp_female = klatt.get_studio_voice_print("female")
+    assert isinstance(vp_female, dict) and vp_female["id"] == "female"
+
+    groups = klatt.get_singing_preset_groups()
+    assert isinstance(groups, list) and len(groups) >= 1
+    all_sing_presets = klatt.singing_presets()
+    first_id = all_sing_presets[0]["id"]
+    found_preset = klatt.get_singing_preset_by_id(first_id)
+    assert isinstance(found_preset, dict) and found_preset["id"] == first_id
+    assert klatt.get_singing_preset_by_id("__nonexistent_preset_id__") is None
+
+    # 5. Japanese lexicon & dictionary runtime management exports
+    klatt.clear_japanese_lexicon()
+    assert klatt.has_japanese_lexicon() is False
+    try:
+        klatt.register_japanese_lexicon({"東京": "とうきょう", "新語": {"kana": "しんご", "accent": 1}})
+        assert klatt.has_japanese_lexicon() is True
+        ja_res = klatt.speak("東京と新語", lang="ja", sample_rate=24000)
+        assert len(ja_res.pcm) > 1000
+    finally:
+        klatt.clear_japanese_lexicon()
+        assert klatt.has_japanese_lexicon() is False
+
+    assert isinstance(klatt.is_jpreprocess_enabled(), bool)
+    assert isinstance(klatt.has_japanese_dict(), bool)
+    # Invalid dictionary bytes/dir must raise ValueError cleanly without corrupting state
+    with pytest.raises(ValueError):
+        klatt.load_japanese_dict_bytes(b"not-a-valid-dict")
+    with pytest.raises(ValueError):
+        klatt.load_japanese_dict_dir("/nonexistent/klatt/jpreprocess/dict/path")
+    # clear_japanese_dict is safe whether or not a runtime dictionary was loaded
+    klatt.clear_japanese_dict()
+
+
+def test_extract_f32_pcm_rejects_multidimensional_buffers() -> None:
+    """Regression test: extract_f32_pcm must validate ndim == 1 and reject 0-D / 2-D buffers."""
+    # Pure stdlib 2-D memoryview (runs even without numpy)
+    mv_2d_f32 = memoryview(array("f", [0.1, 0.2, 0.3, 0.4])).cast("B").cast("f", (2, 2))
+    with pytest.raises(ValueError, match="1-D"):
+        klatt.AudioSamples(mv_2d_f32)
+    with pytest.raises(ValueError, match="1-D"):
+        klatt.encode_wav(mv_2d_f32, sample_rate=24000)
+    with pytest.raises(ValueError, match="1-D"):
+        klatt.extract_voice_print(mv_2d_f32, 24000)
+
+    # 0-D scalar memoryview
+    mv_0d_f32 = memoryview(array("f", [0.25])).cast("B").cast("f", ())
+    with pytest.raises((TypeError, ValueError)):
+        klatt.AudioSamples(mv_0d_f32)
+
+    # 2-D u8 memoryview
+    mv_2d_u8 = memoryview(bytearray(16)).cast("B", (2, 8))
+    with pytest.raises(ValueError, match="1-D"):
+        klatt.AudioSamples(mv_2d_u8)
+
+    # 2-D NumPy arrays across float32, float64, int16, uint8
+    np = pytest.importorskip("numpy")
+    for dtype in (np.float32, np.float64, np.int16, np.uint8):
+        arr_2d = np.zeros((2, 16), dtype=dtype)
+        with pytest.raises(ValueError, match="1-D"):
+            klatt.AudioSamples(arr_2d)
+        with pytest.raises(ValueError, match="1-D"):
+            klatt.encode_wav(arr_2d, sample_rate=24000)
+        with pytest.raises(ValueError, match="1-D"):
+            klatt.extract_voice_print(arr_2d, 24000)
+
+    # 1-D stereo-sliced NumPy views must continue to work cleanly
+    stereo = np.zeros((2, 32), dtype=np.float32)
+    mono = klatt.AudioSamples(stereo[0])
+    assert len(mono) == 32
+
+
+def test_lazy_py_dict_and_list_mutation_isolation() -> None:
+    """Regression test: mutating dicts/lists returned by result getters must not leak across reads."""
+    res = klatt.speak("你好世界", lang="zh", voice="female", sample_rate=24000)
+
+    meta1 = res.meta
+    orig_voice = meta1["voice"]
+    meta1["voice"] = "__CORRUPTED__"
+    meta1["injected"] = 123
+    meta2 = res.meta
+    assert meta2["voice"] == orig_voice
+    assert "injected" not in meta2
+
+    gt1 = res.ground_truth
+    orig_phone_count = len(gt1["phones"])
+    assert orig_phone_count > 0
+    gt1["phones"].clear()
+    gt1["corrupted"] = True
+    gt2 = res.ground_truth
+    assert len(gt2["phones"]) == orig_phone_count
+    assert "corrupted" not in gt2
+
+    plan1 = res.plan
+    orig_knot_count = len(plan1["knots"])
+    plan1["knots"].clear()
+    assert len(res.plan["knots"]) == orig_knot_count
+
+    tokens1 = res.tokens
+    orig_tok_len = len(tokens1)
+    tokens1.append("__CORRUPTED__")
+    assert len(res.tokens) == orig_tok_len
+
+    curves1 = res.curves
+    orig_f0_len = len(curves1["f0"])
+    curves1["f0"].clear()
+    curves1["extra"] = [1.0]
+    curves2 = res.curves
+    assert len(curves2["f0"]) == orig_f0_len
+    assert "extra" not in curves2
+
+    sing_res = klatt.sing("@bpm 100 @lang en\nC4/1 hello G4/1 world", sample_rate=24000)
+    score1 = sing_res.score
+    orig_notes_len = len(score1["notes"])
+    score1["notes"].clear()
+    assert len(sing_res.score["notes"]) == orig_notes_len
+
+
+def test_negative_and_adversarial_ffi_inputs() -> None:
+    """Verify clear Python exceptions on malformed/adversarial FFI arguments."""
+    # AudioSamples constructor & indexing
+    with pytest.raises(TypeError):
+        klatt.AudioSamples("not-pcm-string")  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        klatt.AudioSamples(12345)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="multiple of 4"):
+        klatt.AudioSamples(b"\x00\x01\x02")
+    s = klatt.AudioSamples([0.1, -0.2])
+    with pytest.raises(IndexError):
+        _ = s[5]
+    with pytest.raises(IndexError):
+        _ = s[-3]
+
+    # Invalid WAV / MIDI bytes
+    with pytest.raises(ValueError):
+        klatt.decode_wav(b"not-a-wav")
+    with pytest.raises(ValueError):
+        klatt.import_midi_vocal(b"not-a-midi")
+
+    # Non-string option keys
+    with pytest.raises(TypeError, match="strings"):
+        klatt.speak("hello", options={123: "bad"})  # type: ignore[dict-item]
+    with pytest.raises(TypeError, match="strings"):
+        klatt.register_japanese_lexicon({123: "かな"})  # type: ignore[dict-item]
+
+    # Invalid pitch string
+    with pytest.raises(ValueError):
+        klatt.parse_pitch_str_to_midi("NOT_A_PITCH_XYZ")
+
+    # Invalid voice_slice type / missing pcm
+    with pytest.raises(TypeError):
+        klatt.speak("hello", voice_slice="bad")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        klatt.speak("hello", voice_slice={"sample_rate": 24000})
+
+    # Invalid synthesize_from_plan input
+    with pytest.raises((TypeError, ValueError)):
+        klatt.synthesize_from_plan({"knots": "not-a-list"})
+
+    # Invalid ground_truth input
+    with pytest.raises((TypeError, ValueError)):
+        klatt.ground_truth_to_tsv({"syllables": "not-a-list"})
+    with pytest.raises((TypeError, ValueError)):
+        klatt.singing_ground_truth_to_lrc({"syllables": "not-a-list"})
+    with pytest.raises((TypeError, ValueError)):
+        klatt.singing_ground_truth_to_ass({"syllables": "not-a-list"})
+
+    # Invalid sing_ensemble parts
+    with pytest.raises((TypeError, ValueError)):
+        klatt.sing_ensemble([])
+
 
 
 

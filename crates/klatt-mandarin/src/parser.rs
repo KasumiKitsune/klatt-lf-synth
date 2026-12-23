@@ -302,7 +302,21 @@ pub(crate) fn normalize_syllable_token(raw_token: &str) -> Option<ParsedPinyinTo
 pub(crate) fn is_punct_char(ch: char) -> bool {
     matches!(
         ch,
-        '/' | ',' | '，' | '、' | ';' | '；' | ':' | '：' | '|' | '。' | '.' | '?' | '!' | '？' | '！' | '\n'
+        '/' | ','
+            | '，'
+            | '、'
+            | ';'
+            | '；'
+            | ':'
+            | '：'
+            | '|'
+            | '。'
+            | '.'
+            | '?'
+            | '!'
+            | '？'
+            | '！'
+            | '\n'
     )
 }
 
@@ -314,7 +328,10 @@ pub(crate) fn resolve_punct_pause_sec(punct: &str) -> f64 {
         0.34
     } else if punct.chars().any(|c| matches!(c, ';' | '；')) {
         0.28
-    } else if punct.chars().any(|c| matches!(c, ',' | '，' | '/' | ':' | '：')) {
+    } else if punct
+        .chars()
+        .any(|c| matches!(c, ',' | '，' | '/' | ':' | '：'))
+    {
         0.24
     } else if punct.contains('、') {
         0.16
@@ -358,7 +375,7 @@ pub fn classify_mandarin_prosodic_syntax(
                     None
                 };
                 let rem = len - 1 - i;
-                let next_is_clitic = next_tok.map_or(false, |nt| nt.surface_tone == Some(5));
+                let next_is_clitic = next_tok.is_some_and(|nt| nt.surface_tone == Some(5));
                 if rem < 2 || next_is_clitic {
                     continue;
                 }
@@ -367,19 +384,18 @@ pub fn classify_mandarin_prosodic_syntax(
                     // never split mid-word when word boundaries exist!
                     if tok.word_final {
                         since_last_break >= 4
-                            || (since_last_break == 3
-                                && !next_tok.map_or(false, |nt| nt.word_final))
+                            || (since_last_break == 3 && !next_tok.is_some_and(|nt| nt.word_final))
                     } else {
                         // Fallback only if a single unbroken span exceeded 5 syllables
-                        since_last_break >= 5
-                            && tok.foot_role.as_deref() == Some("foot_fin")
+                        since_last_break >= 5 && tok.foot_role.as_deref() == Some("foot_fin")
                     }
                 } else {
                     tok.foot_role.as_deref() == Some("foot_fin") && (i + 1) % 4 == 0
                 };
                 if fire_boundary {
                     if len >= 8
-                        && (i == 3 || (has_word_bounds && since_last_break >= 4 && i >= 3 && i <= 4))
+                        && (i == 3
+                            || (has_word_bounds && since_last_break >= 4 && (3..=4).contains(&i)))
                         && (next_tok.and_then(|nt| nt.foot_role.as_deref()) == Some("foot_ini")
                             || has_word_bounds)
                     {
@@ -598,7 +614,10 @@ pub(crate) fn finalize_clause_boundaries(
         if tokens[i].kind != PinyinTokenKind::Pause {
             continue;
         }
-        let raw_run = effective_runs.get(pause_idx).map(|s| s.as_str()).unwrap_or("");
+        let raw_run = effective_runs
+            .get(pause_idx)
+            .map(|s| s.as_str())
+            .unwrap_or("");
         pause_idx += 1;
         let cur_len = tokens[i].text.as_deref().map_or(0, |s| s.len());
         let punct = if raw_run.len() > cur_len {
@@ -618,7 +637,10 @@ pub(crate) fn finalize_clause_boundaries(
         }
     }
 
-    while tokens.last().map_or(false, |t| t.kind == PinyinTokenKind::Pause) {
+    while tokens
+        .last()
+        .is_some_and(|t| t.kind == PinyinTokenKind::Pause)
+    {
         let popped = tokens.pop();
         if let Some(p_txt) = popped.and_then(|p| p.text) {
             if let Some(last_tok) = tokens.last_mut() {
@@ -720,14 +742,17 @@ pub fn parse_tokens_from_resolution(
             if !tokens.is_empty()
                 && tokens
                     .last()
-                    .map_or(false, |t: &ParsedPinyinToken| t.kind != PinyinTokenKind::Pause)
+                    .is_some_and(|t: &ParsedPinyinToken| t.kind != PinyinTokenKind::Pause)
             {
                 let ch = if it.char_str.is_empty() {
                     "/"
                 } else {
                     it.char_str.as_str()
                 };
-                tokens.push(ParsedPinyinToken::new_pause(ch, resolve_punct_pause_sec(ch)));
+                tokens.push(ParsedPinyinToken::new_pause(
+                    ch,
+                    resolve_punct_pause_sec(ch),
+                ));
             }
             continue;
         }
@@ -739,8 +764,10 @@ pub fn parse_tokens_from_resolution(
         let start_len = tokens.len();
         for (k, part) in raw_py.split_whitespace().enumerate() {
             if let Some(mut parsed) = normalize_syllable_token(part) {
-                if matches!(it.kind, UtteranceItemKind::Hanzi | UtteranceItemKind::Number)
-                    && k == 0
+                if matches!(
+                    it.kind,
+                    UtteranceItemKind::Hanzi | UtteranceItemKind::Number
+                ) && k == 0
                     && !it.char_str.is_empty()
                 {
                     parsed.set_hanzi(it.char_str.clone());
@@ -764,15 +791,42 @@ fn is_latin_pinyin_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric()
         || matches!(
             ch,
-            ':' | '-' | 'ü' | 'Ü'
-                | 'ā' | 'á' | 'ǎ' | 'à'
-                | 'ō' | 'ó' | 'ǒ' | 'ò'
-                | 'ē' | 'é' | 'ě' | 'è'
-                | 'ī' | 'í' | 'ǐ' | 'ì'
-                | 'ū' | 'ú' | 'ǔ' | 'ù'
-                | 'ǖ' | 'ǘ' | 'ǚ' | 'ǜ'
-                | 'ń' | 'ň' | 'ǹ' | 'ḿ'
-                | '\u{0300}' | '\u{0301}' | '\u{0304}' | '\u{0308}' | '\u{030C}'
+            ':' | '-'
+                | 'ü'
+                | 'Ü'
+                | 'ā'
+                | 'á'
+                | 'ǎ'
+                | 'à'
+                | 'ō'
+                | 'ó'
+                | 'ǒ'
+                | 'ò'
+                | 'ē'
+                | 'é'
+                | 'ě'
+                | 'è'
+                | 'ī'
+                | 'í'
+                | 'ǐ'
+                | 'ì'
+                | 'ū'
+                | 'ú'
+                | 'ǔ'
+                | 'ù'
+                | 'ǖ'
+                | 'ǘ'
+                | 'ǚ'
+                | 'ǜ'
+                | 'ń'
+                | 'ň'
+                | 'ǹ'
+                | 'ḿ'
+                | '\u{0300}'
+                | '\u{0301}'
+                | '\u{0304}'
+                | '\u{0308}'
+                | '\u{030C}'
         )
 }
 
@@ -785,14 +839,21 @@ fn has_annotated_hanzi(s: &str) -> bool {
     false
 }
 
-fn resolve_hanzi_mixed_to_tokens(raw_str: &str, lexical_neutral_tone: bool) -> Vec<ParsedPinyinToken> {
+fn resolve_hanzi_mixed_to_tokens(
+    raw_str: &str,
+    lexical_neutral_tone: bool,
+) -> Vec<ParsedPinyinToken> {
     let chars: Vec<char> = raw_str.chars().collect();
     let n = chars.len();
     let mut tokens: Vec<ParsedPinyinToken> = Vec::new();
     let mut i = 0;
 
     let push_pause = |toks: &mut Vec<ParsedPinyinToken>, punct_run: String| {
-        if !toks.is_empty() && toks.last().map_or(false, |t| t.kind != PinyinTokenKind::Pause) {
+        if !toks.is_empty()
+            && toks
+                .last()
+                .is_some_and(|t| t.kind != PinyinTokenKind::Pause)
+        {
             let dur = resolve_punct_pause_sec(&punct_run);
             toks.push(ParsedPinyinToken::new_pause(punct_run, dur));
         }
@@ -839,7 +900,7 @@ fn resolve_hanzi_mixed_to_tokens(raw_str: &str, lexical_neutral_tone: bool) -> V
                 && (i - start) <= 2
                 && chars[i + 1].is_ascii_digit()
                 && chars[i + 2].is_ascii_digit()
-                && !chars.get(i + 3).map_or(false, |c| c.is_ascii_digit())
+                && !chars.get(i + 3).is_some_and(|c| c.is_ascii_digit())
             {
                 i += 3;
             } else if i + 1 < n && chars[i] == '/' && chars[i + 1].is_ascii_digit() {
@@ -907,13 +968,13 @@ fn resolve_hanzi_mixed_to_tokens(raw_str: &str, lexical_neutral_tone: bool) -> V
                 let ends_with_tone = folded_sp
                     .as_bytes()
                     .last()
-                    .map_or(false, |b| (b'0'..=b'5').contains(b))
+                    .is_some_and(|b| (b'0'..=b'5').contains(b))
                     || (folded_sp.ends_with('r')
                         && folded_sp.len() >= 3
                         && (b'0'..=b'5').contains(&folded_sp.as_bytes()[folded_sp.len() - 2]));
                 let has_diacritic = folded_sp.chars().any(|c| {
                     let lc = c.to_lowercase().next().unwrap_or(c);
-                    diacritic_lookup(lc).map_or(false, |(_, t)| t > 0)
+                    diacritic_lookup(lc).is_some_and(|(_, t)| t > 0)
                 });
                 if !ends_with_tone && !has_diacritic {
                     continue;
@@ -931,7 +992,10 @@ fn resolve_hanzi_mixed_to_tokens(raw_str: &str, lexical_neutral_tone: bool) -> V
     finalize_clause_boundaries(tokens, raw_str, lexical_neutral_tone)
 }
 
-pub fn parse_pinyin_sequence(raw_input: &str, lexical_neutral_tone: bool) -> Vec<ParsedPinyinToken> {
+pub fn parse_pinyin_sequence(
+    raw_input: &str,
+    lexical_neutral_tone: bool,
+) -> Vec<ParsedPinyinToken> {
     if contains_hanzi(raw_input) && !has_annotated_hanzi(raw_input) {
         return resolve_hanzi_mixed_to_tokens(raw_input, lexical_neutral_tone);
     }
@@ -1004,7 +1068,10 @@ pub fn parse_pinyin_sequence(raw_input: &str, lexical_neutral_tone: bool) -> Vec
     let mut tokens: Vec<ParsedPinyinToken> = Vec::new();
     for part in parts {
         if part.chars().all(is_punct_char) {
-            if !tokens.is_empty() && tokens.last().map_or(false, |t| t.kind != PinyinTokenKind::Pause)
+            if !tokens.is_empty()
+                && tokens
+                    .last()
+                    .is_some_and(|t| t.kind != PinyinTokenKind::Pause)
             {
                 let dur = resolve_punct_pause_sec(&part);
                 tokens.push(ParsedPinyinToken::new_pause(part, dur));

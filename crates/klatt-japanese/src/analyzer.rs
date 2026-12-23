@@ -181,7 +181,9 @@ mod imp {
 
     fn parse_tar_bundle(bytes: &[u8]) -> Result<[&[u8]; 8], String> {
         if bytes.len() < 512 {
-            return Err("Dictionary buffer too small (expected KJPD bundle or POSIX tar)".to_string());
+            return Err(
+                "Dictionary buffer too small (expected KJPD bundle or POSIX tar)".to_string(),
+            );
         }
         let mut slices: [Option<&[u8]>; 8] = [None; 8];
         let mut pos = 0usize;
@@ -380,7 +382,9 @@ mod imp {
             .any(|c| matches!(c, '、' | '，' | ',' | '/' | '|' | '・'))
     }
 
-    fn map_jpreprocess_mora(mora: &jpreprocess_core::pronunciation::Mora) -> Option<NjdRawMoraKind> {
+    fn map_jpreprocess_mora(
+        mora: &jpreprocess_core::pronunciation::Mora,
+    ) -> Option<NjdRawMoraKind> {
         match mora.mora_enum {
             MoraEnum::Touten | MoraEnum::Question => None,
             MoraEnum::Long => Some(NjdRawMoraKind::R),
@@ -742,7 +746,9 @@ mod imp {
                 || (pron.is_empty() && (is_major_punct_str(surf) || is_minor_punct_str(surf)));
 
             if is_q_node || is_touten_node {
-                let is_major = is_q_node || is_major_punct_str(surf) || matches!(pos, POS::Kigou(Kigou::Kuten));
+                let is_major = is_q_node
+                    || is_major_punct_str(surf)
+                    || matches!(pos, POS::Kigou(Kigou::Kuten));
                 if is_q_node {
                     if let Some(last_ap) = current_aps.last_mut() {
                         last_ap.is_question = true;
@@ -754,7 +760,9 @@ mod imp {
                     if !last_tok.is_pause() {
                         let duration_sec = if is_major {
                             0.34
-                        } else if is_minor_punct_str(surf) || matches!(pos, POS::Kigou(Kigou::Touten)) {
+                        } else if is_minor_punct_str(surf)
+                            || matches!(pos, POS::Kigou(Kigou::Touten))
+                        {
                             0.24
                         } else {
                             0.16

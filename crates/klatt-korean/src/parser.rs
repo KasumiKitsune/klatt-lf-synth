@@ -8,8 +8,8 @@ use crate::types::{
 
 /// Native Korean counters that trigger native numeral readings (1..=99).
 const NATIVE_COUNTERS: &[&str] = &[
-    "개", "명", "마리", "시", "살", "번", "잔", "권", "병", "대", "장", "벌", "송이", "그루",
-    "채", "척", "켤레", "자루", "사람", "분", "달", "시간",
+    "개", "명", "마리", "시", "살", "번", "잔", "권", "병", "대", "장", "벌", "송이", "그루", "채",
+    "척", "켤레", "자루", "사람", "분", "달", "시간",
 ];
 
 pub fn is_hangul_syllable(ch: char) -> bool {
@@ -56,8 +56,7 @@ pub fn int_to_sino_korean(n: u64) -> String {
                 }
                 let unit_idx = 3 - i;
                 // Omit leading "일" before 십/백/천, and before standalone 만 (e.g. 10000 -> 만).
-                let omit_il = val == 1
-                    && (unit_idx > 0 || (big_idx == 1 && chunk == 1));
+                let omit_il = val == 1 && (unit_idx > 0 || (big_idx == 1 && chunk == 1));
                 if !omit_il {
                     part.push_str(DIGITS[val]);
                 }
@@ -167,9 +166,8 @@ pub fn normalize_korean_text(input: &str) -> String {
             }
             let num_str: String = rchars[start..idx].iter().collect();
             // Check decimal point (e.g. 3.14 -> 삼 점 일사)
-            let has_decimal = idx + 1 < rchars.len()
-                && rchars[idx] == '.'
-                && rchars[idx + 1].is_ascii_digit();
+            let has_decimal =
+                idx + 1 < rchars.len() && rchars[idx] == '.' && rchars[idx + 1].is_ascii_digit();
             if has_decimal {
                 if let Ok(int_val) = num_str.parse::<u64>() {
                     out.push_str(&int_to_sino_korean(int_val));

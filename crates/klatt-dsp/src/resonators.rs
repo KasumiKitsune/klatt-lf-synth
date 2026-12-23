@@ -387,7 +387,9 @@ pub fn run_bandpass_in_place(
     }
     let lo = sanitize_freq(f_low, 15.0, 0.445 * sr);
     let hi = sanitize_freq(f_high.max(lo + 40.0), lo + 40.0, 0.482 * sr);
+    #[allow(clippy::approx_constant)]
     let hp_c = biquad_coeffs_hpf(lo, sr, 0.7071);
+    #[allow(clippy::approx_constant)]
     let lp_c = biquad_coeffs_lpf(hi, sr, 0.7071);
     let hp_n = hp_stages.max(1);
     for _ in 0..hp_n {
@@ -506,7 +508,10 @@ pub fn run_klatt_tilt_filter(
 }
 
 pub fn run_klatt_output_lp_filter_in_place(buf: &mut [f64], sr: f64) {
-    run_biquad_in_place(buf, biquad_coeffs_lpf(16200.0_f64.min(0.478 * sr), sr, 0.68));
+    run_biquad_in_place(
+        buf,
+        biquad_coeffs_lpf(16200.0_f64.min(0.478 * sr), sr, 0.68),
+    );
 }
 
 pub fn run_klatt_output_lp_filter(input: &[f64], sr: f64, out: &mut [f64]) {
@@ -1226,11 +1231,21 @@ mod tests {
         assert!(is_valid_sr(44100.0));
         assert!(is_valid_sr(1.0));
 
-        for &q in &[f64::NAN, f64::NEG_INFINITY, f64::INFINITY, -10.0, 0.0, 1e-12, 1e12] {
+        for &q in &[
+            f64::NAN,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            -10.0,
+            0.0,
+            1e-12,
+            1e12,
+        ] {
             let qs = sanitize_q(q);
-            assert!(qs.is_finite() && qs >= BIQUAD_Q_MIN && qs <= BIQUAD_Q_MAX);
+            assert!(qs.is_finite() && (BIQUAD_Q_MIN..=BIQUAD_Q_MAX).contains(&qs));
         }
-        assert_eq!(sanitize_q(0.7071), 0.7071);
+        #[allow(clippy::approx_constant)]
+        let q_butterworth = 0.7071;
+        assert_eq!(sanitize_q(q_butterworth), q_butterworth);
 
         assert_eq!(sanitize_gain_db(f64::NAN), 0.0);
         assert_eq!(sanitize_gain_db(f64::INFINITY), 0.0);

@@ -1,8 +1,8 @@
 //! Comprehensive Korean speech, code-switching, and singing integration tests.
 
 use klatt_core::{
-    compile_multilingual_utterance, detect_language, detect_singing_language,
-    get_language_presets, get_singing_preset_by_id, get_singing_presets, normalize_language_code,
+    compile_multilingual_utterance, detect_language, detect_singing_language, get_language_presets,
+    get_singing_preset_by_id, get_singing_presets, normalize_language_code,
     segment_code_switched_utterance, sing, synthesize, MultilingualCompileOverrides,
     PhoneticsLanguage, SingingLanguage, SingingScoreInput, SynthesizeOptions,
     ALL_PHONETICS_LANGUAGES, SUPPORTED_LANGUAGES,
@@ -59,7 +59,16 @@ fn language_constants_detection_and_aliases() {
     assert_eq!(PhoneticsLanguage::Ko.name_zh(), "韩语");
     assert_eq!(PhoneticsLanguage::Ko.short_label(), "韩语");
 
-    for alias in ["ko", "ko-KR", "kor", "korean", "kr", "한국어", "韩语", "朝鲜语"] {
+    for alias in [
+        "ko",
+        "ko-KR",
+        "kor",
+        "korean",
+        "kr",
+        "한국어",
+        "韩语",
+        "朝鲜语",
+    ] {
         assert_eq!(
             normalize_language_code(alias),
             Some(PhoneticsLanguage::Ko),
@@ -68,7 +77,10 @@ fn language_constants_detection_and_aliases() {
     }
 
     assert_eq!(detect_language("안녕하세요", None), PhoneticsLanguage::Ko);
-    assert_eq!(detect_language("한국어 발음 테스트", None), PhoneticsLanguage::Ko);
+    assert_eq!(
+        detect_language("한국어 발음 테스트", None),
+        PhoneticsLanguage::Ko
+    );
     assert_eq!(detect_language("ㄱ ㄴ ㄷ", None), PhoneticsLanguage::Ko);
 
     let pack = get_language_presets(Some("ko"));
@@ -102,9 +114,18 @@ fn multilingual_code_switch_with_korean() {
     let mixed = "안녕하세요, 今天是 Friday!";
     let spans = segment_code_switched_utterance(mixed);
     let langs: Vec<PhoneticsLanguage> = spans.iter().map(|s| s.lang).collect();
-    assert!(langs.contains(&PhoneticsLanguage::Ko), "missing Ko span: {spans:?}");
-    assert!(langs.contains(&PhoneticsLanguage::Zh), "missing Zh span: {spans:?}");
-    assert!(langs.contains(&PhoneticsLanguage::En), "missing En span: {spans:?}");
+    assert!(
+        langs.contains(&PhoneticsLanguage::Ko),
+        "missing Ko span: {spans:?}"
+    );
+    assert!(
+        langs.contains(&PhoneticsLanguage::Zh),
+        "missing Zh span: {spans:?}"
+    );
+    assert!(
+        langs.contains(&PhoneticsLanguage::En),
+        "missing En span: {spans:?}"
+    );
 
     let compiled = compile_multilingual_utterance(
         mixed,

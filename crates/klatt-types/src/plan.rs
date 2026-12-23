@@ -76,13 +76,27 @@ pub struct PhoneticsPrinciplesPatch {
 impl PhoneticsPrinciples {
     pub fn apply_patch(mut self, patch: Option<&PhoneticsPrinciplesPatch>) -> Self {
         if let Some(p) = patch {
-            if let Some(v) = p.open_phase_breath { self.open_phase_breath = v; }
-            if let Some(v) = p.fast_landmarks { self.fast_landmarks = v; }
-            if let Some(v) = p.piriform_notch { self.piriform_notch = v; }
-            if let Some(v) = p.unvoiced_post_mix { self.unvoiced_post_mix = v; }
-            if let Some(v) = p.eddy_flutter { self.eddy_flutter = v; }
-            if let Some(v) = p.all_pass_phase { self.all_pass_phase = v; }
-            if let Some(v) = p.studio_voice_print { self.studio_voice_print = v; }
+            if let Some(v) = p.open_phase_breath {
+                self.open_phase_breath = v;
+            }
+            if let Some(v) = p.fast_landmarks {
+                self.fast_landmarks = v;
+            }
+            if let Some(v) = p.piriform_notch {
+                self.piriform_notch = v;
+            }
+            if let Some(v) = p.unvoiced_post_mix {
+                self.unvoiced_post_mix = v;
+            }
+            if let Some(v) = p.eddy_flutter {
+                self.eddy_flutter = v;
+            }
+            if let Some(v) = p.all_pass_phase {
+                self.all_pass_phase = v;
+            }
+            if let Some(v) = p.studio_voice_print {
+                self.studio_voice_print = v;
+            }
         }
         self
     }
@@ -444,6 +458,9 @@ mod tests {
         });
         assert!(!vp_custom.is_disabled());
         assert!(!vp_custom.is_default_enabled());
-        assert_eq!(vp_custom.custom_voice_print().map(|v| v.id.as_str()), Some("test"));
+        assert_eq!(
+            vp_custom.custom_voice_print().map(|v| v.id.as_str()),
+            Some("test")
+        );
     }
 }

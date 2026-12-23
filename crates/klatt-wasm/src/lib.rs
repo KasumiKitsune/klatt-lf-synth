@@ -9,52 +9,39 @@ use klatt_core::{
     clear_japanese_dict as core_clear_japanese_dict,
     clear_japanese_lexicon as core_clear_japanese_lexicon,
     compile_multilingual_utterance as core_compile_multilingual_utterance,
-    compile_singing as core_compile_singing,
-    detect_language as core_detect_language,
-    detect_singing_language as core_detect_singing_language,
-    encode_wav as core_encode_wav,
+    compile_singing as core_compile_singing, detect_language as core_detect_language,
+    detect_singing_language as core_detect_singing_language, encode_wav as core_encode_wav,
     encode_wav_stereo as core_encode_wav_stereo,
     extract_preset_display_sub as core_extract_preset_display_sub,
     extract_preset_input as core_extract_preset_input,
     extract_voice_print as core_extract_voice_print,
     get_language_presets as core_get_language_presets,
     get_singing_preset_by_id as core_get_singing_preset_by_id,
-    get_singing_presets as core_get_singing_presets,
-    get_studio_voice_print_ref,
+    get_singing_presets as core_get_singing_presets, get_studio_voice_print_ref,
     ground_truth_to_textgrid as core_ground_truth_to_textgrid,
-    ground_truth_to_tsv as core_ground_truth_to_tsv,
-    hanzi_to_pinyin as core_hanzi_to_pinyin,
-    has_japanese_dict as core_has_japanese_dict,
-    has_japanese_lexicon as core_has_japanese_lexicon,
-    hz_to_midi as core_hz_to_midi,
-    import_midi_vocal as core_import_midi_vocal,
+    ground_truth_to_tsv as core_ground_truth_to_tsv, hanzi_to_pinyin as core_hanzi_to_pinyin,
+    has_japanese_dict as core_has_japanese_dict, has_japanese_lexicon as core_has_japanese_lexicon,
+    hz_to_midi as core_hz_to_midi, import_midi_vocal as core_import_midi_vocal,
     is_jpreprocess_enabled as core_is_jpreprocess_enabled,
     is_universal_ipa_string as core_is_universal_ipa_string,
-    load_japanese_dict_bytes as core_load_japanese_dict_bytes,
-    midi_to_hz as core_midi_to_hz,
+    load_japanese_dict_bytes as core_load_japanese_dict_bytes, midi_to_hz as core_midi_to_hz,
     normalize_language_code as core_normalize_language_code,
     parse_pitch_str_to_midi as core_parse_pitch_str_to_midi,
     parse_singing_dsl as core_parse_singing_dsl,
     register_japanese_lexicon_map as core_register_japanese_lexicon_map,
     resolve_voice_profile as core_resolve_voice_profile,
-    segment_code_switched_utterance as core_segment_code_switched_utterance,
-    sing as core_sing,
-    sing_auto_double_track as core_sing_auto_double_track,
-    sing_ensemble as core_sing_ensemble,
+    segment_code_switched_utterance as core_segment_code_switched_utterance, sing as core_sing,
+    sing_auto_double_track as core_sing_auto_double_track, sing_ensemble as core_sing_ensemble,
     sing_to_wav as core_sing_to_wav,
     singing_ground_truth_to_ass as core_singing_ground_truth_to_ass,
     singing_ground_truth_to_lrc as core_singing_ground_truth_to_lrc,
-    singing_presets as core_singing_presets,
-    studio_voice_prints as core_studio_voice_prints,
-    synthesize as core_synthesize,
-    synthesize_from_plan as core_synthesize_from_plan,
-    synthesize_ipa as core_synthesize_ipa,
-    synthesize_ipa_to_wav as core_synthesize_ipa_to_wav,
+    singing_presets as core_singing_presets, studio_voice_prints as core_studio_voice_prints,
+    synthesize as core_synthesize, synthesize_from_plan as core_synthesize_from_plan,
+    synthesize_ipa as core_synthesize_ipa, synthesize_ipa_to_wav as core_synthesize_ipa_to_wav,
     synthesize_to_wav as core_synthesize_to_wav,
     try_compile_ipa_utterance as core_try_compile_ipa_utterance,
-    xsampa_to_ipa as core_xsampa_to_ipa,
-    AssExportOptions, AutoDoubleTrackOptions, ChoirPart, EnsembleOptions,
-    ExtractVoicePrintOptions, GroundTruth, GroundTruthEvent, GroundTruthPhone,
+    xsampa_to_ipa as core_xsampa_to_ipa, AssExportOptions, AutoDoubleTrackOptions, ChoirPart,
+    EnsembleOptions, ExtractVoicePrintOptions, GroundTruth, GroundTruthEvent, GroundTruthPhone,
     GroundTruthSyllable, IpaCompileOverrides, IpaInputFormat, JapaneseLexiconResult,
     LrcExportOptions, MidiImportOptions, MultilingualCompileOverrides, PhoneticsLanguage,
     PhoneticsVoice, PresetLikeObject, SingOptions, SingToWavOptions, SingingGroundTruth,
@@ -140,11 +127,7 @@ fn parse_optional_js_sample_rate(
     parse_js_sample_rate(val, label)
 }
 
-fn parse_optional_finite_f64(
-    val: &JsValue,
-    default_val: f64,
-    label: &str,
-) -> Result<f64, JsValue> {
+fn parse_optional_finite_f64(val: &JsValue, default_val: f64, label: &str) -> Result<f64, JsValue> {
     if val.is_undefined() {
         return Ok(default_val);
     }
@@ -189,7 +172,7 @@ fn has_explicit_null_prop(obj: &JsValue, key: &str) -> bool {
     if obj.is_object() && !obj.is_null() {
         let js_key = JsValue::from_str(key);
         Reflect::has(obj, &js_key).unwrap_or(false)
-            && Reflect::get(obj, &js_key).map_or(false, |v| v.is_null())
+            && Reflect::get(obj, &js_key).is_ok_and(|v| v.is_null())
     } else {
         false
     }
@@ -278,7 +261,11 @@ fn js_value_to_f32_vec(val: &JsValue) -> Result<Vec<f32>, JsValue> {
 fn voice_print_to_js(vp: &VoicePrint) -> JsValue {
     let obj = Object::new();
     set_prop(&obj, "id", &JsValue::from_str(&vp.id));
-    set_prop(&obj, "sampleRate", &JsValue::from_f64(vp.sample_rate as f64));
+    set_prop(
+        &obj,
+        "sampleRate",
+        &JsValue::from_f64(vp.sample_rate as f64),
+    );
     set_prop(&obj, "f0MedianHz", &JsValue::from_f64(vp.f0_median_hz));
     let res256 = Float32Array::from(vp.glottal_residual256.as_slice());
     let fir64 = Float32Array::from(vp.cavity_fir64.as_slice());
@@ -352,11 +339,8 @@ fn parse_js_voice_print_setting(val: &JsValue) -> Result<Option<VoicePrintSettin
             0.15,
             "voicePrint.residualMix",
         )?;
-        let cavity_mix = parse_optional_finite_f64(
-            &get_prop(val, "cavityMix"),
-            1.0,
-            "voicePrint.cavityMix",
-        )?;
+        let cavity_mix =
+            parse_optional_finite_f64(&get_prop(val, "cavityMix"), 1.0, "voicePrint.cavityMix")?;
         let flutter_cents = parse_optional_finite_f64(
             &get_prop(val, "flutterCents"),
             3.8,
@@ -373,7 +357,9 @@ fn parse_js_voice_print_setting(val: &JsValue) -> Result<Option<VoicePrintSettin
             flutter_cents,
         })));
     }
-    Err(js_err("Invalid voicePrint option: expected VoicePrint object, false, or null"))
+    Err(js_err(
+        "Invalid voicePrint option: expected VoicePrint object, false, or null",
+    ))
 }
 
 fn parse_js_voice_slice(val: &JsValue) -> Result<Option<VoiceSliceInput>, JsValue> {
@@ -386,7 +372,9 @@ fn parse_js_voice_slice(val: &JsValue) -> Result<Option<VoiceSliceInput>, JsValu
         let sample_rate = parse_optional_js_sample_rate(&sr_raw, 24000, "voiceSlice.sampleRate")?;
         return Ok(Some(VoiceSliceInput { pcm, sample_rate }));
     }
-    Err(js_err("Invalid voiceSlice option: expected { pcm, sampleRate }"))
+    Err(js_err(
+        "Invalid voiceSlice option: expected { pcm, sampleRate }",
+    ))
 }
 
 /// Extract `voicePrint` and `voiceSlice` via direct TypedArray copies (without mutating the caller's JS object)
@@ -450,10 +438,7 @@ fn resolve_js_utterance_input(
             .xsampa
             .as_ref()
             .is_some_and(|x| !x.trim().is_empty())
-            && preset_like
-                .ipa
-                .as_ref()
-                .map_or(true, |i| i.trim().is_empty())
+            && preset_like.ipa.as_ref().is_none_or(|i| i.trim().is_empty())
         {
             Some(IpaInputFormat::Xsampa)
         } else {
@@ -466,17 +451,17 @@ fn resolve_js_utterance_input(
                 None
             }
         });
-        let text = core_extract_preset_input(
-            &preset_like,
-            explicit_lang.or(inferred_lang.as_deref()),
-        );
+        let text =
+            core_extract_preset_input(&preset_like, explicit_lang.or(inferred_lang.as_deref()));
         return Ok(ResolvedTextInput {
             text,
             inferred_lang,
             inferred_format,
         });
     }
-    Err(js_err("Expected utterance input to be a string or structured input object"))
+    Err(js_err(
+        "Expected utterance input to be a string or structured input object",
+    ))
 }
 
 fn parse_singing_score_input(score_input: JsValue) -> Result<SingingScoreInput, JsValue> {
@@ -787,7 +772,11 @@ pub fn synthesize_from_plan(plan: JsValue, options: JsValue) -> Result<JsValue, 
     let obj = Object::new();
     let pcm_arr = Float32Array::from(rendered.pcm.as_slice());
     set_prop(&obj, "pcm", &pcm_arr.into());
-    set_prop(&obj, "sampleRate", &JsValue::from_f64(rendered.sample_rate as f64));
+    set_prop(
+        &obj,
+        "sampleRate",
+        &JsValue::from_f64(rendered.sample_rate as f64),
+    );
     set_prop(&obj, "duration", &JsValue::from_f64(rendered.duration));
     set_prop(&obj, "curves", &to_js(&rendered.curves)?);
     Ok(obj.into())
@@ -813,7 +802,8 @@ pub fn compile_multilingual_utterance(
         ov.format = resolved.inferred_format;
     }
 
-    let compiled = core_compile_multilingual_utterance(&resolved.text, Some(&ov)).map_err(js_err)?;
+    let compiled =
+        core_compile_multilingual_utterance(&resolved.text, Some(&ov)).map_err(js_err)?;
     to_js(&compiled)
 }
 
@@ -855,9 +845,11 @@ pub fn detect_language(input: JsValue, hint: Option<String>) -> Result<String, J
         return Ok(core_detect_language(&s, None).as_str().to_string());
     }
     let resolved = resolve_js_utterance_input(input, None)?;
-    Ok(core_detect_language(&resolved.text, resolved.inferred_lang.as_deref())
-        .as_str()
-        .to_string())
+    Ok(
+        core_detect_language(&resolved.text, resolved.inferred_lang.as_deref())
+            .as_str()
+            .to_string(),
+    )
 }
 
 /// Segment an inline code-switched utterance into language-tagged spans.
@@ -1114,14 +1106,26 @@ fn sing_result_to_js(res: &klatt_core::SingResult) -> Result<JsValue, JsValue> {
 
 fn stereo_sing_result_to_js(res: &klatt_core::StereoSingResult) -> Result<JsValue, JsValue> {
     let js_obj = Object::new();
-    set_prop(&js_obj, "pcmLeft", &Float32Array::from(res.pcm_left.as_slice()).into());
-    set_prop(&js_obj, "pcmRight", &Float32Array::from(res.pcm_right.as_slice()).into());
+    set_prop(
+        &js_obj,
+        "pcmLeft",
+        &Float32Array::from(res.pcm_left.as_slice()).into(),
+    );
+    set_prop(
+        &js_obj,
+        "pcmRight",
+        &Float32Array::from(res.pcm_right.as_slice()).into(),
+    );
     set_prop(
         &js_obj,
         "interleavedStereo",
         &Float32Array::from(res.interleaved_stereo.as_slice()).into(),
     );
-    set_prop(&js_obj, "sampleRate", &JsValue::from_f64(res.sample_rate as f64));
+    set_prop(
+        &js_obj,
+        "sampleRate",
+        &JsValue::from_f64(res.sample_rate as f64),
+    );
     set_prop(&js_obj, "duration", &JsValue::from_f64(res.duration));
     if let Some(ref stems) = res.stems {
         let arr = Array::new_with_length(stems.len() as u32);
@@ -1220,7 +1224,8 @@ pub fn sing_auto_double_track(
         }
         Some(o)
     };
-    let adt: Option<AutoDoubleTrackOptions> = if adt_options.is_undefined() || adt_options.is_null() {
+    let adt: Option<AutoDoubleTrackOptions> = if adt_options.is_undefined() || adt_options.is_null()
+    {
         None
     } else {
         Some(from_js(adt_options)?)
@@ -1247,7 +1252,9 @@ pub fn import_midi_vocal(smf_bytes: &Uint8Array, options: JsValue) -> Result<JsV
 pub fn detect_singing_language(input: JsValue) -> Result<String, JsValue> {
     if let Some(dsl) = input.as_string() {
         let score = core_parse_singing_dsl(&dsl, None, None).map_err(js_err)?;
-        return Ok(core_detect_singing_language(&score.notes).as_str().to_string());
+        return Ok(core_detect_singing_language(&score.notes)
+            .as_str()
+            .to_string());
     }
     if Array::is_array(&input) {
         let notes: Vec<SingingNote> = from_js(input)?;
@@ -1255,7 +1262,9 @@ pub fn detect_singing_language(input: JsValue) -> Result<String, JsValue> {
     }
     if input.is_object() && !input.is_null() {
         let score: VocalScore = from_js(input)?;
-        return Ok(core_detect_singing_language(&score.notes).as_str().to_string());
+        return Ok(core_detect_singing_language(&score.notes)
+            .as_str()
+            .to_string());
     }
     Err(js_err(
         "Expected DSL string, VocalScore object, or SingingNote[] array",
@@ -1275,30 +1284,32 @@ pub fn extract_voice_print(
 ) -> Result<JsValue, JsValue> {
     let pcm_vec = js_value_to_f32_vec(&pcm)?;
 
-    let (sample_rate, opts): (u32, Option<ExtractVoicePrintOptions>) =
-        if sample_rate_or_options.as_f64().is_some() {
-            let sr = parse_js_sample_rate(&sample_rate_or_options, "sampleRate")?;
-            let parsed_opts = if maybe_options.is_undefined() || maybe_options.is_null() {
-                None
-            } else {
-                Some(from_js::<ExtractVoicePrintOptions>(maybe_options)?)
-            };
-            (sr, parsed_opts)
-        } else if sample_rate_or_options.is_object() && !sample_rate_or_options.is_null() {
-            let parsed_opts: ExtractVoicePrintOptions = from_js(sample_rate_or_options)?;
-            (24000, Some(parsed_opts))
-        } else if sample_rate_or_options.is_undefined() || sample_rate_or_options.is_null() {
-            let parsed_opts = if maybe_options.is_undefined() || maybe_options.is_null() {
-                None
-            } else {
-                Some(from_js::<ExtractVoicePrintOptions>(maybe_options)?)
-            };
-            (24000, parsed_opts)
+    let (sample_rate, opts): (u32, Option<ExtractVoicePrintOptions>) = if sample_rate_or_options
+        .as_f64()
+        .is_some()
+    {
+        let sr = parse_js_sample_rate(&sample_rate_or_options, "sampleRate")?;
+        let parsed_opts = if maybe_options.is_undefined() || maybe_options.is_null() {
+            None
         } else {
-            return Err(js_range_err(
+            Some(from_js::<ExtractVoicePrintOptions>(maybe_options)?)
+        };
+        (sr, parsed_opts)
+    } else if sample_rate_or_options.is_object() && !sample_rate_or_options.is_null() {
+        let parsed_opts: ExtractVoicePrintOptions = from_js(sample_rate_or_options)?;
+        (24000, Some(parsed_opts))
+    } else if sample_rate_or_options.is_undefined() || sample_rate_or_options.is_null() {
+        let parsed_opts = if maybe_options.is_undefined() || maybe_options.is_null() {
+            None
+        } else {
+            Some(from_js::<ExtractVoicePrintOptions>(maybe_options)?)
+        };
+        (24000, parsed_opts)
+    } else {
+        return Err(js_range_err(
                 "Invalid sampleRate: expected a finite positive number or ExtractVoicePrintOptions object",
             ));
-        };
+    };
 
     let vp = core_extract_voice_print(&pcm_vec, sample_rate, opts.as_ref());
     Ok(voice_print_to_js(&vp))
@@ -1447,11 +1458,11 @@ fn convert_js_ground_truth_like(
     let raw: JsGroundTruthLike = from_js(gt_val)?;
 
     let (unit_slice, default_tier_name): (&[JsGroundTruthIntervalLike], &'static str) =
-        if let Some(ref s) = raw.syllables.as_ref().filter(|v| !v.is_empty()) {
+        if let Some(s) = raw.syllables.as_ref().filter(|v| !v.is_empty()) {
             (s.as_slice(), "syllables")
-        } else if let Some(ref m) = raw.moras.as_ref().filter(|v| !v.is_empty()) {
+        } else if let Some(m) = raw.moras.as_ref().filter(|v| !v.is_empty()) {
             (m.as_slice(), "moras")
-        } else if let Some(ref w) = raw.words.as_ref().filter(|v| !v.is_empty()) {
+        } else if let Some(w) = raw.words.as_ref().filter(|v| !v.is_empty()) {
             (w.as_slice(), "words")
         } else if let Some(ref s) = raw.syllables {
             (s.as_slice(), "syllables")
@@ -1501,8 +1512,8 @@ fn convert_js_ground_truth_like(
                 return None;
             }
             fn non_empty(o: &Option<String>) -> Option<&str> {
-            o.as_deref().filter(|v| !v.is_empty())
-        }
+                o.as_deref().filter(|v| !v.is_empty())
+            }
             let label = non_empty(&ev.label)
                 .or_else(|| non_empty(&ev.mark))
                 .or_else(|| non_empty(&ev.text))
@@ -1661,7 +1672,10 @@ mod tests {
             validate_length_u32(MAX_ENSEMBLE_PARTS as u32, MAX_ENSEMBLE_PARTS, "parts"),
             Ok(MAX_ENSEMBLE_PARTS)
         );
-        assert!(validate_length_u32((MAX_ENSEMBLE_PARTS + 1) as u32, MAX_ENSEMBLE_PARTS, "parts").is_err());
+        assert!(
+            validate_length_u32((MAX_ENSEMBLE_PARTS + 1) as u32, MAX_ENSEMBLE_PARTS, "parts")
+                .is_err()
+        );
         assert!(validate_length_u32(u32::MAX, MAX_PCM_SAMPLES, "PCM").is_err());
     }
 

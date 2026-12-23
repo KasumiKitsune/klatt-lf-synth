@@ -26,30 +26,53 @@ import {
   VOICE_PRINT_FIR_TAPS,
   VOICE_PRINT_GCI_PHASE,
   VOICE_PRINT_RESIDUAL_LEN,
+  clearJapaneseDict,
+  clearJapaneseLexicon,
   compileIpaUtterance,
   compileMultilingualUtterance,
   compileSinging,
+  compileSingingScore,
   decodeWav,
   detectLanguage,
+  detectSingingLanguage,
   encodeWav,
   encodeWavStereo,
+  extractPresetDisplaySub,
+  extractPresetInput,
   extractVoicePrint,
+  getLanguagePresets,
   getPresets,
+  getSingingPresetById,
+  getSingingPresetGroups,
   getSingingPresets,
   getStudioVoicePrint,
   getStudioVoicePrints,
   getSupportedVoices,
+  getVoiceProfiles,
   groundTruthToTextGrid,
   groundTruthToTsv,
   hanziToPinyin,
   hasJapaneseDict,
+  hasJapaneseLexicon,
+  hzToMidi,
+  importMidiVocal,
   initJapaneseDictionary,
   isJpreprocessEnabled,
+  isUniversalIpaString,
   loadJapaneseDictBytes,
+  midiToHz,
+  normalizeLanguageCode,
+  parsePitchStrToMidi,
   parseSingingDsl,
+  registerJapaneseLexicon,
+  resolveVoiceProfile,
+  segmentCodeSwitchedUtterance,
   sing,
+  singAutoDoubleTrack,
   singEnsemble,
   singToWav,
+  singingGroundTruthToAss,
+  singingGroundTruthToLrc,
   speak,
   speakToWav,
   synthesize,
@@ -1475,4 +1498,333 @@ test('browser async speech (speakAsync, synthesizeToWavAsync) and stereo WebAudi
       globalThis.AudioContext = prevAudioContext;
     }
   }
+});
+
+function makeMinimalSmfBytes(midiNote = 60, lyric = 'la') {
+  const lyricBytes = Array.from(Buffer.from(lyric, 'utf8'));
+  const trackBody = [
+    // Set tempo = 500,000 us/beat (120 BPM)
+    0x00, 0xff, 0x51, 0x03, 0x07, 0xa1, 0x20,
+    // Lyric meta event
+    0x00, 0xff, 0x05, lyricBytes.length, ...lyricBytes,
+    // Note On (ch 0, vel 100)
+    0x00, 0x90, midiNote & 0x7f, 100,
+    // Delta 480 ticks (VLQ 0x83 0x60), Note Off
+    0x83, 0x60, 0x80, midiNote & 0x7f, 0,
+    // End of track
+    0x00, 0xff, 0x2f, 0x00,
+  ];
+  const out = new Uint8Array(14 + 8 + trackBody.length);
+  const view = new DataView(out.buffer);
+  // MThd
+  out.set([0x4d, 0x54, 0x68, 0x64], 0);
+  view.setUint32(4, 6, false);
+  view.setUint16(8, 0, false);
+  view.setUint16(10, 1, false);
+  view.setUint16(12, 480, false);
+  // MTrk
+  out.set([0x4d, 0x54, 0x72, 0x6b], 14);
+  view.setUint32(18, trackBody.length, false);
+  out.set(trackBody, 22);
+  return out;
+}
+
+test('100% wasm-bindgen export coverage: profiles, presets, helpers, ensemble, ADT, MIDI, karaoke & lexicon', () => {
+  // 1) Voice profiles & preset helpers
+  const profiles = getVoiceProfiles();
+  assert.ok(Array.isArray(profiles) && profiles.length === 6);
+  const resolved = resolveVoiceProfile('female_warm');
+  assert.ok(resolved && typeof resolved.f0Scale === 'number');
+
+  const langPresets = getLanguagePresets('ja');
+  assert.equal(langPresets.lang, 'ja');
+  assert.ok(Array.isArray(langPresets.presets) && langPresets.presets.length > 0);
+  assert.equal(extractPresetInput({ text: '你好', pinyin: 'ni3 hao3', lang: 'zh' }), 'ni3 hao3');
+  assert.ok(extractPresetDisplaySub({ text: '你好', pinyin: 'ni3 hao3', lang: 'zh' }).includes('nǐ'));
+
+  const groups = getSingingPresetGroups();
+  assert.ok(Array.isArray(groups) && groups.length >= 1);
+  const firstPresetId = getSingingPresets()[0].id;
+  const byId = getSingingPresetById(firstPresetId);
+  assert.equal(byId.id, firstPresetId);
+  assert.equal(getSingingPresetById('__nonexistent_id__'), null);
+
+  // 2) Language / IPA helpers
+  assert.equal(normalizeLanguageCode('zh-CN'), 'zh');
+  assert.equal(normalizeLanguageCode('en-US'), 'en');
+  assert.equal(normalizeLanguageCode('unknown-lang'), null);
+  const spans = segmentCodeSwitchedUtterance('我今天用 Rust 写代码，こんにちは！');
+  assert.ok(Array.isArray(spans) && spans.length >= 3);
+  assert.equal(isUniversalIpaString('/sɪk5 fɐn55/'), true);
+  assert.equal(isUniversalIpaString('Hello world'), false);
+
+  // 3) Singing pitch, compiler alias, language detect, MIDI import, ensemble, ADT & karaoke exporters
+  assert.ok(Math.abs(midiToHz(69) - 440.0) < 1e-6);
+  assert.ok(Math.abs(hzToMidi(440.0) - 69.0) < 1e-6);
+  assert.ok(Math.abs(parsePitchStrToMidi('A4') - 69.0) < 1e-6);
+
+  const dsl = '@bpm 100 @lang en @voice female\nC4/1 hello G4/1 world';
+  const parsed = parseSingingDsl(dsl);
+  const compiledAlias = compileSingingScore(parsed);
+  assert.ok(compiledAlias.plan && compiledAlias.plan.knots.length > 0);
+  assert.equal(detectSingingLanguage(dsl), 'en');
+  assert.equal(detectSingingLanguage(parsed), 'en');
+  assert.equal(detectSingingLanguage(parsed.notes), 'en');
+
+  const smf = makeMinimalSmfBytes(60, 'la');
+  const imported = importMidiVocal(smf);
+  assert.ok(imported && Array.isArray(imported.notes) && imported.notes.length >= 1);
+
+  const singRes = sing(dsl, { sampleRate: 24000 });
+  const lrc = singingGroundTruthToLrc(singRes.groundTruth, { title: 'Test' });
+  const ass = singingGroundTruthToAss(singRes.groundTruth, { title: 'Test' });
+  assert.ok(lrc.includes('[00:'));
+  assert.ok(ass.includes('[Script Info]') && ass.includes('Dialogue:'));
+
+  const ens = singEnsemble(
+    [
+      { score: dsl, pan: -0.3, options: { voice: 'female', sampleRate: 24000 } },
+      { score: dsl, pan: 0.3, options: { voice: 'female_warm', sampleRate: 24000 } },
+    ],
+    { sampleRate: 24000, includeStems: true }
+  );
+  assert.ok(ens.pcmLeft instanceof Float32Array && ens.pcmLeft.length > 1000);
+  assert.ok(ens.pcmRight instanceof Float32Array && ens.pcmRight.length === ens.pcmLeft.length);
+  assert.ok(ens.interleavedStereo instanceof Float32Array && ens.interleavedStereo.length === ens.pcmLeft.length * 2);
+  assert.ok(Array.isArray(ens.stems) && ens.stems.length === 2);
+
+  const adt = singAutoDoubleTrack(dsl, { voice: 'female', sampleRate: 24000 }, { copies: 1 });
+  assert.ok(adt.pcmLeft instanceof Float32Array && computeRms(adt.pcmLeft) > 0.01);
+  assert.ok(adt.pcmRight instanceof Float32Array && computeRms(adt.pcmRight) > 0.01);
+
+  const stereoWav = encodeWavStereo(adt.pcmLeft, adt.pcmRight, 24000, { bitDepth: 16 });
+  assertValidWavHeader(stereoWav, 24000, 16);
+
+  // 4) Japanese lexicon & dictionary runtime controls
+  clearJapaneseLexicon();
+  assert.equal(hasJapaneseLexicon(), false);
+  try {
+    registerJapaneseLexicon({ 東京: 'とうきょう', 新語: { kana: 'しんご', accent: 1 } });
+    assert.equal(hasJapaneseLexicon(), true);
+    const jaRes = speak('東京と新語', { lang: 'ja', sampleRate: 24000 });
+    assert.ok(jaRes.pcm instanceof Float32Array && computeRms(jaRes.pcm) > 0.01);
+  } finally {
+    clearJapaneseLexicon();
+    assert.equal(hasJapaneseLexicon(), false);
+  }
+  clearJapaneseDict();
+});
+
+test('WASM adversarial & invalid FFI inputs throw cleanly without trapping module', () => {
+  assert.throws(() => decodeWav(new Uint8Array([1, 2, 3, 4])));
+  assert.throws(() => importMidiVocal(new Uint8Array([1, 2, 3, 4])));
+  assert.throws(() => parsePitchStrToMidi('NOT_A_PITCH_XYZ'));
+  assert.throws(() => compileIpaUtterance(''));
+  assert.throws(() => compileIpaUtterance('   '));
+  assert.throws(() => groundTruthToTextGrid({ syllables: 'not-an-array' }));
+  assert.throws(() => groundTruthToTsv({ syllables: 'not-an-array' }));
+  assert.throws(() => singingGroundTruthToLrc({ syllables: 'not-an-array' }));
+  assert.throws(() => singingGroundTruthToAss({ syllables: 'not-an-array' }));
+  assert.throws(() => singEnsemble([]));
+  assert.throws(() => registerJapaneseLexicon('not-an-object'));
+  assert.throws(() => detectSingingLanguage(12345));
+
+  // Verify WASM instance remains healthy after all adversarial calls
+  const ok = speak('Recovery check', { lang: 'en', sampleRate: 24000 });
+  assert.ok(ok.pcm instanceof Float32Array && computeRms(ok.pcm) > 0.02);
+});
+
+test('concurrent playPcm / playStereoPcm / stop races across async AudioContext.resume()', async () => {
+  const browserMod = await import('../dist/browser.js');
+  const prevAudioContext = globalThis.AudioContext;
+  const samplePcm = new Float32Array([0.1, -0.1, 0.2, -0.2]);
+
+  const resumeResolvers = [];
+  const createdSources = [];
+
+  class AsyncRaceMockAudioContext {
+    constructor() {
+      this.state = 'suspended';
+      this.currentTime = 1.0;
+      this.destination = { id: 'dest' };
+    }
+    resume() {
+      return new Promise((resolve) => {
+        resumeResolvers.push(() => {
+          this.state = 'running';
+          resolve();
+        });
+      });
+    }
+    close() {
+      this.state = 'closed';
+      return Promise.resolve();
+    }
+    createBuffer(channels, length, sampleRate) {
+      const data = Array.from({ length: channels }, () => new Float32Array(length));
+      return {
+        numberOfChannels: channels,
+        length,
+        sampleRate,
+        getChannelData: (ch) => data[ch],
+      };
+    }
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        onended: null,
+        startedAt: null,
+        stoppedAt: null,
+        disconnected: false,
+        connect() {},
+        disconnect() {
+          this.disconnected = true;
+        },
+        start(when = 0) {
+          this.startedAt = when;
+        },
+        stop(when) {
+          this.stoppedAt = when ?? 0;
+        },
+      };
+      createdSources.push(src);
+      return src;
+    }
+    createGain() {
+      return {
+        disconnected: false,
+        gain: {
+          value: 1,
+          cancelScheduledValues() {},
+          setValueAtTime() {},
+          linearRampToValueAtTime() {},
+        },
+        connect() {},
+        disconnect() {
+          this.disconnected = true;
+        },
+      };
+    }
+  }
+
+  globalThis.AudioContext = AsyncRaceMockAudioContext;
+  try {
+    browserMod.activateAudioRuntime();
+
+    // Race 1: Two concurrent playPcm() calls while ctx.resume() is pending
+    const statesA = [];
+    const statesB = [];
+    const pA = browserMod.playPcm(samplePcm, 24000, (s) => statesA.push(s));
+    const pB = browserMod.playPcm(samplePcm, 24000, (s) => statesB.push(s));
+    assert.equal(resumeResolvers.length, 2);
+
+    // Resolve both resumes (A first, then B); A's generation is stale so only B should start
+    resumeResolvers.shift()();
+    resumeResolvers.shift()();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(await pA, false, 'superseded playPcm A must resolve false');
+    assert.deepEqual(statesA, [false]);
+    assert.equal(createdSources.length, 1, 'only winning playPcm B may allocate/start a BufferSource');
+    assert.equal(createdSources[0].startedAt, 0);
+    assert.equal(browserMod.isPlaying(), true);
+    assert.deepEqual(statesB, [true]);
+
+    createdSources[0].onended();
+    assert.equal(await pB, true);
+    assert.equal(browserMod.isPlaying(), false);
+    assert.deepEqual(statesB, [true, false]);
+
+    // Race 2: stop() called while ctx.resume() is pending on a freshly recreated suspended context
+    browserMod.disposeAudioRuntime();
+    browserMod.activateAudioRuntime();
+    const statesC = [];
+    const srcCountBeforeC = createdSources.length;
+    const pC = browserMod.playPcm(samplePcm, 24000, (s) => statesC.push(s));
+    browserMod.stop();
+    assert.equal(resumeResolvers.length, 1);
+    resumeResolvers.shift()();
+    assert.equal(await pC, false, 'playPcm interrupted by stop() during resume must resolve false');
+    assert.equal(createdSources.length, srcCountBeforeC, 'aborted playPcm must not allocate a BufferSource');
+    assert.equal(browserMod.isPlaying(), false);
+    assert.deepEqual(statesC, [false]);
+
+    // Race 3: Rapid burst of playPcm / playStereoPcm / stop + stale onended firing late
+    const p1 = browserMod.playPcm(samplePcm, 24000);
+    const src1 = createdSources[createdSources.length - 1];
+    const p2 = browserMod.playStereoPcm(samplePcm, samplePcm, 24000);
+    const src2 = createdSources[createdSources.length - 1];
+    assert.equal(await p1, false);
+    assert.equal(browserMod.isPlaying(), true);
+
+    // Stale onended from src1 must NOT interrupt active src2
+    src1.onended?.();
+    assert.equal(browserMod.isPlaying(), true);
+
+    src2.onended();
+    assert.equal(await p2, true);
+    assert.equal(browserMod.isPlaying(), false);
+  } finally {
+    browserMod.disposeAudioRuntime();
+    browserMod.activateAudioRuntime();
+    if (prevAudioContext === undefined) {
+      delete globalThis.AudioContext;
+    } else {
+      globalThis.AudioContext = prevAudioContext;
+    }
+  }
+});
+
+test('ja-jpreprocess WASM runtime synthesis & dictionary loader validation in Node', async (t) => {
+  const jprepDistDir = process.env.KLATT_WASM_JPREPROCESS_DIST;
+  if (!jprepDistDir) {
+    t.skip('Set KLATT_WASM_JPREPROCESS_DIST to run the ja-jpreprocess WASM runtime test');
+    return;
+  }
+
+  const indexUrl = pathToFileURL(path.resolve(jprepDistDir, 'index.js')).href;
+  const wasmUrl = pathToFileURL(path.resolve(jprepDistDir, 'wasm.js')).href;
+  const wasmBinPath = path.resolve(jprepDistDir, 'klatt_lf_synth.wasm');
+
+  const jpMod = await import(`${indexUrl}?jpreprocess=1`);
+  assert.equal(jpMod.isJpreprocessEnabled(), true, 'ja-jpreprocess build must report isJpreprocessEnabled() === true');
+  assert.equal(jpMod.hasJapaneseDict(), false, 'no dictionary loaded before initJapaneseDictionary()');
+
+  // With ja-jpreprocess enabled, invalid buffers must reach the real KJPD/tar loader (not feature-disabled error)
+  assert.throws(
+    () => jpMod.initJapaneseDictionary(new Uint8Array([1, 2, 3, 4])),
+    (err) => {
+      const msg = String(err);
+      assert.ok(!/feature disabled/i.test(msg), `Unexpected feature-disabled error: ${msg}`);
+      assert.ok(/too small|KJPD|tar/i.test(msg), `Unexpected loader error: ${msg}`);
+      return true;
+    }
+  );
+  assert.throws(
+    () => jpMod.loadJapaneseDictBytes(new Uint8Array([0x4b, 0x4a, 0x50, 0x44, 2, 0, 0, 0])),
+    /Unsupported KJPD/i
+  );
+
+  jpMod.clearJapaneseDict();
+  assert.equal(jpMod.hasJapaneseDict(), false);
+
+  // Runtime Japanese synthesis with ja-jpreprocess WASM binary + custom lexicon
+  jpMod.clearJapaneseLexicon();
+  try {
+    jpMod.registerJapaneseLexicon({ 東京: 'とうきょう', 新幹線: 'しんかんせん' });
+    const res = jpMod.speak('東京へは新幹線で行きます。', { lang: 'ja', sampleRate: 24000 });
+    assert.ok(res.pcm instanceof Float32Array && res.pcm.length > 4800);
+    assert.equal(res.meta.lang, 'ja');
+    assert.ok(computeRms(res.pcm) > 0.02);
+  } finally {
+    jpMod.clearJapaneseLexicon();
+  }
+
+  // Also verify external /wasm entry point of ja-jpreprocess build loads & runs cleanly
+  const jpWasmMod = await import(`${wasmUrl}?jpreprocess=1`);
+  await jpWasmMod.init(readFileSync(wasmBinPath));
+  assert.equal(jpWasmMod.isJpreprocessEnabled(), true);
+  const extRes = jpWasmMod.speak('こんにちは、世界。', { lang: 'ja', sampleRate: 24000 });
+  assert.ok(extRes.pcm instanceof Float32Array && computeRms(extRes.pcm) > 0.02);
 });

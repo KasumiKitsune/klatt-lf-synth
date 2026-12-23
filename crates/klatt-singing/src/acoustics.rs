@@ -261,7 +261,10 @@ pub fn tune_singing_formants(opts: &TuneSingingFormantsOptions) -> [f64; 4] {
                 },
             )
         };
-        if f0_hz > z1_lo && f0_hz < z1_hi && two_f0 > f1_effort - 110.0 && two_f0 < f1_effort + 135.0
+        if f0_hz > z1_lo
+            && f0_hz < z1_hi
+            && two_f0 > f1_effort - 110.0
+            && two_f0 < f1_effort + 135.0
         {
             let env_lo = cos_smooth((f0_hz - z1_lo) / 35.0);
             let env_hi = 1.0 - cos_smooth((f0_hz - (z1_hi - 45.0)) / 45.0);
@@ -668,7 +671,11 @@ pub fn compute_singing_expression(p: &SingingExpressionParams) -> SingingExpress
         let pass_hz = 490.0 + 95.0 * (effort - 0.62) + style_pass_shift;
         let m_mix = 1.0 / (1.0 + (-(f0_hz - pass_hz) / 72.0).exp());
 
-        let rd_m1 = clamp(p.base_rd + style_rd_shift + 0.32 * (0.70 - effort), 0.48, 1.62);
+        let rd_m1 = clamp(
+            p.base_rd + style_rd_shift + 0.32 * (0.70 - effort),
+            0.48,
+            1.62,
+        );
         let rd_m2 = clamp(
             p.base_rd + style_rd_shift + 0.24 + 0.38 * (0.68 - effort),
             0.86,
@@ -693,7 +700,11 @@ pub fn compute_singing_expression(p: &SingingExpressionParams) -> SingingExpress
             1.0
         };
         let vib_am = db_to_gain(0.46 * vib_lag);
-        let av = clamp(raw_av * octave_comp * high_register_lift * vib_am, 0.18, 1.06);
+        let av = clamp(
+            raw_av * octave_comp * high_register_lift * vib_am,
+            0.18,
+            1.06,
+        );
         (av, rd, m_mix)
     };
 
@@ -814,7 +825,7 @@ mod tests {
                         "style={style:?} gender={gender:?} f4={f4_hz}: f5={f5} < f4+min_gap"
                     );
                     assert!(
-                        f5 < 7072.0 && f5 < 8000.0,
+                        f5 < 7072.0,
                         "style={style:?} gender={gender:?} f4={f4_hz}: f5={f5} exceeds 16 kHz Nyquist margin"
                     );
                     assert!(bw5.is_finite() && bw5 > 0.0);
@@ -879,4 +890,3 @@ mod tests {
         assert_eq!(unchanged, valid);
     }
 }
-

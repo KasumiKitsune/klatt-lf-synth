@@ -112,7 +112,10 @@ mod tests {
             assert!(s_len.vot_sec < s_asp.vot_sec, "lenis VOT < aspirated VOT");
 
             // Closure ordering: tense > lenis
-            assert!(s_ten.closure_sec > s_len.closure_sec, "tense closure > lenis closure");
+            assert!(
+                s_ten.closure_sec > s_len.closure_sec,
+                "tense closure > lenis closure"
+            );
 
             // Aspiration noise: aspirated > lenis > tense
             assert!(s_asp.ah_level > s_len.ah_level && s_len.ah_level > s_ten.ah_level);
@@ -147,8 +150,14 @@ mod tests {
         let f0_dal = f0_first_voiced(&p_dal);
         let f0_tal = f0_first_voiced(&p_tal);
         let f0_ttal = f0_first_voiced(&p_ttal);
-        assert!(f0_tal > f0_dal + 15.0, "탈 F0 ({f0_tal}) > 달 F0 ({f0_dal})");
-        assert!(f0_ttal > f0_dal + 15.0, "딸 F0 ({f0_ttal}) > 달 F0 ({f0_dal})");
+        assert!(
+            f0_tal > f0_dal + 15.0,
+            "탈 F0 ({f0_tal}) > 달 F0 ({f0_dal})"
+        );
+        assert!(
+            f0_ttal > f0_dal + 15.0,
+            "딸 F0 ({f0_ttal}) > 달 F0 ({f0_dal})"
+        );
     }
 
     #[test]
@@ -165,9 +174,19 @@ mod tests {
 
         // Unreleased coda stop in 악 produces StopClosureInterval with zero release burst
         let res = compile_korean_utterance("악", None);
-        assert!(!res.plan.stop_closures.is_empty(), "coda stop closure expected");
-        assert!(res.plan.consonants.is_empty(), "unreleased coda must not emit burst");
-        assert!(res.ground_truth.phones.iter().any(|p| p.text == "k̚" && p.role == "coda"));
+        assert!(
+            !res.plan.stop_closures.is_empty(),
+            "coda stop closure expected"
+        );
+        assert!(
+            res.plan.consonants.is_empty(),
+            "unreleased coda must not emit burst"
+        );
+        assert!(res
+            .ground_truth
+            .phones
+            .iter()
+            .any(|p| p.text == "k̚" && p.role == "coda"));
     }
 
     #[test]

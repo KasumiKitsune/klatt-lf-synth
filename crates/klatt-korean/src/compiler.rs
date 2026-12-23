@@ -123,10 +123,10 @@ impl KoreanKnotBuilder {
 
         let f0 = props.f0.unwrap_or(self.last_f0).clamp(55.0, 520.0);
         let av = props.av.unwrap_or(0.0).clamp(0.0, 1.05);
-        let rd = props
-            .rd
-            .unwrap_or(self.base_rd)
-            .clamp((self.base_rd - 0.18).max(0.50), (self.base_rd + 0.22).min(2.35));
+        let rd = props.rd.unwrap_or(self.base_rd).clamp(
+            (self.base_rd - 0.18).max(0.50),
+            (self.base_rd + 0.22).min(2.35),
+        );
         let ah = props.ah.unwrap_or(0.0).clamp(0.0, 0.95);
         let breathy_ah = props.breathy_ah.unwrap_or(0.0).clamp(0.0, 0.35);
         let tilt_db = props.tilt_db.unwrap_or(self.last_tilt_db).clamp(-2.5, 4.5);
@@ -157,12 +157,16 @@ impl KoreanKnotBuilder {
             w_nas: Some(w_nas),
             nas_zero_hz: Some(nas_zero_hz),
             w_lat: Some(w_lat),
-            lat_zero_hz: props
-                .lat_zero_hz
-                .or_else(|| if w_lat > 1e-4 { Some(self.lat_zero_hz) } else { None }),
-            lat_pole_hz: props
-                .lat_pole_hz
-                .or_else(|| if w_lat > 1e-4 { Some(self.lat_pole_hz) } else { None }),
+            lat_zero_hz: props.lat_zero_hz.or(if w_lat > 1e-4 {
+                Some(self.lat_zero_hz)
+            } else {
+                None
+            }),
+            lat_pole_hz: props.lat_pole_hz.or(if w_lat > 1e-4 {
+                Some(self.lat_pole_hz)
+            } else {
+                None
+            }),
             voiced_stop: Some(voiced_stop),
             f1: Some(f[0]),
             f2: Some(f[1]),
@@ -190,7 +194,11 @@ fn compute_ap_pitch_st(
     // - High-initial AP (aspirated/tense/s/h): starts high (+2.8 st) and stays elevated or gently tapers.
     // - Avoids abrupt syllable-2 spikes and Mandarin-Tone-4 drops on high-initial monosyllables.
     let base_st = if syl.ap_len <= 1 {
-        if high_ap { 2.6 } else { -3.6 }
+        if high_ap {
+            2.6
+        } else {
+            -3.6
+        }
     } else if syl.ap_len == 2 {
         match (high_ap, syl.pos_in_ap) {
             (false, 0) => -3.8,
@@ -745,7 +753,8 @@ pub fn try_compile_korean_utterance(
                     | KoreanConsonantManner::AffricateTense => {
                         let clos_dur = (onset.closure_sec * time_scale).max(0.020);
                         let fric_dur = (onset.fric_sec * time_scale).max(0.018);
-                        let asp_dur = ((onset.vot_sec + vot_bias_sec * 0.6) * time_scale).max(0.004);
+                        let asp_dur =
+                            ((onset.vot_sec + vot_bias_sec * 0.6) * time_scale).max(0.004);
 
                         let t_clos_end = t + clos_dur;
                         let t_fric_end = t_clos_end + fric_dur;
@@ -788,14 +797,12 @@ pub fn try_compile_korean_utterance(
                             );
                         }
 
-                        let affr_manner = if matches!(
-                            onset.manner,
-                            KoreanConsonantManner::AffricateAspirated
-                        ) {
-                            "affricate_asp"
-                        } else {
-                            "affricate_unasp"
-                        };
+                        let affr_manner =
+                            if matches!(onset.manner, KoreanConsonantManner::AffricateAspirated) {
+                                "affricate_asp"
+                            } else {
+                                "affricate_unasp"
+                            };
                         consonants.push(ConsonantDescriptor {
                             kind: Some("fric".to_string()),
                             manner: Some(affr_manner.to_string()),
@@ -902,14 +909,12 @@ pub fn try_compile_korean_utterance(
                             });
                         }
 
-                        let fric_f = if matches!(
-                            onset.manner,
-                            KoreanConsonantManner::FricativeGlottal
-                        ) {
-                            v_f
-                        } else {
-                            onset_locus
-                        };
+                        let fric_f =
+                            if matches!(onset.manner, KoreanConsonantManner::FricativeGlottal) {
+                                v_f
+                            } else {
+                                onset_locus
+                            };
 
                         kb.push(
                             t_fric_start,
@@ -929,7 +934,11 @@ pub fn try_compile_korean_utterance(
                             t_onset_end,
                             KnotProps {
                                 f0: Some(f0_onset),
-                                av: Some(if onset.voiced_intervocalic { 0.62 } else { 0.04 }),
+                                av: Some(if onset.voiced_intervocalic {
+                                    0.62
+                                } else {
+                                    0.04
+                                }),
                                 rd: Some(base_rd + onset.rd_offset),
                                 ah: Some(onset.ah_level * 0.6),
                                 breathy_ah: Some(onset.breathy_ah),

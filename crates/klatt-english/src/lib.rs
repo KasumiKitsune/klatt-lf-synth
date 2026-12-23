@@ -139,7 +139,10 @@ mod tests {
         }
 
         for w in gt.events.windows(2) {
-            assert!(w[1].t >= w[0].t, "{label}: events out of chronological order");
+            assert!(
+                w[1].t >= w[0].t,
+                "{label}: events out of chronological order"
+            );
         }
 
         let audible_labels: Vec<&str> = gt
@@ -162,14 +165,14 @@ mod tests {
         let mut interior_bounds: Vec<f64> = Vec::new();
         for i in 0..gt.phones.len().saturating_sub(1) {
             let t = gt.phones[i].xmax;
-            if t > 0.002 && t < gt.duration - 0.002 {
-                if interior_bounds
+            if t > 0.002
+                && t < gt.duration - 0.002
+                && interior_bounds
                     .last()
                     .map(|&prev| t - prev > 0.001)
                     .unwrap_or(true)
-                {
-                    interior_bounds.push(t);
-                }
+            {
+                interior_bounds.push(t);
             }
         }
         assert_eq!(
@@ -256,7 +259,10 @@ mod tests {
         assert_eq!(parse_english_sequence("ambitious")[1].stress, 1);
         assert_eq!(parse_english_sequence("thigh")[0].arpabet, "TH AY1");
         assert!(
-            matches!(parse_english_sequence("chalk")[0].arpabet.as_str(), "CH AA1 K" | "CH AO1 K"),
+            matches!(
+                parse_english_sequence("chalk")[0].arpabet.as_str(),
+                "CH AA1 K" | "CH AO1 K"
+            ),
             "chalk should resolve to CH AA1 K or CH AO1 K"
         );
         assert!(word_arpa("magic").contains("JH"));
@@ -269,7 +275,10 @@ mod tests {
         assert_eq!(word_arpa("25"), "T W EH1 N T IY0 F AY1 V");
         assert_eq!(word_arpa("wished"), "W IH1 SH T");
         assert!(
-            matches!(word_arpa("oranges").as_str(), "AO1 R AX0 N JH AX0 Z" | "AO1 R AX0 N JH IH0 Z"),
+            matches!(
+                word_arpa("oranges").as_str(),
+                "AO1 R AX0 N JH AX0 Z" | "AO1 R AX0 N JH IH0 Z"
+            ),
             "oranges arpabet mismatch: {}",
             word_arpa("oranges")
         );
@@ -338,7 +347,11 @@ mod tests {
         clear_english_g2p();
 
         let ipa_pair = compile_english_utterance("/ˈʃiːp / ˈʃɪp/", None);
-        assert_strict_ground_truth(&ipa_pair.ground_truth, ipa_pair.plan.duration, "ipa:sheep-ship");
+        assert_strict_ground_truth(
+            &ipa_pair.ground_truth,
+            ipa_pair.plan.duration,
+            "ipa:sheep-ship",
+        );
         let audible_ipa: Vec<&str> = ipa_pair
             .ground_truth
             .phones
@@ -495,7 +508,9 @@ mod tests {
         // Lowercase stressed vowel must not be classified as ARPAbet.
         let lower_arpa = parse_english_sequence("aa1");
         assert!(
-            lower_arpa.iter().any(|t| t.is_syllable() && !t.word.is_empty()),
+            lower_arpa
+                .iter()
+                .any(|t| t.is_syllable() && !t.word.is_empty()),
             "expected lowercase `aa1` to parse as English, got {lower_arpa:?}"
         );
 
@@ -611,12 +626,8 @@ mod tests {
 
     #[test]
     fn test_coda_unreleased_stops_vs_phrase_final_release_and_palatalization() {
-        for (word, expected_unrel) in [
-            ("apt", "p̚"),
-            ("act", "k̚"),
-            ("kept", "p̚"),
-            ("football", "t̚"),
-        ] {
+        for (word, expected_unrel) in [("apt", "p̚"), ("act", "k̚"), ("kept", "p̚"), ("football", "t̚")]
+        {
             let comp = compile_english_utterance(word, None);
             assert_strict_ground_truth(&comp.ground_truth, comp.plan.duration, word);
             let unrel = comp
@@ -662,7 +673,11 @@ mod tests {
         assert!(t_meet.is_some());
 
         let would_you = compile_english_utterance("would you", None);
-        assert_strict_ground_truth(&would_you.ground_truth, would_you.plan.duration, "would-you");
+        assert_strict_ground_truth(
+            &would_you.ground_truth,
+            would_you.plan.duration,
+            "would-you",
+        );
         assert!(would_you
             .plan
             .consonants
@@ -672,30 +687,39 @@ mod tests {
         let heat = compile_english_utterance("/ˈhiːt/", None);
         let who = compile_english_utterance("/ˈhuː/", None);
         let house = compile_english_utterance("house", None);
-        let h_heat = heat.ground_truth.phones.iter().find(|p| p.text == "h").unwrap();
-        let h_who = who.ground_truth.phones.iter().find(|p| p.text == "h").unwrap();
-        let h_house = house.ground_truth.phones.iter().find(|p| p.text == "h").unwrap();
+        let h_heat = heat
+            .ground_truth
+            .phones
+            .iter()
+            .find(|p| p.text == "h")
+            .unwrap();
+        let h_who = who
+            .ground_truth
+            .phones
+            .iter()
+            .find(|p| p.text == "h")
+            .unwrap();
+        let h_house = house
+            .ground_truth
+            .phones
+            .iter()
+            .find(|p| p.text == "h")
+            .unwrap();
 
-        let f2_heat = interp_knot_field(
-            &heat.plan.knots,
-            0.5 * (h_heat.xmin + h_heat.xmax),
-            |k| k.f2.unwrap(),
-        );
-        let f2_who = interp_knot_field(
-            &who.plan.knots,
-            0.5 * (h_who.xmin + h_who.xmax),
-            |k| k.f2.unwrap(),
-        );
+        let f2_heat = interp_knot_field(&heat.plan.knots, 0.5 * (h_heat.xmin + h_heat.xmax), |k| {
+            k.f2.unwrap()
+        });
+        let f2_who = interp_knot_field(&who.plan.knots, 0.5 * (h_who.xmin + h_who.xmax), |k| {
+            k.f2.unwrap()
+        });
         let f1_house = interp_knot_field(
             &house.plan.knots,
             0.5 * (h_house.xmin + h_house.xmax),
             |k| k.f1.unwrap(),
         );
-        let f1_heat = interp_knot_field(
-            &heat.plan.knots,
-            0.5 * (h_heat.xmin + h_heat.xmax),
-            |k| k.f1.unwrap(),
-        );
+        let f1_heat = interp_knot_field(&heat.plan.knots, 0.5 * (h_heat.xmin + h_heat.xmax), |k| {
+            k.f1.unwrap()
+        });
         assert!(f2_heat - f2_who > 1200.0);
         assert!(f1_house - f1_heat > 360.0);
 
@@ -793,7 +817,10 @@ mod tests {
 
         let mut short_toks = parse_english_sequence("hold on now");
         annotate_english_prosody(&mut short_toks);
-        assert_eq!(eval_english_subglottal_arch(&short_toks[0], 0.5).gain_mul, 1.0);
+        assert_eq!(
+            eval_english_subglottal_arch(&short_toks[0], 0.5).gain_mul,
+            1.0
+        );
 
         let sentence = "Calm morning light shines across the clear blue water.";
         let en_res = compile_english_utterance(
@@ -837,7 +864,12 @@ mod tests {
             let mut st1_avs = Vec::new();
             let mut st0_avs = Vec::new();
 
-            for p in comp.ground_truth.phones.iter().filter(|p| p.role == "vowel") {
+            for p in comp
+                .ground_truth
+                .phones
+                .iter()
+                .filter(|p| p.role == "vowel")
+            {
                 let mid = 0.5 * (p.xmin + p.xmax);
                 if let Some(enc) = active_syls
                     .iter()
@@ -1011,7 +1043,10 @@ mod tests {
             let res = compile_english_utterance(txt, Some(ov));
             let res2 = compile_english_utterance(txt, Some(ov));
             assert_strict_ground_truth(&res.ground_truth, res.plan.duration, txt);
-            assert_eq!(res.plan.seed, res2.plan.seed, "{txt}: non-deterministic seed");
+            assert_eq!(
+                res.plan.seed, res2.plan.seed,
+                "{txt}: non-deterministic seed"
+            );
             assert!(
                 (res.plan.duration - res2.plan.duration).abs() < 1e-12,
                 "{txt}: non-deterministic duration"
@@ -1059,10 +1094,12 @@ mod tests {
             let pause = &syls[p_idx];
             let next_syl = &syls[p_idx + 1];
 
-            let f0_pre25 = interp_knot_field(&res.plan.knots, pause.xmax - 0.025, |k| k.f0.unwrap());
+            let f0_pre25 =
+                interp_knot_field(&res.plan.knots, pause.xmax - 0.025, |k| k.f0.unwrap());
             let f0_onset =
                 interp_knot_field(&res.plan.knots, next_syl.xmin + 0.005, |k| k.f0.unwrap());
-            let av_pre12 = interp_knot_field(&res.plan.knots, pause.xmax - 0.012, |k| k.av.unwrap());
+            let av_pre12 =
+                interp_knot_field(&res.plan.knots, pause.xmax - 0.012, |k| k.av.unwrap());
             assert_eq!(av_pre12, 0.0);
             let diff_cents = (1200.0 * (f0_onset / f0_pre25).log2()).abs();
             assert!(
@@ -1129,7 +1166,10 @@ mod tests {
         assert_eq!(api_toks[2].stress, 1);
 
         let f0_arpa = arpa_of("f0");
-        assert!(f0_arpa.contains("EH2 F") && f0_arpa.contains("Z IH1 R OW0"), "f0: {f0_arpa}");
+        assert!(
+            f0_arpa.contains("EH2 F") && f0_arpa.contains("Z IH1 R OW0"),
+            "f0: {f0_arpa}"
+        );
         let g2p_arpa = arpa_of("g2p");
         assert!(
             g2p_arpa.contains("JH IY2") && g2p_arpa.contains("T UW2") && g2p_arpa.contains("P IY1"),
@@ -1154,12 +1194,31 @@ mod tests {
         };
 
         // Anti-false-positive compound splitter: notice/target/manage/damage/parent/reduce
-        assert!(!arpa_of("notice").contains("AY1 S"), "notice split as not+ice!");
-        assert!(!arpa_of("target").contains("G EH2 T"), "target split as tar+get!");
-        assert!(!arpa_of("manage").contains("EY2 JH"), "manage split as man+age!");
-        assert!(!arpa_of("damage").contains("EY2 JH"), "damage split as dam+age!");
-        assert!(arpa_of("parent").starts_with("P EH1 R"), "parent: {}", arpa_of("parent"));
-        assert!(!arpa_of("reduce").starts_with("R EH1 D"), "reduce split as red+uce!");
+        assert!(
+            !arpa_of("notice").contains("AY1 S"),
+            "notice split as not+ice!"
+        );
+        assert!(
+            !arpa_of("target").contains("G EH2 T"),
+            "target split as tar+get!"
+        );
+        assert!(
+            !arpa_of("manage").contains("EY2 JH"),
+            "manage split as man+age!"
+        );
+        assert!(
+            !arpa_of("damage").contains("EY2 JH"),
+            "damage split as dam+age!"
+        );
+        assert!(
+            arpa_of("parent").starts_with("P EH1 R"),
+            "parent: {}",
+            arpa_of("parent")
+        );
+        assert!(
+            !arpa_of("reduce").starts_with("R EH1 D"),
+            "reduce split as red+uce!"
+        );
         // Genuine compounds still work
         assert!(arpa_of("sunlight").contains("S AH1 N L AY"));
 
@@ -1221,14 +1280,38 @@ mod tests {
         assert_eq!(word_in("They house the archive", "house"), "HH AW1 Z");
         assert_eq!(word_in("No good excuse", "excuse"), "IH0 K S K Y UW1 S");
         assert_eq!(word_in("Excuse me please", "excuse"), "IH0 K S K Y UW1 Z");
-        assert_eq!(word_in("The content is great", "content"), "K AA1 N T EH2 N T");
-        assert_eq!(word_in("I am content with it", "content"), "K AX0 N T EH1 N T");
-        assert_eq!(word_in("Two separate rooms", "separate"), "S EH1 P AXR0 AX0 T");
-        assert_eq!(word_in("We separate the parts", "separate"), "S EH1 P AXR0 EY2 T");
-        assert_eq!(word_in("A rough estimate", "estimate"), "EH1 S T AX0 M AX0 T");
-        assert_eq!(word_in("We estimate the cost", "estimate"), "EH1 S T AX0 M EY2 T");
-        assert_eq!(word_in("A college graduate", "graduate"), "G R AE1 JH UW0 AX0 T");
-        assert_eq!(word_in("They graduate from school", "graduate"), "G R AE1 JH UW0 EY2 T");
+        assert_eq!(
+            word_in("The content is great", "content"),
+            "K AA1 N T EH2 N T"
+        );
+        assert_eq!(
+            word_in("I am content with it", "content"),
+            "K AX0 N T EH1 N T"
+        );
+        assert_eq!(
+            word_in("Two separate rooms", "separate"),
+            "S EH1 P AXR0 AX0 T"
+        );
+        assert_eq!(
+            word_in("We separate the parts", "separate"),
+            "S EH1 P AXR0 EY2 T"
+        );
+        assert_eq!(
+            word_in("A rough estimate", "estimate"),
+            "EH1 S T AX0 M AX0 T"
+        );
+        assert_eq!(
+            word_in("We estimate the cost", "estimate"),
+            "EH1 S T AX0 M EY2 T"
+        );
+        assert_eq!(
+            word_in("A college graduate", "graduate"),
+            "G R AE1 JH UW0 AX0 T"
+        );
+        assert_eq!(
+            word_in("They graduate from school", "graduate"),
+            "G R AE1 JH UW0 EY2 T"
+        );
         assert_eq!(word_in("I record music", "record"), "R IH0 K AO1 R D");
 
         // External G2P ordering: weak forms & heteronyms still run when custom G2P is registered
@@ -1251,8 +1334,14 @@ mod tests {
             .map(|t| t.arpabet.clone())
             .collect::<Vec<_>>()
             .join(" ");
-        assert_eq!(the_arpa, "DH AX0", "weak form `the` must still apply with custom G2P");
-        assert_eq!(rec_arpa, "R IH0 K AO1 R D", "verb heteronym `record` must still apply");
+        assert_eq!(
+            the_arpa, "DH AX0",
+            "weak form `the` must still apply with custom G2P"
+        );
+        assert_eq!(
+            rec_arpa, "R IH0 K AO1 R D",
+            "verb heteronym `record` must still apply"
+        );
         assert!(g2p_toks.iter().any(|t| t.word == "klattword"));
         clear_english_g2p();
 
@@ -1265,14 +1354,18 @@ mod tests {
         ] {
             let toks = parse_english_sequence(wh_q);
             assert!(
-                toks.iter().filter(|t| t.is_syllable()).all(|t| t.is_wh_question && !t.in_question_phrase),
+                toks.iter()
+                    .filter(|t| t.is_syllable())
+                    .all(|t| t.is_wh_question && !t.in_question_phrase),
                 "{wh_q}: expected Wh-question classification"
             );
         }
         for yn_q in ["And are you ready?", "Do you know what it is?"] {
             let toks = parse_english_sequence(yn_q);
             assert!(
-                toks.iter().filter(|t| t.is_syllable()).all(|t| t.in_question_phrase && !t.is_wh_question),
+                toks.iter()
+                    .filter(|t| t.is_syllable())
+                    .all(|t| t.in_question_phrase && !t.is_wh_question),
                 "{yn_q}: expected Yes-No question classification"
             );
         }
@@ -1281,7 +1374,15 @@ mod tests {
     #[test]
     fn test_p0_flapping_vt_scale_acoustics_and_span_prosody_context() {
         // 1. Expanded DX flapping: word-internal D, cross-word D, post-R T, N+T+V
-        for phrase in ["ladder", "ready", "good idea", "made it", "party", "forty", "want it"] {
+        for phrase in [
+            "ladder",
+            "ready",
+            "good idea",
+            "made it",
+            "party",
+            "forty",
+            "want it",
+        ] {
             let comp = compile_english_utterance(phrase, None);
             assert_strict_ground_truth(&comp.ground_truth, comp.plan.duration, phrase);
             let tap = comp
@@ -1342,8 +1443,18 @@ mod tests {
 
         let leaf = compile_english_utterance("leaf", None);
         let law = compile_english_utterance("law", None);
-        let l_leaf = leaf.ground_truth.phones.iter().find(|p| p.text == "l").unwrap();
-        let l_law = law.ground_truth.phones.iter().find(|p| p.text == "l").unwrap();
+        let l_leaf = leaf
+            .ground_truth
+            .phones
+            .iter()
+            .find(|p| p.text == "l")
+            .unwrap();
+        let l_law = law
+            .ground_truth
+            .phones
+            .iter()
+            .find(|p| p.text == "l")
+            .unwrap();
         let f2_leaf = interp_knot_field(&leaf.plan.knots, 0.5 * (l_leaf.xmin + l_leaf.xmax), |k| {
             k.f2.unwrap()
         });
@@ -1356,7 +1467,11 @@ mod tests {
         );
 
         let cats = compile_english_utterance("cats", None);
-        assert!(cats.plan.stop_closures.iter().any(|sc| sc.fade_out_ms == Some(2.0)));
+        assert!(cats
+            .plan
+            .stop_closures
+            .iter()
+            .any(|sc| sc.fade_out_ms == Some(2.0)));
         assert!(cats
             .plan
             .consonants
@@ -1429,15 +1544,24 @@ mod tests {
             .iter()
             .filter_map(|k| k.creak)
             .fold(0.0_f64, f64::max);
-        assert!(max_creak_standalone >= 0.08, "Standalone declarative should have L-L% creak");
-        assert_eq!(max_creak_medial, 0.0, "Non-final code-switch span must have 0 creak");
+        assert!(
+            max_creak_standalone >= 0.08,
+            "Standalone declarative should have L-L% creak"
+        );
+        assert_eq!(
+            max_creak_medial, 0.0,
+            "Non-final code-switch span must have 0 creak"
+        );
     }
 
     #[test]
     fn test_p1_compact_cmudict_and_improved_lts() {
         let (core_n, top_n, ext_n) = embedded_lexicon_stats();
         assert_eq!(core_n, 1249);
-        assert!(top_n >= 24_000, "Expected >=24k top CMUdict entries, got {top_n}");
+        assert!(
+            top_n >= 24_000,
+            "Expected >=24k top CMUdict entries, got {top_n}"
+        );
         assert!(
             compact_dict::CMUDICT_TOP25K.byte_size() <= 250 * 1024,
             "Top-25k binary {} exceeds 250 KB budget",
@@ -1446,16 +1570,34 @@ mod tests {
 
         // High-frequency words absent from old 1,249 lexicon are now direct hits
         for w in [
-            "notice", "target", "manage", "damage", "parent", "reduce",
-            "man", "sun", "song", "ring", "king", "python", "calendar", "algorithm",
+            "notice",
+            "target",
+            "manage",
+            "damage",
+            "parent",
+            "reduce",
+            "man",
+            "sun",
+            "song",
+            "ring",
+            "king",
+            "python",
+            "calendar",
+            "algorithm",
         ] {
             assert!(is_known_english_word(w), "Expected {w} in embedded lexicon");
-            assert!(lookup_english_lexicon(w).is_some(), "lookup_english_lexicon({w})");
+            assert!(
+                lookup_english_lexicon(w).is_some(),
+                "lookup_english_lexicon({w})"
+            );
         }
 
         // Improved LTS rules on true OOV words
         let lts_plasticity = fallback_english_word_to_arpabet("zyloplasticity");
-        assert!(lts_plasticity.ends_with("IH0 DX IY0"), "lts -ity: {lts_plasticity}");
+        assert!(
+            lts_plasticity.ends_with("IH0 DX IY0"),
+            "lts -ity: {lts_plasticity}"
+        );
         let lts_logy = fallback_english_word_to_arpabet("zylophonology");
         assert!(lts_logy.ends_with("L AX0 JH IY0"), "lts -logy: {lts_logy}");
         let lts_ee = fallback_english_word_to_arpabet("klattrainee");
@@ -1465,12 +1607,21 @@ mod tests {
 
         #[cfg(feature = "en-cmudict-full")]
         {
-            assert!(ext_n >= 90_000, "Expected >=90k ext CMUdict entries, got {ext_n}");
+            assert!(
+                ext_n >= 90_000,
+                "Expected >=90k ext CMUdict entries, got {ext_n}"
+            );
             // Rare CMUdict words present only in full extended dictionary
             assert!(!compact_dict::CMUDICT_TOP25K.contains("zydeco"));
             assert_eq!(lookup_english_lexicon("zydeco"), Some("Z AY1 D AX0 K OW2"));
-            assert_eq!(lookup_english_lexicon("abalone"), Some("AE2 B AX0 L OW1 N IY0"));
-            assert_eq!(lookup_english_lexicon("quixotic"), Some("K W IH0 K S AA1 T IH0 K"));
+            assert_eq!(
+                lookup_english_lexicon("abalone"),
+                Some("AE2 B AX0 L OW1 N IY0")
+            );
+            assert_eq!(
+                lookup_english_lexicon("quixotic"),
+                Some("K W IH0 K S AA1 T IH0 K")
+            );
 
             // Runtime cmudict-fast loader test
             let loaded = load_cmudict_str("klattcustom K L AE1 T K AH2 S T AH0 M\n")
@@ -1509,7 +1660,9 @@ mod tests {
                 .unwrap_or_else(|| panic!("{word}: missing vowel after ɡ"));
             let g_f2 = interp_knot_field(&comp.plan.knots, g_ph.xmax - 0.003, |k| k.f2.unwrap());
             let g_f3 = interp_knot_field(&comp.plan.knots, g_ph.xmax - 0.003, |k| k.f3.unwrap());
-            let v_f2 = interp_knot_field(&comp.plan.knots, 0.5 * (v_ph.xmin + v_ph.xmax), |k| k.f2.unwrap());
+            let v_f2 = interp_knot_field(&comp.plan.knots, 0.5 * (v_ph.xmin + v_ph.xmax), |k| {
+                k.f2.unwrap()
+            });
             assert!(
                 g_f2 > v_f2 + 80.0,
                 "{word}: front /g/ F2 ({g_f2:.0}) must exceed following vowel F2 ({v_f2:.0}) so F2 falls (velar, not labial /b/!)"
@@ -1540,7 +1693,10 @@ mod tests {
                 .unwrap_or_else(|| panic!("{word}: missing voiced_stop ɡ"));
             let g_f2 = interp_knot_field(&comp.plan.knots, g_ph.xmax - 0.003, |k| k.f2.unwrap());
             let g_f3 = interp_knot_field(&comp.plan.knots, g_ph.xmax - 0.003, |k| k.f3.unwrap());
-            assert!(g_f2 >= 1200.0, "{word}: back/central /g/ F2 too low ({g_f2:.0})");
+            assert!(
+                g_f2 >= 1200.0,
+                "{word}: back/central /g/ F2 too low ({g_f2:.0})"
+            );
             assert!(
                 (g_f3 - g_f2) <= 680.0,
                 "{word}: expected F2-F3 velar pinch <= 680 Hz, got {:.0} Hz",
@@ -1555,7 +1711,10 @@ mod tests {
                 !toks.iter().any(|t| t.onset == vec!["T", "W"]),
                 "{txt}: must NEVER resyllabify point+one into 'poin-TWUN'!"
             );
-            let pt = toks.iter().find(|t| t.word == "point").expect("point token");
+            let pt = toks
+                .iter()
+                .find(|t| t.word == "point")
+                .expect("point token");
             assert_eq!(pt.coda, vec!["N", "T"]);
             let one = toks.iter().find(|t| t.word == "one").expect("one token");
             assert_eq!(one.onset, vec!["W"]);
@@ -1607,9 +1766,20 @@ mod tests {
             .iter()
             .find(|p| p.role == "vowel" && p.text == "ɪ")
             .expect("IH in clearly");
-        let ih_f1 = interp_knot_field(&clearly.plan.knots, ih_ph.xmin + 0.35 * (ih_ph.xmax - ih_ph.xmin), |k| k.f1.unwrap());
-        let ih_f2 = interp_knot_field(&clearly.plan.knots, ih_ph.xmin + 0.35 * (ih_ph.xmax - ih_ph.xmin), |k| k.f2.unwrap());
-        assert!(ih_f2 >= 2100.0 && ih_f1 <= 440.0, "clearly /ɪɹ/ lowered: F1={ih_f1:.0}, F2={ih_f2:.0}");
+        let ih_f1 = interp_knot_field(
+            &clearly.plan.knots,
+            ih_ph.xmin + 0.35 * (ih_ph.xmax - ih_ph.xmin),
+            |k| k.f1.unwrap(),
+        );
+        let ih_f2 = interp_knot_field(
+            &clearly.plan.knots,
+            ih_ph.xmin + 0.35 * (ih_ph.xmax - ih_ph.xmin),
+            |k| k.f2.unwrap(),
+        );
+        assert!(
+            ih_f2 >= 2100.0 && ih_f1 <= 440.0,
+            "clearly /ɪɹ/ lowered: F1={ih_f1:.0}, F2={ih_f2:.0}"
+        );
 
         let notice = compile_english_utterance("Notice", None);
         let n_ph = notice
@@ -1632,8 +1802,12 @@ mod tests {
                 && k.bw1.unwrap_or(999.0) <= 130.0
         }));
         assert!(n_knots.iter().all(|k| k.f1.unwrap_or(999.0) <= 320.0));
-        let w_nas_rel_0 = interp_knot_field(&notice.plan.knots, n_ph.xmax + 0.002, |k| k.w_nas.unwrap_or(0.0));
-        let w_nas_rel_35 = interp_knot_field(&notice.plan.knots, n_ph.xmax + 0.035, |k| k.w_nas.unwrap_or(0.0));
+        let w_nas_rel_0 = interp_knot_field(&notice.plan.knots, n_ph.xmax + 0.002, |k| {
+            k.w_nas.unwrap_or(0.0)
+        });
+        let w_nas_rel_35 = interp_knot_field(&notice.plan.knots, n_ph.xmax + 0.035, |k| {
+            k.w_nas.unwrap_or(0.0)
+        });
         assert!(
             w_nas_rel_0 >= 0.35 && w_nas_rel_35 <= 0.08,
             "Notice post-release velic decay expected smooth 24-30ms taper: +2ms={w_nas_rel_0:.3}, +35ms={w_nas_rel_35:.3}"
@@ -1658,10 +1832,28 @@ mod tests {
         // B.1 Earlier pre-R F3 anticipation (`car` vs `cot`)
         let car = compile_english_utterance("car", None);
         let cot = compile_english_utterance("cot", None);
-        let car_v = car.ground_truth.phones.iter().find(|p| p.role == "vowel").unwrap();
-        let cot_v = cot.ground_truth.phones.iter().find(|p| p.role == "vowel").unwrap();
-        let car_f3_65 = interp_knot_field(&car.plan.knots, car_v.xmin + 0.65 * (car_v.xmax - car_v.xmin), |k| k.f3.unwrap());
-        let cot_f3_65 = interp_knot_field(&cot.plan.knots, cot_v.xmin + 0.65 * (cot_v.xmax - cot_v.xmin), |k| k.f3.unwrap());
+        let car_v = car
+            .ground_truth
+            .phones
+            .iter()
+            .find(|p| p.role == "vowel")
+            .unwrap();
+        let cot_v = cot
+            .ground_truth
+            .phones
+            .iter()
+            .find(|p| p.role == "vowel")
+            .unwrap();
+        let car_f3_65 = interp_knot_field(
+            &car.plan.knots,
+            car_v.xmin + 0.65 * (car_v.xmax - car_v.xmin),
+            |k| k.f3.unwrap(),
+        );
+        let cot_f3_65 = interp_knot_field(
+            &cot.plan.knots,
+            cot_v.xmin + 0.65 * (cot_v.xmax - cot_v.xmin),
+            |k| k.f3.unwrap(),
+        );
         assert!(
             car_f3_65 < cot_f3_65 - 250.0,
             "Expected earlier F3 rhotic dip in 'car' ({car_f3_65:.0}) vs 'cot' ({cot_f3_65:.0})"
@@ -1683,7 +1875,10 @@ mod tests {
             let comp = compile_english_utterance(w, None);
             assert_strict_ground_truth(&comp.ground_truth, comp.plan.duration, w);
             assert!(
-                comp.plan.knots.iter().any(|k| k.breathy_ah.unwrap_or(0.0) >= 0.25),
+                comp.plan
+                    .knots
+                    .iter()
+                    .any(|k| k.breathy_ah.unwrap_or(0.0) >= 0.25),
                 "{w}: expected devoiced/breathy liquid onset after aspirated stop"
             );
         }
@@ -1696,12 +1891,38 @@ mod tests {
         // B.3 AmE pre-nasal /æ/ raising (`man`/`hand` vs `cat`)
         let man = compile_english_utterance("man", None);
         let cat = compile_english_utterance("cat", None);
-        let man_v = man.ground_truth.phones.iter().find(|p| p.role == "vowel").unwrap();
-        let cat_v = cat.ground_truth.phones.iter().find(|p| p.role == "vowel").unwrap();
-        let man_f1 = interp_knot_field(&man.plan.knots, man_v.xmin + 0.30 * (man_v.xmax - man_v.xmin), |k| k.f1.unwrap());
-        let man_f2 = interp_knot_field(&man.plan.knots, man_v.xmin + 0.30 * (man_v.xmax - man_v.xmin), |k| k.f2.unwrap());
-        let cat_f1 = interp_knot_field(&cat.plan.knots, cat_v.xmin + 0.30 * (cat_v.xmax - cat_v.xmin), |k| k.f1.unwrap());
-        let cat_f2 = interp_knot_field(&cat.plan.knots, cat_v.xmin + 0.30 * (cat_v.xmax - cat_v.xmin), |k| k.f2.unwrap());
+        let man_v = man
+            .ground_truth
+            .phones
+            .iter()
+            .find(|p| p.role == "vowel")
+            .unwrap();
+        let cat_v = cat
+            .ground_truth
+            .phones
+            .iter()
+            .find(|p| p.role == "vowel")
+            .unwrap();
+        let man_f1 = interp_knot_field(
+            &man.plan.knots,
+            man_v.xmin + 0.30 * (man_v.xmax - man_v.xmin),
+            |k| k.f1.unwrap(),
+        );
+        let man_f2 = interp_knot_field(
+            &man.plan.knots,
+            man_v.xmin + 0.30 * (man_v.xmax - man_v.xmin),
+            |k| k.f2.unwrap(),
+        );
+        let cat_f1 = interp_knot_field(
+            &cat.plan.knots,
+            cat_v.xmin + 0.30 * (cat_v.xmax - cat_v.xmin),
+            |k| k.f1.unwrap(),
+        );
+        let cat_f2 = interp_knot_field(
+            &cat.plan.knots,
+            cat_v.xmin + 0.30 * (cat_v.xmax - cat_v.xmin),
+            |k| k.f2.unwrap(),
+        );
         assert!(
             man_f1 < cat_f1 - 100.0 && man_f2 > cat_f2 + 120.0,
             "Expected pre-nasal /æ/ raising in 'man' (F1={man_f1:.0}, F2={man_f2:.0}) vs 'cat' (F1={cat_f1:.0}, F2={cat_f2:.0})"
@@ -1738,31 +1959,56 @@ mod tests {
         // B.5 N+N compound stress (`COFFEE shop` vs `hot COFFEE`) & alternative/tag questions
         let mut cs = parse_english_sequence("coffee shop");
         annotate_english_prosody(&mut cs);
-        assert_eq!(cs[0].stress, 1, "COFFEE in 'coffee shop' should have primary stress");
-        assert_eq!(cs.last().unwrap().stress, 2, "shop in 'coffee shop' should be demoted to secondary stress");
-        assert!(cs[0].is_nuclear, "Nuclear accent in 'coffee shop' must fall on COFFEE");
+        assert_eq!(
+            cs[0].stress, 1,
+            "COFFEE in 'coffee shop' should have primary stress"
+        );
+        assert_eq!(
+            cs.last().unwrap().stress,
+            2,
+            "shop in 'coffee shop' should be demoted to secondary stress"
+        );
+        assert!(
+            cs[0].is_nuclear,
+            "Nuclear accent in 'coffee shop' must fall on COFFEE"
+        );
 
         let mut hc = parse_english_sequence("hot coffee");
         annotate_english_prosody(&mut hc);
-        assert_eq!(hc[1].stress, 1, "COFFEE in 'hot coffee' should keep primary stress");
-        assert!(hc[1].is_nuclear, "Nuclear accent in 'hot coffee' must fall on COFFEE");
+        assert_eq!(
+            hc[1].stress, 1,
+            "COFFEE in 'hot coffee' should keep primary stress"
+        );
+        assert!(
+            hc[1].is_nuclear,
+            "Nuclear accent in 'hot coffee' must fall on COFFEE"
+        );
 
         let mut alt = parse_english_sequence("Coffee or tea?");
         annotate_english_prosody(&mut alt);
         let alt_syls: Vec<&ParsedEnglishToken> = alt.iter().filter(|t| t.is_syllable()).collect();
-        assert!(alt_syls[0].is_alt_choice_rise, "Coffee should carry rising alternative pitch");
+        assert!(
+            alt_syls[0].is_alt_choice_rise,
+            "Coffee should carry rising alternative pitch"
+        );
         let cof_start = eval_english_pitch_contour(alt_syls[0], 0.05, None).st;
         let cof_end = eval_english_pitch_contour(alt_syls[0], 0.95, None).st;
-        assert!(cof_end > cof_start + 1.5, "Alternative choice 'Coffee' should rise: {cof_start:.2} -> {cof_end:.2}");
+        assert!(
+            cof_end > cof_start + 1.5,
+            "Alternative choice 'Coffee' should rise: {cof_start:.2} -> {cof_end:.2}"
+        );
         let tea_end = eval_english_pitch_contour(alt_syls.last().unwrap(), 0.92, None).st;
-        assert!(tea_end < -1.5, "Final alternative 'tea' should fall: {tea_end:.2}");
+        assert!(
+            tea_end < -1.5,
+            "Final alternative 'tea' should fall: {tea_end:.2}"
+        );
 
         let tag = parse_english_sequence("It's nice, isn't it?");
-        let tag_tail: Vec<&ParsedEnglishToken> = tag
-            .iter()
-            .rev()
-            .take_while(|t| !t.is_pause())
-            .collect();
-        assert!(tag_tail.iter().all(|t| t.in_question_phrase), "Tag question 'isn't it?' should rise");
+        let tag_tail: Vec<&ParsedEnglishToken> =
+            tag.iter().rev().take_while(|t| !t.is_pause()).collect();
+        assert!(
+            tag_tail.iter().all(|t| t.in_question_phrase),
+            "Tag question 'isn't it?' should rise"
+        );
     }
 }

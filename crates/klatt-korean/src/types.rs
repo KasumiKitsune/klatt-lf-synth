@@ -1,6 +1,8 @@
 //! Core types for `klatt-korean`.
 
-use klatt_types::{GroundTruth, PhoneticsVoice, SpanProsodyContext, SynthesisPlan, VowelFormantShift};
+use klatt_types::{
+    GroundTruth, PhoneticsVoice, SpanProsodyContext, SynthesisPlan, VowelFormantShift,
+};
 use serde::{Deserialize, Serialize};
 
 pub type FormantQuad = [f64; 4];
@@ -129,7 +131,10 @@ impl Choseong {
     }
 
     pub fn is_lenis_stop_or_affricate(self) -> bool {
-        matches!(self, Self::Giyeok | Self::Digeut | Self::Bieup | Self::Jieut)
+        matches!(
+            self,
+            Self::Giyeok | Self::Digeut | Self::Bieup | Self::Jieut
+        )
     }
 
     pub fn is_aspirated(self) -> bool {
@@ -175,7 +180,13 @@ impl Choseong {
             Self::Nieun => "n",
             Self::Digeut => "d",
             Self::SsangDigeut => "tt",
-            Self::Rieul => if intervocalic { "r" } else { "r" },
+            Self::Rieul => {
+                if intervocalic {
+                    "r"
+                } else {
+                    "r"
+                }
+            }
             Self::Mieum => "m",
             Self::Bieup => "b",
             Self::SsangBieup => "pp",
@@ -318,14 +329,7 @@ impl Jungseong {
     pub fn palatalizes_siot(self) -> bool {
         matches!(
             self,
-            Self::I
-                | Self::Ya
-                | Self::Yae
-                | Self::Yeo
-                | Self::Ye
-                | Self::Yo
-                | Self::Yu
-                | Self::Wi
+            Self::I | Self::Ya | Self::Yae | Self::Yeo | Self::Ye | Self::Yo | Self::Yu | Self::Wi
         )
     }
 
@@ -456,9 +460,11 @@ impl Jongseong {
     pub fn neutralize(self) -> Self {
         match self {
             Self::None => Self::None,
-            Self::Giyeok | Self::SsangGiyeok | Self::Kieuk | Self::GiyeokSiot | Self::RieulGiyeok => {
-                Self::Giyeok
-            }
+            Self::Giyeok
+            | Self::SsangGiyeok
+            | Self::Kieuk
+            | Self::GiyeokSiot
+            | Self::RieulGiyeok => Self::Giyeok,
             Self::Nieun | Self::NieunJieut | Self::NieunHieut => Self::Nieun,
             Self::Digeut
             | Self::Siot
@@ -531,7 +537,12 @@ impl Jongseong {
             Self::None => "",
             Self::Giyeok | Self::SsangGiyeok | Self::Kieuk => "k",
             Self::Nieun => "n",
-            Self::Digeut | Self::Siot | Self::SsangSiot | Self::Jieut | Self::Chieut | Self::Tieut => "t",
+            Self::Digeut
+            | Self::Siot
+            | Self::SsangSiot
+            | Self::Jieut
+            | Self::Chieut
+            | Self::Tieut => "t",
             Self::Rieul => "l",
             Self::Mieum => "m",
             Self::Bieup | Self::Pieup => "p",
@@ -543,7 +554,8 @@ impl Jongseong {
 
 /// Compose a modern Hangul syllable character from `(cho, jung, jong)`.
 pub fn compose_hangul(cho: Choseong, jung: Jungseong, jong: Jongseong) -> char {
-    let code = 0xAC00 + (cho.index() as u32) * 588 + (jung.index() as u32) * 28 + (jong.index() as u32);
+    let code =
+        0xAC00 + (cho.index() as u32) * 588 + (jung.index() as u32) * 28 + (jong.index() as u32);
     char::from_u32(code).unwrap_or(' ')
 }
 

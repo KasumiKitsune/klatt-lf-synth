@@ -221,7 +221,9 @@ pub fn normalize_language_code(lang: &str) -> Option<PhoneticsLanguage> {
         }
         "ja" | "ja-jp" | "jp" | "jpn" | "japanese" => Some(PhoneticsLanguage::Ja),
         "en" | "en-us" | "en-gb" | "eng" | "english" => Some(PhoneticsLanguage::En),
-        "ko" | "ko-kr" | "kor" | "korean" | "kr" | "한국어" | "韩语" | "朝鲜语" => Some(PhoneticsLanguage::Ko),
+        "ko" | "ko-kr" | "kor" | "korean" | "kr" | "한국어" | "韩语" | "朝鲜语" => {
+            Some(PhoneticsLanguage::Ko)
+        }
         "ipa" | "xsampa" | "x-sampa" | "phonetic" => Some(PhoneticsLanguage::Ipa),
         _ => None,
     }
@@ -310,15 +312,83 @@ pub(crate) fn contains_strictly_japanese_kanji(s: &str) -> bool {
 pub(crate) fn is_strictly_simplified_zh_char(ch: char) -> bool {
     matches!(
         ch,
-        '这' | '们' | '为' | '说' | '吗' | '个' | '还' | '让' | '给'
-            | '样' | '经' | '过' | '现' | '进' | '种' | '问' | '题' | '请'
-            | '谢' | '欢' | '觉' | '从' | '对' | '时'
-            | '么' | '怎' | '哪' | '谁' | '听' | '读' | '语' | '汉' | '简'
-            | '发' | '关' | '开' | '车' | '电' | '网' | '页' | '码'
-            | '风' | '飞' | '龙' | '马' | '鸟' | '鱼' | '鸡' | '买' | '卖' | '钱'
-            | '铁' | '银' | '钟' | '长' | '门' | '间' | '阳' | '阴' | '陆' | '际'
-            | '难' | '虽' | '离' | '边' | '远' | '运' | '连' | '选'
-            | '适' | '递' | '逻' | '错' | '录' | '键' | '显' | '频' | '颗'
+        '这' | '们'
+            | '为'
+            | '说'
+            | '吗'
+            | '个'
+            | '还'
+            | '让'
+            | '给'
+            | '样'
+            | '经'
+            | '过'
+            | '现'
+            | '进'
+            | '种'
+            | '问'
+            | '题'
+            | '请'
+            | '谢'
+            | '欢'
+            | '觉'
+            | '从'
+            | '对'
+            | '时'
+            | '么'
+            | '怎'
+            | '哪'
+            | '谁'
+            | '听'
+            | '读'
+            | '语'
+            | '汉'
+            | '简'
+            | '发'
+            | '关'
+            | '开'
+            | '车'
+            | '电'
+            | '网'
+            | '页'
+            | '码'
+            | '风'
+            | '飞'
+            | '龙'
+            | '马'
+            | '鸟'
+            | '鱼'
+            | '鸡'
+            | '买'
+            | '卖'
+            | '钱'
+            | '铁'
+            | '银'
+            | '钟'
+            | '长'
+            | '门'
+            | '间'
+            | '阳'
+            | '阴'
+            | '陆'
+            | '际'
+            | '难'
+            | '虽'
+            | '离'
+            | '边'
+            | '远'
+            | '运'
+            | '连'
+            | '选'
+            | '适'
+            | '递'
+            | '逻'
+            | '错'
+            | '录'
+            | '键'
+            | '显'
+            | '频'
+            | '颗'
     )
 }
 
@@ -381,10 +451,7 @@ pub(crate) fn is_inline_english_ipa_char(ch: char) -> bool {
 }
 
 pub(crate) fn is_valid_mandarin_pinyin_base(raw_base: &str) -> bool {
-    let mut ascii = raw_base
-        .to_lowercase()
-        .replace("u:", "v")
-        .replace('ü', "v");
+    let mut ascii = raw_base.to_lowercase().replace("u:", "v").replace('ü', "v");
     if ascii.is_empty() || !ascii.bytes().all(|b| b.is_ascii_lowercase()) {
         return false;
     }
@@ -466,13 +533,26 @@ fn has_unambiguous_xsampa_marker(s: &str) -> bool {
             }
             let c1 = bytes[i + 1];
             let next_after_c1 = if i + 2 < n { Some(bytes[i + 2]) } else { None };
-            let boundary_after_1 = next_after_c1
-                .map_or(true, |b| !b.is_ascii_alphanumeric() && b != b'_');
+            let boundary_after_1 =
+                next_after_c1.is_none_or(|b| !b.is_ascii_alphanumeric() && b != b'_');
             if boundary_after_1
                 && matches!(
                     c1,
-                    b'T' | b'H' | b'M' | b'L' | b'B' | b'R' | b'F' | b'h' | b'w' | b'j' | b'G'
-                        | b'}' | b'=' | b'~' | b'<' | b'0'
+                    b'T' | b'H'
+                        | b'M'
+                        | b'L'
+                        | b'B'
+                        | b'R'
+                        | b'F'
+                        | b'h'
+                        | b'w'
+                        | b'j'
+                        | b'G'
+                        | b'}'
+                        | b'='
+                        | b'~'
+                        | b'<'
+                        | b'0'
                 )
             {
                 return true;
@@ -538,10 +618,11 @@ pub(crate) fn is_inline_phonetic_span_candidate(span: &str) -> bool {
         if inner.is_empty() {
             return false;
         }
-        if inner
-            .chars()
-            .all(|c| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '+' | '-' | '=' | ':' | '.' | ','))
-        {
+        if inner.chars().all(|c| {
+            c.is_ascii_digit()
+                || c.is_whitespace()
+                || matches!(c, '+' | '-' | '=' | ':' | '.' | ',')
+        }) {
             return false;
         }
         if inner
@@ -572,12 +653,12 @@ fn contains_arpabet_token(text: &str) -> bool {
             i += 1;
         }
         let word = &text[start..i];
-        let base = if word.len() >= 3 && matches!(word.as_bytes()[word.len() - 1], b'0' | b'1' | b'2')
-        {
-            &word[..word.len() - 1]
-        } else {
-            word
-        };
+        let base =
+            if word.len() >= 3 && matches!(word.as_bytes()[word.len() - 1], b'0' | b'1' | b'2') {
+                &word[..word.len() - 1]
+            } else {
+                word
+            };
         if ARPABET_VOWELS_AND_DIGRAPHS.contains(&base) {
             return true;
         }
@@ -741,9 +822,7 @@ pub fn detect_language(input: &str, hint: Option<&str>) -> PhoneticsLanguage {
                 }
                 continue;
             }
-            if COMMON_ENGLISH_WORDS.contains(&lower.as_str())
-                || is_known_english_word(&lower)
-            {
+            if COMMON_ENGLISH_WORDS.contains(&lower.as_str()) || is_known_english_word(&lower) {
                 english_lexicon_count += 1;
             }
             if !is_valid_mandarin_pinyin_base(&lower) {
@@ -769,17 +848,35 @@ mod tests {
     #[test]
     fn test_detect_four_languages_and_edge_cases() {
         assert_eq!(detect_language("你好世界", None), PhoneticsLanguage::Zh);
-        assert_eq!(detect_language("ni3 hao3 shi4 jie4", None), PhoneticsLanguage::Zh);
+        assert_eq!(
+            detect_language("ni3 hao3 shi4 jie4", None),
+            PhoneticsLanguage::Zh
+        );
         assert_eq!(detect_language("nǐ hǎo", None), PhoneticsLanguage::Zh);
         assert_eq!(detect_language("さくらが咲く", None), PhoneticsLanguage::Ja);
         assert_eq!(detect_language("こんにちは", None), PhoneticsLanguage::Ja);
-        assert_eq!(detect_language("he is in a red car", None), PhoneticsLanguage::En);
-        assert_eq!(detect_language("The quick brown fox", None), PhoneticsLanguage::En);
+        assert_eq!(
+            detect_language("he is in a red car", None),
+            PhoneticsLanguage::En
+        );
+        assert_eq!(
+            detect_language("The quick brown fox", None),
+            PhoneticsLanguage::En
+        );
         assert_eq!(detect_language("SH IY1 P", None), PhoneticsLanguage::En);
-        assert_eq!(detect_language("/ˈʃiːp / ˈʃɪp/", None), PhoneticsLanguage::En);
-        assert_eq!(detect_language("/kʷɔːŋ˧˥ tʊŋ˥/", None), PhoneticsLanguage::Ipa);
+        assert_eq!(
+            detect_language("/ˈʃiːp / ˈʃɪp/", None),
+            PhoneticsLanguage::En
+        );
+        assert_eq!(
+            detect_language("/kʷɔːŋ˧˥ tʊŋ˥/", None),
+            PhoneticsLanguage::Ipa
+        );
         assert_eq!(detect_language("[sakɯɾa]", None), PhoneticsLanguage::Ipa);
-        assert_eq!(detect_language("zɑ̃˨˨ hɛ˥˥ ɦo˨˩", None), PhoneticsLanguage::Ipa);
+        assert_eq!(
+            detect_language("zɑ̃˨˨ hɛ˥˥ ɦo˨˩", None),
+            PhoneticsLanguage::Ipa
+        );
         assert_eq!(detect_language("p_h a_55", None), PhoneticsLanguage::Ipa);
         assert_eq!(
             detect_language("hello", Some("zh-CN")),

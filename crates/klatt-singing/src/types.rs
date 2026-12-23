@@ -43,7 +43,9 @@ impl SingingLanguage {
             "zh" | "cmn" | "chinese" | "mandarin" => Some(Self::Zh),
             "ja" | "jp" | "jpn" | "japanese" => Some(Self::Ja),
             "en" | "eng" | "english" => Some(Self::En),
-            "ko" | "ko-kr" | "kor" | "korean" | "kr" | "한국어" | "韩语" | "朝鲜语" => Some(Self::Ko),
+            "ko" | "ko-kr" | "kor" | "korean" | "kr" | "한국어" | "韩语" | "朝鲜语" => {
+                Some(Self::Ko)
+            }
             "ipa" | "xsampa" | "x-sampa" | "phonetic" => Some(Self::Ipa),
             _ if s.starts_with("zh-") => Some(Self::Zh),
             _ if s.starts_with("ja-") => Some(Self::Ja),
@@ -85,7 +87,12 @@ pub enum SingingStyle {
     Opera,
     #[serde(alias = "breathyBallad", alias = "breathy-ballad", alias = "breathy")]
     BreathyBallad,
-    #[serde(alias = "rockBelt", alias = "rock-belt", alias = "rock", alias = "belt")]
+    #[serde(
+        alias = "rockBelt",
+        alias = "rock-belt",
+        alias = "rock",
+        alias = "belt"
+    )]
     RockBelt,
     Choir,
 }

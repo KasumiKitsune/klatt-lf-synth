@@ -5,7 +5,9 @@ use crate::types::{KoreanPresetGroup, KoreanPresetItem};
 pub const KOREAN_PRESETS: &[KoreanPresetGroup] = &[
     KoreanPresetGroup {
         group: "单元音 8 个与后元音对立",
-        description: Some("检验韩语 8 个单元音共振峰格局，重点对比 ㅓ[ʌ]/ㅗ[o] 与 ㅡ[ɯ]/ㅜ[u] 的 F1/F2 空间分离"),
+        description: Some(
+            "检验韩语 8 个单元音共振峰格局，重点对比 ㅓ[ʌ]/ㅗ[o] 与 ㅡ[ɯ]/ㅜ[u] 的 F1/F2 空间分离",
+        ),
         items: &[
             KoreanPresetItem {
                 id: "ko-8vowels",
@@ -25,7 +27,9 @@ pub const KOREAN_PRESETS: &[KoreanPresetGroup] = &[
     },
     KoreanPresetGroup {
         group: "松音・送气音・紧音三向对立",
-        description: Some("对比韩语标志性的三向喉音对立：VOT、闭塞时长、声门开商与首尔短语首 F0 起步差异"),
+        description: Some(
+            "对比韩语标志性的三向喉音对立：VOT、闭塞时长、声门开商与首尔短语首 F0 起步差异",
+        ),
         items: &[
             KoreanPresetItem {
                 id: "ko-3way-k",

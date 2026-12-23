@@ -45,3 +45,21 @@ strip = "symbols"
 inherits = "release"
 opt-level = "z"
 panic = "abort"
+
+[workspace.lints.clippy]
+# Allow stylistic/complexity lints common in DSP numerical loops & phonetics tables
+# while keeping correctness, suspicious, and unused/dead-code lints denied in CI.
+assertions_on_constants = "allow"
+chunks_exact_to_as_chunks = "allow"
+collapsible_match = "allow"
+doc_lazy_continuation = "allow"
+duplicated_attributes = "allow"
+if_same_then_else = "allow"
+large_enum_variant = "allow"
+len_without_is_empty = "allow"
+manual_clamp = "allow"
+needless_range_loop = "allow"
+neg_cmp_op_on_partial_ord = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+unnecessary_unwrap = "allow"

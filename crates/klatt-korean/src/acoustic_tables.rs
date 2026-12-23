@@ -62,34 +62,122 @@ pub struct KoreanVowelDecomposition {
 /// Decompose any of the 21 Hangul Jungseong into optional on-glide + monophthong nucleus.
 pub fn decompose_jungseong(jung: Jungseong, is_word_initial: bool) -> KoreanVowelDecomposition {
     match jung {
-        Jungseong::A => KoreanVowelDecomposition { glide: KoreanGlideKind::None, nucleus: KoreanMonophthong::A, ipa: "a" },
-        Jungseong::Eo => KoreanVowelDecomposition { glide: KoreanGlideKind::None, nucleus: KoreanMonophthong::Eo, ipa: "ʌ" },
-        Jungseong::O => KoreanVowelDecomposition { glide: KoreanGlideKind::None, nucleus: KoreanMonophthong::O, ipa: "o" },
-        Jungseong::U => KoreanVowelDecomposition { glide: KoreanGlideKind::None, nucleus: KoreanMonophthong::U, ipa: "u" },
-        Jungseong::Eu => KoreanVowelDecomposition { glide: KoreanGlideKind::None, nucleus: KoreanMonophthong::Eu, ipa: "ɯ" },
-        Jungseong::I => KoreanVowelDecomposition { glide: KoreanGlideKind::None, nucleus: KoreanMonophthong::I, ipa: "i" },
-        Jungseong::Ae => KoreanVowelDecomposition { glide: KoreanGlideKind::None, nucleus: KoreanMonophthong::Ae, ipa: "ɛ" },
-        Jungseong::E => KoreanVowelDecomposition { glide: KoreanGlideKind::None, nucleus: KoreanMonophthong::E, ipa: "e" },
+        Jungseong::A => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::None,
+            nucleus: KoreanMonophthong::A,
+            ipa: "a",
+        },
+        Jungseong::Eo => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::None,
+            nucleus: KoreanMonophthong::Eo,
+            ipa: "ʌ",
+        },
+        Jungseong::O => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::None,
+            nucleus: KoreanMonophthong::O,
+            ipa: "o",
+        },
+        Jungseong::U => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::None,
+            nucleus: KoreanMonophthong::U,
+            ipa: "u",
+        },
+        Jungseong::Eu => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::None,
+            nucleus: KoreanMonophthong::Eu,
+            ipa: "ɯ",
+        },
+        Jungseong::I => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::None,
+            nucleus: KoreanMonophthong::I,
+            ipa: "i",
+        },
+        Jungseong::Ae => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::None,
+            nucleus: KoreanMonophthong::Ae,
+            ipa: "ɛ",
+        },
+        Jungseong::E => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::None,
+            nucleus: KoreanMonophthong::E,
+            ipa: "e",
+        },
         // y-glides
-        Jungseong::Ya => KoreanVowelDecomposition { glide: KoreanGlideKind::Y, nucleus: KoreanMonophthong::A, ipa: "ja" },
-        Jungseong::Yeo => KoreanVowelDecomposition { glide: KoreanGlideKind::Y, nucleus: KoreanMonophthong::Eo, ipa: "jʌ" },
-        Jungseong::Yo => KoreanVowelDecomposition { glide: KoreanGlideKind::Y, nucleus: KoreanMonophthong::O, ipa: "jo" },
-        Jungseong::Yu => KoreanVowelDecomposition { glide: KoreanGlideKind::Y, nucleus: KoreanMonophthong::U, ipa: "ju" },
-        Jungseong::Yae => KoreanVowelDecomposition { glide: KoreanGlideKind::Y, nucleus: KoreanMonophthong::Ae, ipa: "jɛ" },
-        Jungseong::Ye => KoreanVowelDecomposition { glide: KoreanGlideKind::Y, nucleus: KoreanMonophthong::E, ipa: "je" },
+        Jungseong::Ya => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::Y,
+            nucleus: KoreanMonophthong::A,
+            ipa: "ja",
+        },
+        Jungseong::Yeo => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::Y,
+            nucleus: KoreanMonophthong::Eo,
+            ipa: "jʌ",
+        },
+        Jungseong::Yo => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::Y,
+            nucleus: KoreanMonophthong::O,
+            ipa: "jo",
+        },
+        Jungseong::Yu => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::Y,
+            nucleus: KoreanMonophthong::U,
+            ipa: "ju",
+        },
+        Jungseong::Yae => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::Y,
+            nucleus: KoreanMonophthong::Ae,
+            ipa: "jɛ",
+        },
+        Jungseong::Ye => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::Y,
+            nucleus: KoreanMonophthong::E,
+            ipa: "je",
+        },
         // w-glides (modern Seoul: ㅚ -> [we], ㅟ -> [wi])
-        Jungseong::Wa => KoreanVowelDecomposition { glide: KoreanGlideKind::W, nucleus: KoreanMonophthong::A, ipa: "wa" },
-        Jungseong::Wae => KoreanVowelDecomposition { glide: KoreanGlideKind::W, nucleus: KoreanMonophthong::Ae, ipa: "wɛ" },
-        Jungseong::Wo => KoreanVowelDecomposition { glide: KoreanGlideKind::W, nucleus: KoreanMonophthong::Eo, ipa: "wʌ" },
-        Jungseong::We => KoreanVowelDecomposition { glide: KoreanGlideKind::W, nucleus: KoreanMonophthong::E, ipa: "we" },
-        Jungseong::Oe => KoreanVowelDecomposition { glide: KoreanGlideKind::W, nucleus: KoreanMonophthong::E, ipa: "we" },
-        Jungseong::Wi => KoreanVowelDecomposition { glide: KoreanGlideKind::W, nucleus: KoreanMonophthong::I, ipa: "wi" },
+        Jungseong::Wa => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::W,
+            nucleus: KoreanMonophthong::A,
+            ipa: "wa",
+        },
+        Jungseong::Wae => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::W,
+            nucleus: KoreanMonophthong::Ae,
+            ipa: "wɛ",
+        },
+        Jungseong::Wo => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::W,
+            nucleus: KoreanMonophthong::Eo,
+            ipa: "wʌ",
+        },
+        Jungseong::We => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::W,
+            nucleus: KoreanMonophthong::E,
+            ipa: "we",
+        },
+        Jungseong::Oe => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::W,
+            nucleus: KoreanMonophthong::E,
+            ipa: "we",
+        },
+        Jungseong::Wi => KoreanVowelDecomposition {
+            glide: KoreanGlideKind::W,
+            nucleus: KoreanMonophthong::I,
+            ipa: "wi",
+        },
         // ㅢ: [ɰi] word-initially, simplifies to [i] non-initially
         Jungseong::Ui => {
             if is_word_initial {
-                KoreanVowelDecomposition { glide: KoreanGlideKind::Eu, nucleus: KoreanMonophthong::I, ipa: "ɰi" }
+                KoreanVowelDecomposition {
+                    glide: KoreanGlideKind::Eu,
+                    nucleus: KoreanMonophthong::I,
+                    ipa: "ɰi",
+                }
             } else {
-                KoreanVowelDecomposition { glide: KoreanGlideKind::None, nucleus: KoreanMonophthong::I, ipa: "i" }
+                KoreanVowelDecomposition {
+                    glide: KoreanGlideKind::None,
+                    nucleus: KoreanMonophthong::I,
+                    ipa: "i",
+                }
             }
         }
     }
@@ -238,8 +326,16 @@ pub fn korean_onset_spec(
     let bilabial_locus = [235.0, 760.0, 2450.0, 3860.0];
     let palatal_locus = [280.0, 2240.0, 3160.0, 4120.0];
 
-    let velar_bp = if front { [1500.0, 4800.0] } else { [1100.0, 3600.0] };
-    let velar_peaks = if front { [2500.0, 3800.0] } else { [1650.0, 2750.0] };
+    let velar_bp = if front {
+        [1500.0, 4800.0]
+    } else {
+        [1100.0, 3600.0]
+    };
+    let velar_peaks = if front {
+        [2500.0, 3800.0]
+    } else {
+        [1650.0, 2750.0]
+    };
     let alveolar_bp = [1800.0, 6800.0];
     let alveolar_peaks = [3200.0, 4900.0];
     let bilabial_bp = [260.0, 2100.0];
@@ -608,9 +704,21 @@ pub fn korean_onset_spec(
             rd_offset: 0.08,
             f0_onset_st: 2.2,
             voiced_intervocalic: false,
-            locus_female: if pal_siot { palatal_locus } else { alveolar_locus },
-            bp: if pal_siot { [2600.0, 7600.0] } else { [3600.0, 8800.0] },
-            peaks: if pal_siot { [3500.0, 5600.0] } else { [5200.0, 7200.0] },
+            locus_female: if pal_siot {
+                palatal_locus
+            } else {
+                alveolar_locus
+            },
+            bp: if pal_siot {
+                [2600.0, 7600.0]
+            } else {
+                [3600.0, 8800.0]
+            },
+            peaks: if pal_siot {
+                [3500.0, 5600.0]
+            } else {
+                [5200.0, 7200.0]
+            },
             bw: [700.0, 950.0],
             w_nas: 0.0,
             nas_zero_hz: 0.0,
@@ -634,9 +742,21 @@ pub fn korean_onset_spec(
             rd_offset: -0.12,
             f0_onset_st: 3.0,
             voiced_intervocalic: false,
-            locus_female: if pal_siot { palatal_locus } else { alveolar_locus },
-            bp: if pal_siot { [2700.0, 7800.0] } else { [3800.0, 9000.0] },
-            peaks: if pal_siot { [3650.0, 5800.0] } else { [5400.0, 7500.0] },
+            locus_female: if pal_siot {
+                palatal_locus
+            } else {
+                alveolar_locus
+            },
+            bp: if pal_siot {
+                [2700.0, 7800.0]
+            } else {
+                [3800.0, 9000.0]
+            },
+            peaks: if pal_siot {
+                [3650.0, 5800.0]
+            } else {
+                [5400.0, 7500.0]
+            },
             bw: [650.0, 900.0],
             w_nas: 0.0,
             nas_zero_hz: 0.0,

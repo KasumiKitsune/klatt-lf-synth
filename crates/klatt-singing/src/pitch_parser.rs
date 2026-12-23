@@ -247,10 +247,7 @@ fn strip_dsl_line_comment(line: &str) -> &str {
                         || (matches!(nxt.to_ascii_uppercase(), b'A'..=b'G')
                             && (i + 2 == bytes.len()
                                 || (bytes[i + 2] as char).is_whitespace()
-                                || matches!(
-                                    bytes[i + 2],
-                                    b'0'..=b'9' | b'-' | b'/' | b'm' | b'M'
-                                )))
+                                || matches!(bytes[i + 2], b'0'..=b'9' | b'-' | b'/' | b'm' | b'M')))
                 } else {
                     false
                 };
@@ -350,7 +347,7 @@ fn parse_bracket_note_attrs(attr_text: &str) -> ParsedInlineBracketAttrs {
                 }
             }
             "bend" | "pitchbend" | "pitch-bend" if !val.is_empty() => {
-                let clean = val.trim_end_matches(|c| c == 'c' || c == 'C');
+                let clean = val.trim_end_matches(['c', 'C']);
                 if let Ok(n) = clean.parse::<f64>() {
                     if n.is_finite() {
                         out.pitch_bend_cents = Some(clamp(n, -2400.0, 2400.0));
@@ -392,10 +389,10 @@ fn parse_bracket_note_attrs(attr_text: &str) -> ParsedInlineBracketAttrs {
 
 /// Extract optional leading grace-note prefix `(F4)` and/or trailing microtonal cent bend
 /// (`E4-30c`, `E4+25c`) from a raw pitch token.
-fn extract_pitch_ornaments<'a>(
-    raw_pitch: &'a str,
+fn extract_pitch_ornaments(
+    raw_pitch: &str,
     key_base_midi: f64,
-) -> Result<(&'a str, Vec<PitchOrnament>), String> {
+) -> Result<(&str, Vec<PitchOrnament>), String> {
     let mut s = raw_pitch.trim();
     let mut ornaments: Vec<PitchOrnament> = Vec::new();
 
@@ -417,7 +414,7 @@ fn extract_pitch_ornaments<'a>(
 
     if s.len() >= 4 && (s.ends_with('c') || s.ends_with('C')) {
         let without_c = &s[..s.len() - 1];
-        if let Some(sign_idx) = without_c.rfind(|c| c == '+' || c == '-') {
+        if let Some(sign_idx) = without_c.rfind(['+', '-']) {
             if sign_idx > 0 {
                 let head = &without_c[..sign_idx];
                 let num_part = &without_c[sign_idx..];
@@ -576,7 +573,7 @@ fn parse_key_signature_midi(raw: &str) -> Option<f64> {
     let has_prefix_acc = matches!(c0, '#' | '♯' | 'b' | '♭')
         && chars
             .peek()
-            .map_or(false, |&nxt| note_class_semitone(nxt).is_some());
+            .is_some_and(|&nxt| note_class_semitone(nxt).is_some());
     if has_prefix_acc {
         let letter = chars.next()?;
         let oct_rest: String = chars.collect();
@@ -668,7 +665,7 @@ fn tokenize_slash_dsl_line(line: &str) -> Vec<String> {
                         if chars[j] == '/' {
                             let after_ok = chars
                                 .get(j + 1)
-                                .map_or(true, |&nxt| nxt.is_whitespace() || nxt == '|');
+                                .is_none_or(|&nxt| nxt.is_whitespace() || nxt == '|');
                             if after_ok {
                                 close_idx = Some(j);
                                 break;
@@ -866,7 +863,9 @@ impl DslDirectiveState {
                 }
                 Ok(2)
             }
-            _ => Err(format!("Unknown singing DSL directive \"@{directive_raw}\"")),
+            _ => Err(format!(
+                "Unknown singing DSL directive \"@{directive_raw}\""
+            )),
         }
     }
 
@@ -904,8 +903,20 @@ fn looks_like_bar_or_mml_dsl(cleaned_lines: &[String]) -> bool {
     let mut mml_header_hits = 0usize;
 
     let lyric_prefixes = [
-        "歌词:", "歌词：", "歌詞:", "歌詞：", "词:", "词：", "詞:", "詞：", "lyrics:", "lyric:",
-        "L:", "l:", "w:", "W:",
+        "歌词:",
+        "歌词：",
+        "歌詞:",
+        "歌詞：",
+        "词:",
+        "词：",
+        "詞:",
+        "詞：",
+        "lyrics:",
+        "lyric:",
+        "L:",
+        "l:",
+        "w:",
+        "W:",
     ];
 
     for line in cleaned_lines {
@@ -933,12 +944,16 @@ fn looks_like_bar_or_mml_dsl(cleaned_lines: &[String]) -> bool {
                 let low = tok.to_ascii_lowercase();
                 if (low.starts_with('t')
                     && low.len() >= 3
-                    && low[1..].parse::<u32>().map_or(false, |v| (24..=320).contains(&v)))
+                    && low[1..]
+                        .parse::<u32>()
+                        .is_ok_and(|v| (24..=320).contains(&v)))
                     || (low.starts_with('o')
                         && low.len() == 2
                         && low.as_bytes()[1].is_ascii_digit())
                     || (low.starts_with('l')
-                        && low[1..].parse::<u32>().map_or(false, |v| matches!(v, 1 | 2 | 4 | 8 | 16 | 32)))
+                        && low[1..]
+                            .parse::<u32>()
+                            .is_ok_and(|v| matches!(v, 1 | 2 | 4 | 8 | 16 | 32)))
                 {
                     mml_header_hits += 1;
                 }
@@ -964,8 +979,29 @@ fn looks_like_bar_or_mml_dsl(cleaned_lines: &[String]) -> bool {
 fn is_non_erhua_stem_hanzi(ch: char) -> bool {
     matches!(
         ch,
-        '女' | '男' | '孤' | '婴' | '幼' | '胎' | '少' | '健' | '宠' | '小' | '儿' | '童' | '育'
-            | '托' | '妻' | '孙' | '孩' | '徒' | '乞' | '爱' | '亲' | '养' | '干' | '义'
+        '女' | '男'
+            | '孤'
+            | '婴'
+            | '幼'
+            | '胎'
+            | '少'
+            | '健'
+            | '宠'
+            | '小'
+            | '儿'
+            | '童'
+            | '育'
+            | '托'
+            | '妻'
+            | '孙'
+            | '孩'
+            | '徒'
+            | '乞'
+            | '爱'
+            | '亲'
+            | '养'
+            | '干'
+            | '义'
     )
 }
 
@@ -1014,7 +1050,7 @@ fn split_lyric_units(text: &str) -> Vec<String> {
                 && !is_non_erhua_stem_hanzi(ch)
                 && !chars
                     .get(i + 1)
-                    .map_or(false, |&nxt| is_er_word_follower_hanzi(nxt))
+                    .is_some_and(|&nxt| is_er_word_follower_hanzi(nxt))
             {
                 s.push('儿');
                 i += 1;
@@ -1041,8 +1077,21 @@ fn split_lyric_units(text: &str) -> Vec<String> {
             while i < chars.len()
                 && matches!(
                     chars[i],
-                    'ゃ' | 'ゅ' | 'ょ' | 'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ'
-                        | 'ャ' | 'ュ' | 'ョ' | 'ァ' | 'ィ' | 'ゥ' | 'ェ' | 'ォ'
+                    'ゃ' | 'ゅ'
+                        | 'ょ'
+                        | 'ぁ'
+                        | 'ぃ'
+                        | 'ぅ'
+                        | 'ぇ'
+                        | 'ぉ'
+                        | 'ャ'
+                        | 'ュ'
+                        | 'ョ'
+                        | 'ァ'
+                        | 'ィ'
+                        | 'ゥ'
+                        | 'ェ'
+                        | 'ォ'
                 )
             {
                 s.push(chars[i]);
@@ -1095,9 +1144,26 @@ fn split_lyric_line(raw_line: &str) -> Vec<String> {
                         ('\u{3040}'..='\u{30FF}').contains(&c)
                             && !matches!(
                                 c,
-                                'ゃ' | 'ゅ' | 'ょ' | 'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ'
-                                    | 'ャ' | 'ュ' | 'ョ' | 'ァ' | 'ィ' | 'ゥ' | 'ェ' | 'ォ'
-                                    | 'っ' | 'ッ' | 'ん' | 'ン' | 'ー'
+                                'ゃ' | 'ゅ'
+                                    | 'ょ'
+                                    | 'ぁ'
+                                    | 'ぃ'
+                                    | 'ぅ'
+                                    | 'ぇ'
+                                    | 'ぉ'
+                                    | 'ャ'
+                                    | 'ュ'
+                                    | 'ョ'
+                                    | 'ァ'
+                                    | 'ィ'
+                                    | 'ゥ'
+                                    | 'ェ'
+                                    | 'ォ'
+                                    | 'っ'
+                                    | 'ッ'
+                                    | 'ん'
+                                    | 'ン'
+                                    | 'ー'
                             )
                     })
                     .count();
@@ -1333,9 +1399,7 @@ fn split_bare_note_inline_lyric(raw: &str) -> (&str, Option<String>) {
                 // Trailing `=` is always Jianpu 16th-note suffix
                 return (raw, None);
             }
-            let after_is_rhythm_only = after
-                .chars()
-                .all(|c| matches!(c, '_' | '=' | '.' | '~'));
+            let after_is_rhythm_only = after.chars().all(|c| matches!(c, '_' | '=' | '.' | '~'));
             if after_is_rhythm_only {
                 continue;
             }
@@ -1355,10 +1419,7 @@ fn split_bare_note_inline_lyric(raw: &str) -> (&str, Option<String>) {
     (raw, None)
 }
 
-fn try_parse_bare_jianpu_or_sci_note(
-    tok: &str,
-    key_base_midi: f64,
-) -> Option<BarTokenItem> {
+fn try_parse_bare_jianpu_or_sci_note(tok: &str, key_base_midi: f64) -> Option<BarTokenItem> {
     let raw = tok.trim();
     if raw.is_empty() {
         return None;
@@ -1402,7 +1463,7 @@ fn try_parse_bare_jianpu_or_sci_note(
             // `5_..`, `5=..`, `C4..`, `0..`).
             let dot_count = s.bytes().rev().take_while(|&b| b == b'.').count();
             let stripped = &s[..s.len() - dot_count];
-            let base_for_dot = stripped.trim_end_matches(|c| c == '_' || c == '=');
+            let base_for_dot = stripped.trim_end_matches(['_', '=']);
             let treat_as_dot = !base_for_dot.is_empty()
                 && (base_for_dot.ends_with('\'')
                     || base_for_dot.ends_with('’')
@@ -1412,7 +1473,7 @@ fn try_parse_bare_jianpu_or_sci_note(
                     || try_parse_jianpu_pitch(base_for_dot, key_base_midi).is_some()
                     || extract_pitch_ornaments(base_for_dot, key_base_midi)
                         .ok()
-                        .map_or(false, |(p, _)| {
+                        .is_some_and(|(p, _)| {
                             try_parse_scientific_pitch(p).is_some()
                                 || try_parse_jianpu_pitch(p, key_base_midi).is_some()
                         })
@@ -1461,8 +1522,20 @@ fn parse_bar_or_mml_dsl(
     let mut mml_dynamics: Option<f64> = None;
 
     let lyric_prefixes = [
-        "歌词:", "歌词：", "歌詞:", "歌詞：", "词:", "词：", "詞:", "詞：", "lyrics:", "lyric:",
-        "L:", "l:", "w:", "W:",
+        "歌词:",
+        "歌词：",
+        "歌詞:",
+        "歌詞：",
+        "词:",
+        "词：",
+        "詞:",
+        "詞：",
+        "lyrics:",
+        "lyric:",
+        "L:",
+        "l:",
+        "w:",
+        "W:",
     ];
 
     let mut raw_items: Vec<BarTokenItem> = Vec::new();
@@ -1480,9 +1553,9 @@ fn parse_bar_or_mml_dsl(
         if !raw_items.is_empty()
             && !trimmed.contains('|')
             && !trimmed.starts_with('@')
-            && trimmed
-                .chars()
-                .any(|c| ('\u{3040}'..='\u{30FF}').contains(&c) || ('\u{4E00}'..='\u{9FFF}').contains(&c))
+            && trimmed.chars().any(|c| {
+                ('\u{3040}'..='\u{30FF}').contains(&c) || ('\u{4E00}'..='\u{9FFF}').contains(&c)
+            })
             && !trimmed.chars().any(|c| ('1'..='7').contains(&c))
         {
             collected_lyrics.extend(split_lyric_line(trimmed));
@@ -1543,10 +1616,14 @@ fn parse_bar_or_mml_dsl(
 
             if (low.starts_with('t')
                 && low.len() >= 3
-                && low[1..].parse::<u32>().map_or(false, |v| (24..=320).contains(&v)))
+                && low[1..]
+                    .parse::<u32>()
+                    .is_ok_and(|v| (24..=320).contains(&v)))
                 || (low.starts_with('o') && low.len() == 2 && low.as_bytes()[1].is_ascii_digit())
                 || (low.starts_with('l')
-                    && low[1..].parse::<u32>().map_or(false, |v| matches!(v, 1 | 2 | 4 | 8 | 16 | 32)))
+                    && low[1..]
+                        .parse::<u32>()
+                        .is_ok_and(|v| matches!(v, 1 | 2 | 4 | 8 | 16 | 32)))
             {
                 mml_mode = true;
             }
@@ -1705,7 +1782,7 @@ fn parse_bar_or_mml_dsl(
     for item in raw_items {
         match item {
             BarTokenItem::DashSustain { beats } => {
-                let prev_is_rest = notes.last().map_or(false, |n| n.pitch.is_none());
+                let prev_is_rest = notes.last().is_some_and(|n| n.pitch.is_none());
                 if merge_dashes || prev_is_rest {
                     if let Some(last) = notes.last_mut() {
                         last.beats = Some(last.beats.unwrap_or(1.0) + beats);
@@ -1774,9 +1851,7 @@ fn parse_bar_or_mml_dsl(
                     });
                     prev_slurred_to_cur = slurred;
                 } else {
-                    let inline_br = inline_lyric
-                        .as_deref()
-                        .map_or(false, is_breath_lyric);
+                    let inline_br = inline_lyric.as_deref().is_some_and(is_breath_lyric);
                     notes.push(SingingNote {
                         pitch: NotePitchInput::None,
                         beats: Some(beats),
@@ -1862,13 +1937,15 @@ pub fn parse_singing_dsl(
             if slash_idx > 0 && !tok.starts_with('/') {
                 let raw_pitch_part = &tok[..slash_idx];
                 let rest_part = &tok[slash_idx + 1..];
-                let parsed_rest = parse_slash_rest_part(rest_part)
-                    .ok_or_else(|| format!("Invalid note duration token \"{tok}\" in singing DSL"))?;
+                let parsed_rest = parse_slash_rest_part(rest_part).ok_or_else(|| {
+                    format!("Invalid note duration token \"{tok}\" in singing DSL")
+                })?;
                 if !parsed_rest.beats.is_finite() || parsed_rest.beats <= 0.0 {
                     return Err(format!("Invalid beat duration in \"{tok}\""));
                 }
 
-                let mut inline_lyric: Option<String> = parsed_rest.inline_lyric.map(|s| s.to_string());
+                let mut inline_lyric: Option<String> =
+                    parsed_rest.inline_lyric.map(|s| s.to_string());
                 if inline_lyric.is_none() && i + 1 < tokens.len() {
                     let peek = tokens[i + 1];
                     let looks_like_malformed_slash_note =
@@ -2046,12 +2123,27 @@ mod tests {
         assert_eq!(score.bpm, Some(120.0));
         let tm = score.tempo_map.expect("tempo_map should be populated");
         assert_eq!(tm.len(), 4);
-        assert!((tm[0].beat - 4.0).abs() < 1e-9 && tm[0].bpm == 120.0 && tm[0].curve == TempoCurve::Linear);
-        assert!((tm[1].beat - 8.0).abs() < 1e-9 && tm[1].bpm == 80.0 && tm[1].curve == TempoCurve::Step);
-        assert!((tm[2].beat - 8.0).abs() < 1e-9 && tm[2].bpm == 80.0 && tm[2].curve == TempoCurve::Linear);
-        assert!((tm[3].beat - 12.0).abs() < 1e-9 && tm[3].bpm == 140.0 && tm[3].curve == TempoCurve::Step);
+        assert!(
+            (tm[0].beat - 4.0).abs() < 1e-9
+                && tm[0].bpm == 120.0
+                && tm[0].curve == TempoCurve::Linear
+        );
+        assert!(
+            (tm[1].beat - 8.0).abs() < 1e-9 && tm[1].bpm == 80.0 && tm[1].curve == TempoCurve::Step
+        );
+        assert!(
+            (tm[2].beat - 8.0).abs() < 1e-9
+                && tm[2].bpm == 80.0
+                && tm[2].curve == TempoCurve::Linear
+        );
+        assert!(
+            (tm[3].beat - 12.0).abs() < 1e-9
+                && tm[3].bpm == 140.0
+                && tm[3].curve == TempoCurve::Step
+        );
 
-        let mml = parse_singing_dsl("t100 o4 l4 c d t140 e f", None, Some("en")).expect("mml tempo");
+        let mml =
+            parse_singing_dsl("t100 o4 l4 c d t140 e f", None, Some("en")).expect("mml tempo");
         assert_eq!(mml.bpm, Some(100.0));
         let mml_tm = mml.tempo_map.expect("mml tempo_map");
         assert_eq!(mml_tm.len(), 1);
@@ -2068,53 +2160,62 @@ mod tests {
         assert_eq!(score.notes[0].pitch, NotePitchInput::Number(67.0));
         assert_eq!(
             score.notes[0].ornaments.as_deref(),
-            Some(&[PitchOrnament::GraceNote {
-                midi: 65.0,
-                dur_ms: None
-            }][..])
+            Some(
+                &[PitchOrnament::GraceNote {
+                    midi: 65.0,
+                    dur_ms: None
+                }][..]
+            )
         );
 
         // Note 1: BlueNoteBend -30c on E4 (64)
         assert_eq!(score.notes[1].pitch, NotePitchInput::Number(64.0));
         assert_eq!(
             score.notes[1].ornaments.as_deref(),
-            Some(&[PitchOrnament::BlueNoteBend {
-                cents: -30.0,
-                dur_ms: None
-            }][..])
+            Some(
+                &[PitchOrnament::BlueNoteBend {
+                    cents: -30.0,
+                    dur_ms: None
+                }][..]
+            )
         );
 
         // Note 2: Shakuri + bend=-25
         assert_eq!(score.notes[2].pitch_bend_cents, Some(-25.0));
         assert_eq!(
             score.notes[2].ornaments.as_deref(),
-            Some(&[PitchOrnament::Shakuri {
-                depth_cents: None,
-                dur_ms: None
-            }][..])
+            Some(
+                &[PitchOrnament::Shakuri {
+                    depth_cents: None,
+                    dur_ms: None
+                }][..]
+            )
         );
 
         // Note 3: Kobushi + FallOff
         assert_eq!(
             score.notes[3].ornaments.as_deref(),
-            Some(&[
-                PitchOrnament::Kobushi {
-                    depth_cents: None,
-                    dur_ms: None,
-                    cycles: None
-                },
-                PitchOrnament::FallOff {
-                    depth_cents: None,
-                    dur_ms: None
-                }
-            ][..])
+            Some(
+                &[
+                    PitchOrnament::Kobushi {
+                        depth_cents: None,
+                        dur_ms: None,
+                        cycles: None
+                    },
+                    PitchOrnament::FallOff {
+                        depth_cents: None,
+                        dur_ms: None
+                    }
+                ][..]
+            )
         );
     }
 
     #[test]
     fn test_jianpu_16th_key_signatures_and_accidentals() {
         // Jianpu 16th note `5=` and dotted quarter `5.`
-        let bar = parse_singing_dsl("1=C 4/4 92bpm | 5. 3_ 5= 6= |", None, Some("zh")).expect("jianpu");
+        let bar =
+            parse_singing_dsl("1=C 4/4 92bpm | 5. 3_ 5= 6= |", None, Some("zh")).expect("jianpu");
         assert_eq!(bar.notes.len(), 4);
         assert!((bar.notes[0].beats.unwrap() - 1.5).abs() < 1e-9);
         assert!((bar.notes[1].beats.unwrap() - 0.5).abs() < 1e-9);
@@ -2210,12 +2311,9 @@ mod tests {
         assert!((score.notes[1].beats.unwrap() - 0.25).abs() < 1e-9);
 
         // Low-octave `,`, high-octave `'`, eighth `_`, sixteenth `=`, scientific pitch, and rest with double dots
-        let complex = parse_singing_dsl(
-            "1=C 4/4 | 5,.. 1'.. 5_.. 5=.. C4.. 0.. |",
-            None,
-            Some("zh"),
-        )
-        .expect("complex double-dotted bar");
+        let complex =
+            parse_singing_dsl("1=C 4/4 | 5,.. 1'.. 5_.. 5=.. C4.. 0.. |", None, Some("zh"))
+                .expect("complex double-dotted bar");
         assert_eq!(complex.notes.len(), 6);
         assert_eq!(complex.notes[0].pitch, NotePitchInput::Number(55.0)); // G3 (low octave `,`)
         assert!((complex.notes[0].beats.unwrap() - 1.75).abs() < 1e-9);

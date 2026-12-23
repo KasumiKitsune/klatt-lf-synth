@@ -7,7 +7,9 @@ use crate::types::{JapanesePresetGroup, JapanesePresetItem};
 pub const JAPANESE_PRESETS: &[JapanesePresetGroup] = &[
     JapanesePresetGroup {
         group: "五元音与不圆唇 /ɯ/",
-        description: Some("观察日语五元音共振峰格局，重点对比扁唇不圆唇「う [ɯᵝ]」较高的 F2（女声 ~1445 Hz）"),
+        description: Some(
+            "观察日语五元音共振峰格局，重点对比扁唇不圆唇「う [ɯᵝ]」较高的 F2（女声 ~1445 Hz）",
+        ),
         items: &[
             JapanesePresetItem {
                 id: "ja-5vowels",
@@ -68,7 +70,9 @@ pub const JAPANESE_PRESETS: &[JapanesePresetGroup] = &[
     },
     JapanesePresetGroup {
         group: "东京方言高低音调核（Pitch Accent）",
-        description: Some("观察头高型（HL）、尾高型（LH*）与平板型（LH）的基频降阶核及初头低下现象"),
+        description: Some(
+            "观察头高型（HL）、尾高型（LH*）与平板型（LH）的基频降阶核及初头低下现象",
+        ),
         items: &[
             JapanesePresetItem {
                 id: "ja-hashi-3way",
@@ -95,7 +99,9 @@ pub const JAPANESE_PRESETS: &[JapanesePresetGroup] = &[
     },
     JapanesePresetGroup {
         group: "清浊塞音 VOT 与浊声杠对立",
-        description: Some("观察日语音首清塞音弱送气中短 VOT（~30–40 ms）与浊塞音低频浊声杠（Voice Bar）"),
+        description: Some(
+            "观察日语音首清塞音弱送气中短 VOT（~30–40 ms）与浊塞音低频浊声杠（Voice Bar）",
+        ),
         items: &[
             JapanesePresetItem {
                 id: "ja-kaki-gaki",
@@ -122,7 +128,9 @@ pub const JAPANESE_PRESETS: &[JapanesePresetGroup] = &[
     },
     JapanesePresetGroup {
         group: "特色擦音・塞擦音・闪音与拗音",
-        description: Some("对比齿龈/龈腭咝音、双唇擦音 ふ [ɸ]、硬腭擦音 ひ [ç]、24ms 舌尖闪音 [ɾ] 及拗音滑音"),
+        description: Some(
+            "对比齿龈/龈腭咝音、双唇擦音 ふ [ɸ]、硬腭擦音 ひ [ç]、24ms 舌尖闪音 [ɾ] 及拗音滑音",
+        ),
         items: &[
             JapanesePresetItem {
                 id: "ja-sibilants-affricates",
@@ -156,7 +164,9 @@ pub const JAPANESE_PRESETS: &[JapanesePresetGroup] = &[
     },
     JapanesePresetGroup {
         group: "拨音 ん 协同同化与高元音清化",
-        description: Some("观察拨音 ん 四种同部位鼻音同位音 [m/n/ŋ/ɰ̃]，以及清辅音间高元音 i̥/ɯ̥ 自然清化"),
+        description: Some(
+            "观察拨音 ん 四种同部位鼻音同位音 [m/n/ŋ/ɰ̃]，以及清辅音间高元音 i̥/ɯ̥ 自然清化",
+        ),
         items: &[
             JapanesePresetItem {
                 id: "ja-moraic-n-4way",

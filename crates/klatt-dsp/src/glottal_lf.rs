@@ -436,8 +436,8 @@ pub fn design_lowpass_sinc_fir(taps: usize, cutoff_norm: f64) -> Vec<f64> {
             (TWO_PI * cutoff_norm * mf).sin() / (std::f64::consts::PI * mf)
         };
         let x = (TWO_PI * (i as f64)) / ((taps - 1) as f64);
-        let win = 0.35875 - 0.48829 * x.cos() + 0.14128 * (2.0 * x).cos()
-            - 0.01168 * (3.0 * x).cos();
+        let win =
+            0.35875 - 0.48829 * x.cos() + 0.14128 * (2.0 * x).cos() - 0.01168 * (3.0 * x).cos();
         *slot = sinc * win;
         sum += *slot;
     }
@@ -562,8 +562,7 @@ pub fn generate_glottal_source_with_ext(
 
         let mut ret_area = 0.4 * 0.5 * (r_split + r154);
         for k in 154..256 {
-            ret_area +=
-                0.5 * (sanitize_res_entry(rt[k]) + sanitize_res_entry(rt[(k + 1) & 255]));
+            ret_area += 0.5 * (sanitize_res_entry(rt[k]) + sanitize_res_entry(rt[(k + 1) & 255]));
         }
         (open_area / 256.0, ret_area / 256.0)
     } else {
@@ -640,7 +639,8 @@ pub fn generate_glottal_source_with_ext(
 
     let mut rd_drift_rand = create_prng(seed ^ 0x7f4a_7c15);
     let rd_lp_c = biquad_coeffs_lpf(1.6, sr_f, std::f64::consts::FRAC_1_SQRT_2);
-    let rd_analytical_rms = ((std::f64::consts::PI * 1.6) / (std::f64::consts::SQRT_2 * sr_f)).sqrt();
+    let rd_analytical_rms =
+        ((std::f64::consts::PI * 1.6) / (std::f64::consts::SQRT_2 * sr_f)).sqrt();
     let rd_drift_scale = if rd_analytical_rms > 1e-12 {
         0.002 / rd_analytical_rms
     } else {
@@ -805,7 +805,11 @@ pub fn generate_glottal_source_with_ext(
             } else {
                 1.0
             };
-            cycle_pitch_mul *= clamp((1.0 + period_double + organic_jitter) * fry_drop, 0.72, 1.25);
+            cycle_pitch_mul *= clamp(
+                (1.0 + period_double + organic_jitter) * fry_drop,
+                0.72,
+                1.25,
+            );
 
             // Diplophonic alternating pulse damping: secondary pulse is softer and slightly rounder
             let alt_amp_dip = (0.26 + 0.30 * sub) * c_eff;
@@ -874,16 +878,17 @@ pub fn generate_glottal_source_with_ext(
 
                 let av = sanitize_av(av_arr[base_idx]);
 
-                let av_slow_cur = if av <= 1e-6 && av_slow_z1.abs() < 1e-12 && av_slow_z2.abs() < 1e-12 {
-                    av_slow_z1 = 0.0;
-                    av_slow_z2 = 0.0;
-                    0.0
-                } else {
-                    let y_av = av_lp_c.b0 * av + av_slow_z1;
-                    av_slow_z1 = av_lp_c.b1 * av - av_lp_c.a1 * y_av + av_slow_z2;
-                    av_slow_z2 = av_lp_c.b2 * av - av_lp_c.a2 * y_av;
-                    y_av
-                };
+                let av_slow_cur =
+                    if av <= 1e-6 && av_slow_z1.abs() < 1e-12 && av_slow_z2.abs() < 1e-12 {
+                        av_slow_z1 = 0.0;
+                        av_slow_z2 = 0.0;
+                        0.0
+                    } else {
+                        let y_av = av_lp_c.b0 * av + av_slow_z1;
+                        av_slow_z1 = av_lp_c.b1 * av - av_lp_c.a1 * y_av + av_slow_z2;
+                        av_slow_z2 = av_lp_c.b2 * av - av_lp_c.a2 * y_av;
+                        y_av
+                    };
 
                 if !active_voicing && av < 1e-4 {
                     if av <= 1e-6 && rd_drift_z1.abs() < 1e-12 && rd_drift_z2.abs() < 1e-12 {
@@ -935,7 +940,11 @@ pub fn generate_glottal_source_with_ext(
                         } else {
                             1.0
                         };
-                        base_res_mix * f0_presence_scale * av_smooth_gate * onset_bloom * f0_head_gate
+                        base_res_mix
+                            * f0_presence_scale
+                            * av_smooth_gate
+                            * onset_bloom
+                            * f0_head_gate
                     } else {
                         0.0
                     };
@@ -960,8 +969,8 @@ pub fn generate_glottal_source_with_ext(
                         f0_min_sub,
                         f0_max_sub,
                     );
-                    let mut mip_ratio = (LF_MIP_BASE_HARMONICS / LF_MIP_TARGET_RATIO)
-                        * (f0_inst * inv_sr_os);
+                    let mut mip_ratio =
+                        (LF_MIP_BASE_HARMONICS / LF_MIP_TARGET_RATIO) * (f0_inst * inv_sr_os);
                     let mut mip_f = if mip_ratio > 1.0 {
                         mip_ratio.log2().min(LF_MIP_LEVELS as f64)
                     } else {
@@ -1012,9 +1021,11 @@ pub fn generate_glottal_source_with_ext(
                         }
 
                         smooth_rd_f += glottal_smooth_alpha * (cur_rd_f - smooth_rd_f);
-                        smooth_amp_scale += glottal_smooth_alpha * (cur_amp_scale - smooth_amp_scale);
+                        smooth_amp_scale +=
+                            glottal_smooth_alpha * (cur_amp_scale - smooth_amp_scale);
 
-                        let r_idx = (smooth_rd_f as isize).clamp(0, (LF_RD_STEPS - 1) as isize) as usize;
+                        let r_idx =
+                            (smooth_rd_f as isize).clamp(0, (LF_RD_STEPS - 1) as isize) as usize;
                         let r_frac = smooth_rd_f - (r_idx as f64);
                         let ph_clamped = phase.clamp(0.0, 0.999_999_999_999);
                         let ph_scaled = ph_clamped * (LF_PHASE_N as f64);
@@ -1035,16 +1046,22 @@ pub fn generate_glottal_source_with_ext(
                             let m_row_off = r_idx * lf_mip_stride + mk_idx;
 
                             if mip_f < 1.0 {
-                                let w0 = lf_wave[off0] + k_frac * (lf_wave[off0 + 1] - lf_wave[off0]);
-                                let w1 = lf_wave[off1] + k_frac * (lf_wave[off1 + 1] - lf_wave[off1]);
+                                let w0 =
+                                    lf_wave[off0] + k_frac * (lf_wave[off0 + 1] - lf_wave[off0]);
+                                let w1 =
+                                    lf_wave[off1] + k_frac * (lf_wave[off1 + 1] - lf_wave[off1]);
                                 let val_hi = w0 + r_frac * (w1 - w0);
 
                                 let mo0 = m_row_off;
                                 let mo1 = mo0 + lf_mip_stride;
                                 let mw0 = (lf_mip_waves[mo0] as f64)
-                                    + mk_frac * ((lf_mip_waves[mo0 + 1] as f64) - (lf_mip_waves[mo0] as f64));
+                                    + mk_frac
+                                        * ((lf_mip_waves[mo0 + 1] as f64)
+                                            - (lf_mip_waves[mo0] as f64));
                                 let mw1 = (lf_mip_waves[mo1] as f64)
-                                    + mk_frac * ((lf_mip_waves[mo1 + 1] as f64) - (lf_mip_waves[mo1] as f64));
+                                    + mk_frac
+                                        * ((lf_mip_waves[mo1 + 1] as f64)
+                                            - (lf_mip_waves[mo1] as f64));
                                 let val_lo = mw0 + r_frac * (mw1 - mw0);
 
                                 val_hi + mip_f * (val_lo - val_hi)
@@ -1082,7 +1099,8 @@ pub fn generate_glottal_source_with_ext(
 
                         if base_res_gate > 0.0 {
                             if let Some(rt) = res_table {
-                                let te = (lf_te[r_idx] + r_frac * (lf_te[r_idx + 1] - lf_te[r_idx]))
+                                let te = (lf_te[r_idx]
+                                    + r_frac * (lf_te[r_idx + 1] - lf_te[r_idx]))
                                     .clamp(1e-6, 1.0 - 1e-6);
                                 let uw = if phase < te {
                                     0.6 * (phase / te)
@@ -1300,12 +1318,7 @@ mod tests {
         20.0 * re.abs().max(1e-12).log10()
     }
 
-    fn measure_worst_alias_dbc(
-        glottal: &[f64],
-        sr: u32,
-        f0: f64,
-        guard_bins: usize,
-    ) -> (f64, f64) {
+    fn measure_worst_alias_dbc(glottal: &[f64], sr: u32, f0: f64, guard_bins: usize) -> (f64, f64) {
         let n_fft = 16384usize;
         assert!(
             glottal.len() >= n_fft + 2048,
@@ -1319,8 +1332,8 @@ mod tests {
         let denom = (n_fft - 1) as f64;
         for i in 0..n_fft {
             let x = (TWO_PI * (i as f64)) / denom;
-            let win = 0.35875 - 0.48829 * x.cos() + 0.14128 * (2.0 * x).cos()
-                - 0.01168 * (3.0 * x).cos();
+            let win =
+                0.35875 - 0.48829 * x.cos() + 0.14128 * (2.0 * x).cos() - 0.01168 * (3.0 * x).cos();
             re[i] = seg[i] * win;
         }
         fft_radix2_in_place(&mut re, &mut im, false);
@@ -1460,14 +1473,54 @@ mod tests {
 
         let cases = [
             // Baseline DSP Metric 2 worst-case configuration
-            (16000u32, 2u32, 1180.0_f64, 0.35_f64, false, Some(&clean_vp), 18usize),
+            (
+                16000u32,
+                2u32,
+                1180.0_f64,
+                0.35_f64,
+                false,
+                Some(&clean_vp),
+                18usize,
+            ),
             (16000u32, 2u32, 1180.0_f64, 0.35_f64, false, None, 40usize),
             // High soprano singing at minimum sr and oversample
-            (16000u32, 2u32, 1480.0_f64, 0.35_f64, true, Some(&clean_vp), 18usize),
+            (
+                16000u32,
+                2u32,
+                1480.0_f64,
+                0.35_f64,
+                true,
+                Some(&clean_vp),
+                18usize,
+            ),
             // Octave crossfade boundary stress case
-            (16000u32, 2u32, 941.0_f64, 0.35_f64, false, Some(&clean_vp), 18usize),
-            (24000u32, 2u32, 1480.0_f64, 0.35_f64, true, Some(&clean_vp), 18usize),
-            (44100u32, 4u32, 1180.0_f64, 0.35_f64, false, Some(&clean_vp), 18usize),
+            (
+                16000u32,
+                2u32,
+                941.0_f64,
+                0.35_f64,
+                false,
+                Some(&clean_vp),
+                18usize,
+            ),
+            (
+                24000u32,
+                2u32,
+                1480.0_f64,
+                0.35_f64,
+                true,
+                Some(&clean_vp),
+                18usize,
+            ),
+            (
+                44100u32,
+                4u32,
+                1180.0_f64,
+                0.35_f64,
+                false,
+                Some(&clean_vp),
+                18usize,
+            ),
         ];
 
         for (sr, oversample, f0, rd, is_singing, vp, guard_bins) in cases {
@@ -1500,8 +1553,7 @@ mod tests {
                 mean.abs() / rms
             );
 
-            let (worst_dbc, worst_hz) =
-                measure_worst_alias_dbc(&out.glottal, sr, f0, guard_bins);
+            let (worst_dbc, worst_hz) = measure_worst_alias_dbc(&out.glottal, sr, f0, guard_bins);
             assert!(
                 worst_dbc < -60.0,
                 "sr={sr} os={oversample} f0={f0} rd={rd} vp={}: worst alias {worst_dbc:.2} dBc at {worst_hz:.1} Hz (expected < -60 dBc)",
@@ -1570,7 +1622,8 @@ mod tests {
                 let mut idx = start;
                 while idx < end {
                     let frame = &out.glottal[idx..idx + win];
-                    let frame_rms = (frame.iter().map(|v| v * v).sum::<f64>() / (win as f64)).sqrt();
+                    let frame_rms =
+                        (frame.iter().map(|v| v * v).sum::<f64>() / (win as f64)).sqrt();
                     if let Some(pr) = prev_rms {
                         let jump_db = 20.0 * (frame_rms / pr.max(1e-9)).abs().max(1e-9).log10();
                         assert!(
@@ -1634,7 +1687,10 @@ mod tests {
         });
 
         // Cross-correlation between os=2, os=4, os=8 must peak at lag=0 (exact group delay compensation)
-        for (label, other) in [("os2 vs os4", &out_os2.glottal), ("os8 vs os4", &out_os8.glottal)] {
+        for (label, other) in [
+            ("os2 vs os4", &out_os2.glottal),
+            ("os8 vs os4", &out_os8.glottal),
+        ] {
             let mut best_lag = 0isize;
             let mut best_corr = f64::NEG_INFINITY;
             for lag in -12isize..=12 {

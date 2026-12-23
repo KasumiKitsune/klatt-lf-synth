@@ -160,7 +160,11 @@ impl<'de> Deserialize<'de> for MultilingualToken {
                     return Ok(MultilingualToken::Japanese(tk));
                 }
             }
-            if obj.contains_key("choseong") || obj.contains_key("jungseong") || obj.contains_key("jongseong") || obj.contains_key("apIndex") {
+            if obj.contains_key("choseong")
+                || obj.contains_key("jungseong")
+                || obj.contains_key("jongseong")
+                || obj.contains_key("apIndex")
+            {
                 if let Ok(tk) = serde_json::from_value::<ParsedKoreanToken>(val.clone()) {
                     return Ok(MultilingualToken::Korean(tk));
                 }
@@ -177,9 +181,18 @@ impl<'de> Deserialize<'de> for MultilingualToken {
         }
         serde_json::from_value::<ParsedPinyinToken>(val.clone())
             .map(MultilingualToken::Mandarin)
-            .or_else(|_| serde_json::from_value::<ParsedEnglishToken>(val.clone()).map(MultilingualToken::English))
-            .or_else(|_| serde_json::from_value::<ParsedJapaneseToken>(val.clone()).map(MultilingualToken::Japanese))
-            .or_else(|_| serde_json::from_value::<ParsedKoreanToken>(val.clone()).map(MultilingualToken::Korean))
+            .or_else(|_| {
+                serde_json::from_value::<ParsedEnglishToken>(val.clone())
+                    .map(MultilingualToken::English)
+            })
+            .or_else(|_| {
+                serde_json::from_value::<ParsedJapaneseToken>(val.clone())
+                    .map(MultilingualToken::Japanese)
+            })
+            .or_else(|_| {
+                serde_json::from_value::<ParsedKoreanToken>(val.clone())
+                    .map(MultilingualToken::Korean)
+            })
             .or_else(|_| serde_json::from_value::<ParsedIpaToken>(val).map(MultilingualToken::Ipa))
             .map_err(serde::de::Error::custom)
     }
@@ -249,7 +262,7 @@ impl MultilingualCompileOverrides {
             speed: self.speed,
             vot_bias_ms: self.vot_bias_ms,
             nasal_bias: self.nasal_bias,
-            vowel_formant_shift: self.vowel_formant_shift.clone(),
+            vowel_formant_shift: self.vowel_formant_shift,
             noise_floor_db: self.noise_floor_db,
             seed: self.seed,
             prosody_context: self.prosody_context,
@@ -354,7 +367,11 @@ impl From<CompileMandarinResult> for CompileMultilingualResult {
         Self {
             plan: r.plan,
             ground_truth: r.ground_truth,
-            tokens: r.tokens.into_iter().map(MultilingualToken::Mandarin).collect(),
+            tokens: r
+                .tokens
+                .into_iter()
+                .map(MultilingualToken::Mandarin)
+                .collect(),
             meta: CompileMultilingualMeta {
                 lang: PhoneticsLanguage::Zh,
                 voice: r.meta.voice,
@@ -406,7 +423,11 @@ impl From<CompileJapaneseResult> for CompileMultilingualResult {
         Self {
             plan: r.plan,
             ground_truth: r.ground_truth,
-            tokens: r.tokens.into_iter().map(MultilingualToken::Japanese).collect(),
+            tokens: r
+                .tokens
+                .into_iter()
+                .map(MultilingualToken::Japanese)
+                .collect(),
             meta: CompileMultilingualMeta {
                 lang: PhoneticsLanguage::Ja,
                 voice: r.meta.voice,
@@ -430,7 +451,11 @@ impl From<CompileEnglishResult> for CompileMultilingualResult {
         Self {
             plan: r.plan,
             ground_truth: r.ground_truth,
-            tokens: r.tokens.into_iter().map(MultilingualToken::English).collect(),
+            tokens: r
+                .tokens
+                .into_iter()
+                .map(MultilingualToken::English)
+                .collect(),
             meta: CompileMultilingualMeta {
                 lang: PhoneticsLanguage::En,
                 voice: r.meta.voice,

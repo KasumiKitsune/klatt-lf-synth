@@ -1,12 +1,12 @@
 use klatt_core::{
-    compile_multilingual_utterance, decode_wav_mono_f32, detect_language, extract_preset_display_sub,
-    extract_preset_input, extract_voice_print, get_language_presets, get_singing_preset_by_id,
-    get_singing_presets, normalize_language_code, segment_code_switched_utterance, sing,
-    sing_to_wav, speak, speak_to_wav, synthesize, synthesize_ipa, synthesize_ipa_to_wav,
-    synthesize_to_wav, ExtractVoicePrintOptions, IpaInputFormat, PhoneticsLanguage, PhoneticsVoice,
-    SingOptions, SingToWavOptions, SingingScoreInput, SynthesizeIpaOptions,
-    SynthesizeIpaToWavOptions, SynthesizeOptions, SynthesizeToWavOptions, VoicePrintSetting,
-    VoiceSliceInput,
+    compile_multilingual_utterance, decode_wav_mono_f32, detect_language,
+    extract_preset_display_sub, extract_preset_input, extract_voice_print, get_language_presets,
+    get_singing_preset_by_id, get_singing_presets, normalize_language_code,
+    segment_code_switched_utterance, sing, sing_to_wav, speak, speak_to_wav, synthesize,
+    synthesize_ipa, synthesize_ipa_to_wav, synthesize_to_wav, ExtractVoicePrintOptions,
+    IpaInputFormat, PhoneticsLanguage, PhoneticsVoice, SingOptions, SingToWavOptions,
+    SingingScoreInput, SynthesizeIpaOptions, SynthesizeIpaToWavOptions, SynthesizeOptions,
+    SynthesizeToWavOptions, VoicePrintSetting, VoiceSliceInput,
 };
 
 #[test]
@@ -27,7 +27,10 @@ fn test_detect_language_100_percent_accuracy_across_4_frontends() {
         // American English (short ambiguous words that overlap Pinyin stems, prose, ARPAbet, broad IPA)
         ("he is in a red car", PhoneticsLanguage::En),
         ("we can go to me", PhoneticsLanguage::En),
-        ("The quick brown fox jumps over the lazy dog.", PhoneticsLanguage::En),
+        (
+            "The quick brown fox jumps over the lazy dog.",
+            PhoneticsLanguage::En,
+        ),
         ("SH IY1 P", PhoneticsLanguage::En),
         ("/ˈʃiːp / ˈʃɪp/", PhoneticsLanguage::En),
         // Universal Tonal IPA & X-SAMPA (Cantonese, Shanghainese, narrow brackets, X-SAMPA)
@@ -45,10 +48,22 @@ fn test_detect_language_100_percent_accuracy_across_4_frontends() {
         );
     }
 
-    assert_eq!(normalize_language_code("zh-CN"), Some(PhoneticsLanguage::Zh));
-    assert_eq!(normalize_language_code("ja-JP"), Some(PhoneticsLanguage::Ja));
-    assert_eq!(normalize_language_code("en-US"), Some(PhoneticsLanguage::En));
-    assert_eq!(normalize_language_code("x-sampa"), Some(PhoneticsLanguage::Ipa));
+    assert_eq!(
+        normalize_language_code("zh-CN"),
+        Some(PhoneticsLanguage::Zh)
+    );
+    assert_eq!(
+        normalize_language_code("ja-JP"),
+        Some(PhoneticsLanguage::Ja)
+    );
+    assert_eq!(
+        normalize_language_code("en-US"),
+        Some(PhoneticsLanguage::En)
+    );
+    assert_eq!(
+        normalize_language_code("x-sampa"),
+        Some(PhoneticsLanguage::Ipa)
+    );
     assert_eq!(normalize_language_code("unknown"), None);
 }
 
@@ -61,7 +76,8 @@ fn test_code_switched_trilingual_and_inline_ipa_continuity() {
     assert!(langs.contains(&PhoneticsLanguage::En));
     assert!(langs.contains(&PhoneticsLanguage::Ja));
 
-    let res = synthesize(mixed_trilingual, None).expect("mixed trilingual synthesis should succeed");
+    let res =
+        synthesize(mixed_trilingual, None).expect("mixed trilingual synthesis should succeed");
     assert!(!res.pcm.is_empty());
     assert!(res.duration > 1.2);
     assert!(res.pcm.iter().all(|s| s.is_finite()));
@@ -119,8 +135,10 @@ fn test_synthesize_to_wav_and_ipa_to_wav_exports() {
         dither: Some(true),
         ..Default::default()
     };
-    let out = synthesize_to_wav("你好 Klatt", Some(&wav_opts)).expect("synthesize_to_wav should succeed");
-    let out_alias = speak_to_wav("你好 Klatt", Some(&wav_opts)).expect("speak_to_wav should succeed");
+    let out =
+        synthesize_to_wav("你好 Klatt", Some(&wav_opts)).expect("synthesize_to_wav should succeed");
+    let out_alias =
+        speak_to_wav("你好 Klatt", Some(&wav_opts)).expect("speak_to_wav should succeed");
     assert_eq!(out.wav, out_alias.wav);
     assert_eq!(&out.wav[0..4], b"RIFF");
     assert_eq!(&out.wav[8..12], b"WAVE");
@@ -129,7 +147,8 @@ fn test_synthesize_to_wav_and_ipa_to_wav_exports() {
     assert!(out.text_grid.contains("Object class = \"TextGrid\""));
     assert!(!out.tsv.trim().is_empty());
 
-    let (decoded_pcm, sr) = decode_wav_mono_f32(&out.wav).expect("decode_wav_mono_f32 should succeed");
+    let (decoded_pcm, sr) =
+        decode_wav_mono_f32(&out.wav).expect("decode_wav_mono_f32 should succeed");
     assert_eq!(sr, 24000);
     assert_eq!(decoded_pcm.len(), out.pcm.len());
 
@@ -246,7 +265,9 @@ fn test_p0_routing_code_switching_and_preset_display_fixes() {
     assert_eq!(detect_language("飲料", None), PhoneticsLanguage::Zh);
 
     // Bare English words overlapping Pinyin must route to En; tone 0 works as Zh
-    for en_w in ["man", "sun", "run", "song", "long", "ring", "king", "tie", "pie"] {
+    for en_w in [
+        "man", "sun", "run", "song", "long", "ring", "king", "tie", "pie",
+    ] {
         assert_eq!(
             detect_language(en_w, None),
             PhoneticsLanguage::En,
@@ -256,8 +277,12 @@ fn test_p0_routing_code_switching_and_preset_display_fixes() {
     assert_eq!(detect_language("ni3 hao3 ma0", None), PhoneticsLanguage::Zh);
 
     // Utterance-level Japanese dominance vs high-confidence clause-initial ZH peeling
-    assert!(!klatt_core::should_segment_as_mixed_string("東京、大阪へ行きます"));
-    assert!(klatt_core::should_segment_as_mixed_string("今天去東京タワー"));
+    assert!(!klatt_core::should_segment_as_mixed_string(
+        "東京、大阪へ行きます"
+    ));
+    assert!(klatt_core::should_segment_as_mixed_string(
+        "今天去東京タワー"
+    ));
     let zh_ja = segment_code_switched_utterance("今天去東京タワー");
     assert_eq!(zh_ja.len(), 2);
     assert_eq!(zh_ja[0].lang, PhoneticsLanguage::Zh);
@@ -299,7 +324,11 @@ fn test_p0_routing_code_switching_and_preset_display_fixes() {
 
     let tk_hewa = segment_code_switched_utterance("Tokyo へは行く");
     assert_eq!(tk_hewa.len(), 2);
-    assert!(tk_hewa[1].text.starts_with("えわ"), "got {:?}", tk_hewa[1].text);
+    assert!(
+        tk_hewa[1].text.starts_with("えわ"),
+        "got {:?}",
+        tk_hewa[1].text
+    );
 
     // Mandarin preset display subtitle must NOT append trailing tone digit ("bā1" bug)
     let zh_pack = get_language_presets(Some("zh"));
@@ -318,7 +347,10 @@ fn test_p0_routing_code_switching_and_preset_display_fixes() {
         .windows(2)
         .map(|w| (w[1] - w[0]).abs())
         .fold(0.0_f32, f32::max);
-    assert!(max_diff < 0.85, "unexpected discontinuity in CS question: {max_diff}");
+    assert!(
+        max_diff < 0.85,
+        "unexpected discontinuity in CS question: {max_diff}"
+    );
 
     // Cross-script stop onset cushion ("Python 3.12 调用"): silence gap >= 34 ms before ZH stop
     let cs_stop = klatt_core::compile_multilingual_utterance("Python 3.12 调用", None)
@@ -366,7 +398,10 @@ fn test_p1_embedded_japanese_jpreprocess_end_to_end() {
     ] {
         let res = speak(sent, None).unwrap_or_else(|e| panic!("failed to speak {sent:?}: {e}"));
         assert!(!res.pcm.is_empty(), "{sent:?}: empty PCM");
-        assert!(res.pcm.iter().all(|s| s.is_finite()), "{sent:?}: non-finite PCM");
+        assert!(
+            res.pcm.iter().all(|s| s.is_finite()),
+            "{sent:?}: non-finite PCM"
+        );
     }
 }
 

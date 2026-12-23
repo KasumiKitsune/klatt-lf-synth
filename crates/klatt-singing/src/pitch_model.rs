@@ -137,8 +137,10 @@ impl CompiledPitchContour {
         PitchSampleAtTime {
             f0_hz: self.f0_hz_arr[i0] + frac * (self.f0_hz_arr[i1] - self.f0_hz_arr[i0]),
             vib_signal: self.vib_arr[i0] + frac * (self.vib_arr[i1] - self.vib_arr[i0]),
-            dynamics: self.dynamics_arr[i0] + frac * (self.dynamics_arr[i1] - self.dynamics_arr[i0]),
-            rd_delta: self.rd_delta_arr[i0] + frac * (self.rd_delta_arr[i1] - self.rd_delta_arr[i0]),
+            dynamics: self.dynamics_arr[i0]
+                + frac * (self.dynamics_arr[i1] - self.dynamics_arr[i0]),
+            rd_delta: self.rd_delta_arr[i0]
+                + frac * (self.rd_delta_arr[i1] - self.rd_delta_arr[i0]),
         }
     }
 }
@@ -666,8 +668,9 @@ pub fn build_singing_pitch_contour_ext(
             .or(span.head_ornament)
             .unwrap_or(tone_mode == MandarinSingingToneMode::Ornamental);
         let explicit_sigh = nt.sigh.or(span.head_sigh);
-        let protect_core_pillar =
-            tone_mode == MandarinSingingToneMode::Ornamental || want_ornament || prev_was_ornamental;
+        let protect_core_pillar = tone_mode == MandarinSingingToneMode::Ornamental
+            || want_ornament
+            || prev_was_ornamental;
 
         let raw_lead = if nt.portamento {
             0.066
@@ -790,13 +793,19 @@ pub fn build_singing_pitch_contour_ext(
                     .min(span.syllable_span_dur * 0.24)
                     .min(note_dur * 0.28);
                 if !prev_was_rest && delta_cents <= -100.0 {
-                    orn_cents =
-                        -clamp(60.0 + 0.025 * 320.0_f64.min(-delta_cents - 100.0), 60.0, 68.0);
+                    orn_cents = -clamp(
+                        60.0 + 0.025 * 320.0_f64.min(-delta_cents - 100.0),
+                        60.0,
+                        68.0,
+                    );
                 } else if delta_cents.abs() < 50.0 {
                     orn_cents = if prev_was_rest { -58.0 } else { -62.0 };
                 } else if !prev_was_rest && delta_cents >= 200.0 {
-                    orn_cents =
-                        -clamp(32.0 - 0.015 * 400.0_f64.min(delta_cents - 200.0), 26.0, 32.0);
+                    orn_cents = -clamp(
+                        32.0 - 0.015 * 400.0_f64.min(delta_cents - 200.0),
+                        26.0,
+                        32.0,
+                    );
                 } else {
                     orn_cents = -44.0;
                 }
@@ -900,8 +909,11 @@ pub fn build_singing_pitch_contour_ext(
         let short_ceiling_sec = if can_ornament_onset { 0.22 } else { 0.26 };
         if !nt.portamento && note_dur < short_ceiling_sec {
             let d_clamped = clamp(note_dur, 0.075, short_ceiling_sec);
-            let u_short =
-                clamp((short_ceiling_sec - d_clamped) / (short_ceiling_sec - 0.075), 0.0, 1.0);
+            let u_short = clamp(
+                (short_ceiling_sec - d_clamped) / (short_ceiling_sec - 0.075),
+                0.0,
+                1.0,
+            );
             let inv_dur_delta16 = (1.0 / d_clamped - 1.0 / 0.22).max(0.0);
             let eighth_bell =
                 if !can_ornament_onset && d_clamped > 0.12 && d_clamped < short_ceiling_sec {
@@ -1292,13 +1304,10 @@ pub fn build_singing_pitch_contour_ext(
                             rd_delta += cm.onset_rd_delta * (1.0 - cos_window(u_rd));
                         }
                     }
-                    OrnamentOnsetKind::T5 => {
-                        if t >= cm.beat_time - 0.006 && t <= cm.end_time {
-                            let u_in = cos_window((t - (cm.beat_time - 0.006)) / 0.014);
-                            let u_body =
-                                clamp((t - cm.beat_time) / cm.note_dur.max(0.06), 0.0, 1.0);
-                            rd_delta += cm.onset_rd_delta * u_in * (1.0 - 0.35 * u_body);
-                        }
+                    OrnamentOnsetKind::T5 if t >= cm.beat_time - 0.006 && t <= cm.end_time => {
+                        let u_in = cos_window((t - (cm.beat_time - 0.006)) / 0.014);
+                        let u_body = clamp((t - cm.beat_time) / cm.note_dur.max(0.06), 0.0, 1.0);
+                        rd_delta += cm.onset_rd_delta * u_in * (1.0 - 0.35 * u_body);
                     }
                     _ => {}
                 }
@@ -1330,9 +1339,15 @@ pub fn build_singing_pitch_contour_ext(
                 if let Some(ref orn_list) = notes[cm.note_idx].ornaments {
                     for orn in orn_list {
                         match *orn {
-                            PitchOrnament::Shakuri { depth_cents, dur_ms } => {
+                            PitchOrnament::Shakuri {
+                                depth_cents,
+                                dur_ms,
+                            } => {
                                 let depth = clamp(
-                                    depth_cents.filter(|v| v.is_finite()).map(f64::abs).unwrap_or(210.0),
+                                    depth_cents
+                                        .filter(|v| v.is_finite())
+                                        .map(f64::abs)
+                                        .unwrap_or(210.0),
                                     20.0,
                                     600.0,
                                 );
@@ -1352,9 +1367,15 @@ pub fn build_singing_pitch_contour_ext(
                                     }
                                 }
                             }
-                            PitchOrnament::Scoop { depth_cents, dur_ms } => {
+                            PitchOrnament::Scoop {
+                                depth_cents,
+                                dur_ms,
+                            } => {
                                 let depth = clamp(
-                                    depth_cents.filter(|v| v.is_finite()).map(f64::abs).unwrap_or(180.0),
+                                    depth_cents
+                                        .filter(|v| v.is_finite())
+                                        .map(f64::abs)
+                                        .unwrap_or(180.0),
                                     20.0,
                                     600.0,
                                 );
@@ -1379,7 +1400,10 @@ pub fn build_singing_pitch_contour_ext(
                                 cycles,
                             } => {
                                 let depth = clamp(
-                                    depth_cents.filter(|v| v.is_finite()).map(f64::abs).unwrap_or(190.0),
+                                    depth_cents
+                                        .filter(|v| v.is_finite())
+                                        .map(f64::abs)
+                                        .unwrap_or(190.0),
                                     40.0,
                                     500.0,
                                 );
@@ -1398,9 +1422,15 @@ pub fn build_singing_pitch_contour_ext(
                                     rd_delta -= 0.06 * (PI * u).sin();
                                 }
                             }
-                            PitchOrnament::FallOff { depth_cents, dur_ms } => {
+                            PitchOrnament::FallOff {
+                                depth_cents,
+                                dur_ms,
+                            } => {
                                 let depth = clamp(
-                                    depth_cents.filter(|v| v.is_finite()).map(f64::abs).unwrap_or(280.0),
+                                    depth_cents
+                                        .filter(|v| v.is_finite())
+                                        .map(f64::abs)
+                                        .unwrap_or(280.0),
                                     30.0,
                                     1200.0,
                                 );
@@ -1417,9 +1447,15 @@ pub fn build_singing_pitch_contour_ext(
                                     rd_delta += 0.20 * w;
                                 }
                             }
-                            PitchOrnament::Doit { depth_cents, dur_ms } => {
+                            PitchOrnament::Doit {
+                                depth_cents,
+                                dur_ms,
+                            } => {
                                 let depth = clamp(
-                                    depth_cents.filter(|v| v.is_finite()).map(f64::abs).unwrap_or(200.0),
+                                    depth_cents
+                                        .filter(|v| v.is_finite())
+                                        .map(f64::abs)
+                                        .unwrap_or(200.0),
                                     30.0,
                                     1200.0,
                                 );
@@ -1442,7 +1478,7 @@ pub fn build_singing_pitch_contour_ext(
                                     let pre = 0.010;
                                     if t >= cm.beat_time - pre && t <= cm.end_time + 0.006 {
                                         let has_bend_dur =
-                                            dur_ms.map_or(false, |ms| ms.is_finite() && ms > 1.0);
+                                            dur_ms.is_some_and(|ms| ms.is_finite() && ms > 1.0);
                                         if !has_bend_dur {
                                             let w_in = if dt_beat < 0.0 {
                                                 cos_window((dt_beat + pre) / pre)
@@ -1487,8 +1523,7 @@ pub fn build_singing_pitch_contour_ext(
         if let Some(cm) = cur_cmd {
             if cm.note_dur < 0.25 {
                 let u_cur_short = clamp((0.25 - cm.note_dur) / (0.25 - 0.075), 0.0, 1.0);
-                target_drift_scale =
-                    target_drift_scale.min(1.0 - 0.92 * cos_window(u_cur_short));
+                target_drift_scale = target_drift_scale.min(1.0 - 0.92 * cos_window(u_cur_short));
             }
         }
         if let Some(nc) = next_cmd {
@@ -1567,9 +1602,8 @@ pub fn build_singing_pitch_contour_ext(
                         } else {
                             cos_window((t - t_vib_start) / cfg.fade_in_sec.max(0.04))
                         };
-                        let next_continues_melisma = vib_spans
-                            .get(span_idx + 1)
-                            .map_or(false, |nxt| {
+                        let next_continues_melisma =
+                            vib_spans.get(span_idx + 1).is_some_and(|nxt| {
                                 nxt.is_melisma_cont
                                     && nxt.cfg.enabled
                                     && nxt.cfg.depth_cents > 0.5
@@ -1686,8 +1720,14 @@ mod tests {
         );
         let f0_onset = c_shak.sample_at(0.205).f0_hz;
         let f0_mid = c_shak.sample_at(0.60).f0_hz;
-        assert!(f0_onset < 410.0, "Shakuri should start flat below A4 (440 Hz), got {f0_onset}");
-        assert!((f0_mid - 440.0).abs() < 4.0, "Shakuri must lock to A4 at mid, got {f0_mid}");
+        assert!(
+            f0_onset < 410.0,
+            "Shakuri should start flat below A4 (440 Hz), got {f0_onset}"
+        );
+        assert!(
+            (f0_mid - 440.0).abs() < 4.0,
+            "Shakuri must lock to A4 at mid, got {f0_mid}"
+        );
 
         // 2. Kobushi creates measurable pitch excursion mid-onset
         let mut n_kob = base_note(0.2, 1.0, 69.0);
@@ -1732,8 +1772,16 @@ mod tests {
             Some(VoiceGender::Female),
         );
         let s_end = c_fall.sample_at(0.995);
-        assert!(s_end.f0_hz < 385.0, "FallOff should drop pitch at release, got {}", s_end.f0_hz);
-        assert!(s_end.rd_delta > 0.14, "FallOff should raise rd_delta, got {}", s_end.rd_delta);
+        assert!(
+            s_end.f0_hz < 385.0,
+            "FallOff should drop pitch at release, got {}",
+            s_end.f0_hz
+        );
+        assert!(
+            s_end.rd_delta > 0.14,
+            "FallOff should raise rd_delta, got {}",
+            s_end.rd_delta
+        );
 
         // 4. GraceNote pulls onset toward grace pitch before settling on target
         let mut n_grace = base_note(0.2, 1.0, 69.0);
@@ -1783,7 +1831,7 @@ mod tests {
             mix_mode: PitchOverrideMode::Replace,
         };
         let c_rep = build_singing_pitch_contour_ext(
-            &[nt.clone()],
+            std::slice::from_ref(&nt),
             1.1,
             SingingStyle::Pop,
             Some(&VibratoOverride::Enabled(false)),
@@ -1805,7 +1853,7 @@ mod tests {
             mix_mode: PitchOverrideMode::ResidualCents,
         };
         let c_res = build_singing_pitch_contour_ext(
-            &[nt.clone()],
+            std::slice::from_ref(&nt),
             1.1,
             SingingStyle::Pop,
             Some(&VibratoOverride::Enabled(false)),

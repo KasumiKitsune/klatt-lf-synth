@@ -203,6 +203,8 @@ function parseCliArgs(argv) {
       out.distDir = path.resolve(argv[++i]);
     } else if (arg === '--no-pack') {
       out.skipPack = true;
+    } else if (arg === '--features' && argv[i + 1]) {
+      out.cargoExtraArgs.push('--features', argv[++i]);
     } else if (arg === '--offline') {
       out.cargoExtraArgs.push('--offline');
     }

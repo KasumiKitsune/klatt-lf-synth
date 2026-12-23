@@ -74,7 +74,10 @@ mod tests {
         );
 
         for (i, k) in plan.knots.iter().enumerate() {
-            assert!(k.t.is_finite() && k.t >= 0.0, "{label}: invalid knot.t at {i}");
+            assert!(
+                k.t.is_finite() && k.t >= 0.0,
+                "{label}: invalid knot.t at {i}"
+            );
             if i > 0 {
                 assert!(
                     k.t > plan.knots[i - 1].t,
@@ -104,10 +107,7 @@ mod tests {
                 ("bw4", k.bw4),
             ] {
                 if let Some(v) = val_opt {
-                    assert!(
-                        v.is_finite(),
-                        "{label}: NaN/Inf in knot[{i}].{fname} = {v}"
-                    );
+                    assert!(v.is_finite(), "{label}: NaN/Inf in knot[{i}].{fname} = {v}");
                 }
             }
         }
@@ -220,9 +220,7 @@ mod tests {
             .knots
             .iter()
             .filter(|k| {
-                k.t >= syl.xmin + 0.014
-                    && k.t <= syl.xmax - 0.005
-                    && k.av.unwrap_or(0.0) > 0.12
+                k.t >= syl.xmin + 0.014 && k.t <= syl.xmax - 0.005 && k.av.unwrap_or(0.0) > 0.12
             })
             .map(|k| 12.0 * (k.f0.unwrap_or(f0_ref) / f0_ref).log2())
             .collect()
@@ -245,18 +243,58 @@ mod tests {
         );
 
         let poly_cases = [
-            ("银行行长", "yin2 hang2 hang2 zhang3", "yín háng háng zhǎng", 3),
+            (
+                "银行行长",
+                "yin2 hang2 hang2 zhang3",
+                "yín háng háng zhǎng",
+                3,
+            ),
             ("音乐快乐", "yin1 yue4 kuai4 le4", "yīn yuè kuài lè", 2),
-            ("重要重来", "zhong4 yao4 chong2 lai2", "zhòng yào chóng lái", 2),
-            ("长大长短", "zhang3 da4 chang2 duan3", "zhǎng dà cháng duǎn", 3),
-            ("少年多少", "shao4 nian2 duo1 shao3", "shào nián duō shǎo", 2),
+            (
+                "重要重来",
+                "zhong4 yao4 chong2 lai2",
+                "zhòng yào chóng lái",
+                2,
+            ),
+            (
+                "长大长短",
+                "zhang3 da4 chang2 duan3",
+                "zhǎng dà cháng duǎn",
+                3,
+            ),
+            (
+                "少年多少",
+                "shao4 nian2 duo1 shao3",
+                "shào nián duō shǎo",
+                2,
+            ),
             ("苦难难忘", "ku3 nan4 nan2 wang4", "kǔ nàn nán wàng", 2),
             ("归还还是", "gui1 huan2 hai2 shi4", "guī huán hái shì", 2),
-            ("着急看着执着", "zhao2 ji2 kan4 zhe5 zhi2 zhuo2", "zháo jí kàn zhe zhí zhuó", 3),
-            ("了解了不起好了", "liao3 jie3 liao3 bu5 qi3 hao3 le5", "liǎo jiě liǎo bu qǐ hǎo le", 3),
-            ("的确目的我的", "di2 que4 mu4 di4 wo3 de5", "dí què mù dì wǒ de", 3),
+            (
+                "着急看着执着",
+                "zhao2 ji2 kan4 zhe5 zhi2 zhuo2",
+                "zháo jí kàn zhe zhí zhuó",
+                3,
+            ),
+            (
+                "了解了不起好了",
+                "liao3 jie3 liao3 bu5 qi3 hao3 le5",
+                "liǎo jiě liǎo bu qǐ hǎo le",
+                3,
+            ),
+            (
+                "的确目的我的",
+                "di2 que4 mu4 di4 wo3 de5",
+                "dí què mù dì wǒ de",
+                3,
+            ),
             ("大地慢慢地", "da4 di4 man4 man4 de5", "dà dì màn màn de", 2),
-            ("得到总得跑得快", "de2 dao4 zong3 dei3 pao3 de5 kuai4", "dé dào zǒng děi pǎo de kuài", 3),
+            (
+                "得到总得跑得快",
+                "de2 dao4 zong3 dei3 pao3 de5 kuai4",
+                "dé dào zǒng děi pǎo de kuài",
+                3,
+            ),
         ];
 
         for (input, exp_py, exp_marked, min_poly) in poly_cases {
@@ -354,7 +392,9 @@ mod tests {
 
         let ai = resolve_utterance_input("AI很厉害，他去了LA，他说he go", None, None);
         assert_eq!(ai.display_text, "很厉害他去了他说");
-        assert!(!ai.pinyin.contains("ai5") && !ai.pinyin.contains("la5") && !ai.pinyin.contains("he5"));
+        assert!(
+            !ai.pinyin.contains("ai5") && !ai.pinyin.contains("la5") && !ai.pinyin.contains("he5")
+        );
 
         let huar_toks = parse_pinyin_sequence("花儿 玩儿 一点儿 hua1r diǎnr", true);
         let huar_syls: Vec<&ParsedPinyinToken> = huar_toks
@@ -403,7 +443,14 @@ mod tests {
             "yin2 hang2 hang2 zhang3 er4 ling2 er4 liu4 nian2 san1 yue4 shi2 wu3 ri4"
         );
 
-        for phrase in ["嗯，好的", "哼，走吧", "唔，我想想", "欸，你看", "饕餮", "魑魅魍魉"] {
+        for phrase in [
+            "嗯，好的",
+            "哼，走吧",
+            "唔，我想想",
+            "欸，你看",
+            "饕餮",
+            "魑魅魍魉",
+        ] {
             let comp = compile_mandarin_utterance(phrase, None);
             assert!(comp.meta.syllable_count >= 2, "{phrase}");
             assert_plan_and_ground_truth_invariants(&comp, phrase);
@@ -430,13 +477,21 @@ mod tests {
         assert_eq!(surf, vec![2, 4, 4, 1, 4, 1, 4, 5, 4, 2, 4, 4, 5, 4]);
         let yige5 = compile_mandarin_utterance("yi1 ge5", None);
         assert_eq!(
-            yige5.tokens.iter().filter_map(|t| t.surface_tone).collect::<Vec<_>>(),
+            yige5
+                .tokens
+                .iter()
+                .filter_map(|t| t.surface_tone)
+                .collect::<Vec<_>>(),
             vec![2, 5]
         );
 
         let dx_def = compile_mandarin_utterance("东西", None);
         assert_eq!(
-            dx_def.tokens.iter().filter_map(|t| t.surface_tone).collect::<Vec<_>>(),
+            dx_def
+                .tokens
+                .iter()
+                .filter_map(|t| t.surface_tone)
+                .collect::<Vec<_>>(),
             vec![1, 5]
         );
         let strict_ov = MandarinCompileOverrides {
@@ -466,9 +521,15 @@ mod tests {
             - st2.iter().cloned().fold(f64::INFINITY, f64::min);
         let end1 = *st1.last().unwrap();
         let end2 = *st2.last().unwrap();
-        assert!(end1 > -0.4 && end1 < 1.2, "Expected half-fall T4 end in [-0.4, 1.2], got {end1}");
+        assert!(
+            end1 > -0.4 && end1 < 1.2,
+            "Expected half-fall T4 end in [-0.4, 1.2], got {end1}"
+        );
         assert!(end2 < -2.2, "Expected full-fall T4 end < -2.2, got {end2}");
-        assert!(span2 > span1 * 1.45, "Expected span2 ({span2}) > span1 ({span1}) * 1.45");
+        assert!(
+            span2 > span1 * 1.45,
+            "Expected span2 ({span2}) > span1 ({span1}) * 1.45"
+        );
 
         let para = compile_mandarin_utterance(
             "你好世界。今天天气真不错，我们一起去公园散步吧。银行行长说，这个问题其实很容易解决。你准备好了吗？",
@@ -496,7 +557,7 @@ mod tests {
             .filter_map(|k| k.creak)
             .fold(0.0_f64, f64::max);
         assert!(
-            max_creak >= 0.06 && max_creak <= 0.12,
+            (0.06..=0.12).contains(&max_creak),
             "Expected isolated T3 creak in [0.06, 0.12], got {max_creak}"
         );
 
@@ -629,8 +690,11 @@ mod tests {
             }
         }
 
-        let blended =
-            blend_formants([300.0, 2000.0, 3000.0, 4000.0], [700.0, 1200.0, 2600.0, 3600.0], 0.25);
+        let blended = blend_formants(
+            [300.0, 2000.0, 3000.0, 4000.0],
+            [700.0, 1200.0, 2600.0, 3600.0],
+            0.25,
+        );
         assert!((blended[0] - 400.0).abs() < 1e-9);
         assert!((blended[1] - 1800.0).abs() < 1e-9);
 
@@ -694,7 +758,10 @@ mod tests {
             assert_eq!(out1.meta.syllable_count, exp_syls, "{text}");
             assert_eq!(out1.plan.seed, exp_seed, "{text}");
             assert_eq!(out1.plan.knots.len(), out2.plan.knots.len(), "{text}");
-            assert!((out1.plan.duration - out2.plan.duration).abs() < 1e-12, "{text}");
+            assert!(
+                (out1.plan.duration - out2.plan.duration).abs() < 1e-12,
+                "{text}"
+            );
         }
     }
 
@@ -711,11 +778,14 @@ mod tests {
             .filter(|s| !s.text.is_empty())
             .collect();
 
-        for (prev_hz, glide_hz) in [("们", "一"), ("公", "园"), ("个", "问"), ("容", "易")] {
+        for (prev_hz, glide_hz) in [("们", "一"), ("公", "园"), ("个", "问"), ("容", "易")]
+        {
             let idx = active_syls
                 .iter()
                 .enumerate()
-                .position(|(i, s)| i > 0 && active_syls[i - 1].text == prev_hz && s.text == glide_hz)
+                .position(|(i, s)| {
+                    i > 0 && active_syls[i - 1].text == prev_hz && s.text == glide_hz
+                })
                 .expect("liaison pair");
             let prev_syl = active_syls[idx - 1];
             let cur_syl = active_syls[idx];
@@ -726,12 +796,15 @@ mod tests {
                 .iter()
                 .find(|p| p.role == "sonorant_initial" && (p.xmin - cur_syl.xmin).abs() < 1e-4)
                 .expect("glide phone");
-            for k in bench.plan.knots.iter().filter(|k| {
-                k.t >= glide_phone.xmin - 0.004 && k.t <= glide_phone.xmax + 0.008
-            }) {
+            for k in bench
+                .plan
+                .knots
+                .iter()
+                .filter(|k| k.t >= glide_phone.xmin - 0.004 && k.t <= glide_phone.xmax + 0.008)
+            {
                 let av = k.av.unwrap_or(0.0);
                 let rd = k.rd.unwrap_or(1.0);
-                assert!(av >= 0.65 && av <= 0.86);
+                assert!((0.65..=0.86).contains(&av));
                 assert!(rd <= 1.18);
                 assert_eq!(k.creak.unwrap_or(0.0), 0.0);
             }
@@ -755,7 +828,8 @@ mod tests {
             }
         }
 
-        let punct_toks = parse_pinyin_sequence("苹果、香蕉，橘子 / 葡萄；西瓜。你吃吗？好的！去吧", true);
+        let punct_toks =
+            parse_pinyin_sequence("苹果、香蕉，橘子 / 葡萄；西瓜。你吃吗？好的！去吧", true);
         let pauses: Vec<f64> = punct_toks
             .iter()
             .filter(|t| t.kind == PinyinTokenKind::Pause)
@@ -798,8 +872,7 @@ mod tests {
                 .plan
                 .knots
                 .iter()
-                .filter(|k| k.t <= syl2.xmin - 0.025 && k.t >= syl2.xmin - 0.22 && k.av == Some(0.0))
-                .last()
+                .rfind(|k| k.t <= syl2.xmin - 0.025 && k.t >= syl2.xmin - 0.22 && k.av == Some(0.0))
                 .unwrap();
             let first_voi = out
                 .plan
@@ -913,7 +986,10 @@ mod tests {
         }
         let yizi = compile_mandarin_utterance("椅子", None);
         assert_eq!(
-            yizi.tokens.iter().filter_map(|t| t.surface_tone).collect::<Vec<_>>(),
+            yizi.tokens
+                .iter()
+                .filter_map(|t| t.surface_tone)
+                .collect::<Vec<_>>(),
             vec![30, 5]
         );
 
@@ -1002,7 +1078,10 @@ mod tests {
                 && k.av.unwrap_or(1.0) <= 0.35
                 && k.creak.unwrap_or(0.0) >= 0.05
         });
-        assert!(has_glottal_dip, "Expected intervocalic glottal dip at 西安 boundary");
+        assert!(
+            has_glottal_dip,
+            "Expected intervocalic glottal dip at 西安 boundary"
+        );
 
         // 2. in vs ing: ing_tr segment wired + nas_zero_ng high bypass (>2500 Hz) + nas_zero_direct
         let ing_decomp = decompose_final("ing");
@@ -1014,7 +1093,10 @@ mod tests {
                 && k.nas_zero_hz.unwrap_or(0.0) > 2500.0
                 && k.nas_zero_direct == Some(true)
         });
-        assert!(has_high_ng_zero, "Expected velar high bypass nas_zero_ng > 2500 Hz with nas_zero_direct");
+        assert!(
+            has_high_ng_zero,
+            "Expected velar high bypass nas_zero_ng > 2500 Hz with nas_zero_direct"
+        );
 
         // 3. Intervocalic /r/ approximant (自然) vs utterance-initial (然)
         let ziran = compile_mandarin_utterance("自然", None);
@@ -1162,13 +1244,19 @@ mod tests {
                 && k.bw1.unwrap_or(999.0) <= 130.0
                 && k.bw2.unwrap_or(0.0) >= 200.0
         });
-        assert!(m_murmur_ok, "Initial /m/ must have rich sonorant nasal murmur (av>=0.78, bw1<=130)");
+        assert!(
+            m_murmur_ok,
+            "Initial /m/ must have rich sonorant nasal murmur (av>=0.78, bw1<=130)"
+        );
         let m_carry_ok = mn_ut.plan.knots.iter().any(|k| {
             k.t >= m_phone.xmax + 0.008
                 && k.t <= m_phone.xmax + 0.025
                 && k.w_nas.unwrap_or(0.0) >= 0.10
         });
-        assert!(m_carry_ok, "Initial /m/ must retain smooth 26-30 ms velic carry-over into vowel");
+        assert!(
+            m_carry_ok,
+            "Initial /m/ must retain smooth 26-30 ms velic carry-over into vowel"
+        );
 
         // 2. Cross-boundary T3 sandhi barrier + zero mid-sentence half-T3 creak
         let jg = compile_mandarin_utterance("结果我想买水果", None);
@@ -1210,7 +1298,7 @@ mod tests {
             .filter_map(|k| k.creak)
             .fold(0.0_f64, f64::max);
         assert!(
-            last_creak >= 0.05 && last_creak <= 0.12,
+            (0.05..=0.12).contains(&last_creak),
             "Prepausal full-T3 creak should be gentle [0.05, 0.12], got {last_creak}"
         );
 
@@ -1352,7 +1440,11 @@ mod tests {
 
         // Spot-check specific linguistic behaviors on Traditional inputs
         let huar = compile_mandarin_utterance("花兒", None);
-        assert_eq!(huar.tokens.len(), 1, "花兒 must coalesce into one erhua syllable");
+        assert_eq!(
+            huar.tokens.len(),
+            1,
+            "花兒 must coalesce into one erhua syllable"
+        );
         assert_eq!(huar.tokens[0].final_str.as_deref(), Some("uar"));
         assert_eq!(huar.tokens[0].hanzi.as_deref(), Some("花兒"));
         assert_eq!(huar.tokens[0].simplified_hanzi(), "花儿");
@@ -1362,7 +1454,8 @@ mod tests {
         assert_eq!(nver.tokens[1].final_str.as_deref(), Some("er"));
 
         let xys = compile_mandarin_utterance("選雨傘", None);
-        let xys_roles: Vec<Option<&str>> = xys.tokens.iter().map(|t| t.foot_role.as_deref()).collect();
+        let xys_roles: Vec<Option<&str>> =
+            xys.tokens.iter().map(|t| t.foot_role.as_deref()).collect();
         assert_eq!(
             xys_roles,
             vec![Some("foot_mono"), Some("foot_ini"), Some("foot_fin")],
@@ -1370,7 +1463,8 @@ mod tests {
         );
 
         let zlg = compile_mandarin_utterance("展覽館", None);
-        let zlg_roles: Vec<Option<&str>> = zlg.tokens.iter().map(|t| t.foot_role.as_deref()).collect();
+        let zlg_roles: Vec<Option<&str>> =
+            zlg.tokens.iter().map(|t| t.foot_role.as_deref()).collect();
         assert_eq!(
             zlg_roles,
             vec![Some("foot_ini"), Some("foot_fin"), Some("foot_mono")],
@@ -1429,13 +1523,12 @@ mod tests {
         apply_tone_sandhi(&mut toks_nhm, true, true);
         let nhm_simp = compile_mandarin_utterance("你好吗", None);
         assert_eq!(
-            toks_nhm[2].downstep_level,
-            nhm_simp.tokens[2].downstep_level,
+            toks_nhm[2].downstep_level, nhm_simp.tokens[2].downstep_level,
             "Deserialized Traditional 你好嗎 must trigger question prosody via fallback accessor"
         );
         let syntax = classify_mandarin_prosodic_syntax(&toks_nhm);
         assert!(
-            syntax[2].map_or(false, |s| s.is_final_modal_particle),
+            syntax[2].is_some_and(|s| s.is_final_modal_particle),
             "Deserialized Traditional 嗎 must be recognized as final modal particle"
         );
 
@@ -1475,8 +1568,16 @@ mod tests {
         let jg_from_res = compile_mandarin_from_resolution(&jg_res, None);
         assert_plan_and_ground_truth_invariants(&jg_from_res, "结果我想买水果-from-resolution");
 
-        let jg_direct_surf: Vec<i32> = jg_direct.tokens.iter().filter_map(|t| t.surface_tone).collect();
-        let jg_res_surf: Vec<i32> = jg_from_res.tokens.iter().filter_map(|t| t.surface_tone).collect();
+        let jg_direct_surf: Vec<i32> = jg_direct
+            .tokens
+            .iter()
+            .filter_map(|t| t.surface_tone)
+            .collect();
+        let jg_res_surf: Vec<i32> = jg_from_res
+            .tokens
+            .iter()
+            .filter_map(|t| t.surface_tone)
+            .collect();
         assert_eq!(
             jg_res_surf[0..2],
             [2, 30],
@@ -1497,8 +1598,16 @@ mod tests {
         let tbd_from_res = compile_mandarin_from_resolution(&tbd_res, None);
         assert_plan_and_ground_truth_invariants(&tbd_from_res, "听不懂也没关系-from-resolution");
 
-        let tbd_direct_surf: Vec<i32> = tbd_direct.tokens.iter().filter_map(|t| t.surface_tone).collect();
-        let tbd_res_surf: Vec<i32> = tbd_from_res.tokens.iter().filter_map(|t| t.surface_tone).collect();
+        let tbd_direct_surf: Vec<i32> = tbd_direct
+            .tokens
+            .iter()
+            .filter_map(|t| t.surface_tone)
+            .collect();
+        let tbd_res_surf: Vec<i32> = tbd_from_res
+            .tokens
+            .iter()
+            .filter_map(|t| t.surface_tone)
+            .collect();
         assert_eq!(
             tbd_res_surf[2], 30,
             "Pre-resolved 懂 in 听不懂也没关系 must stay half-T3 (30), got {tbd_res_surf:?}"
@@ -1515,7 +1624,8 @@ mod tests {
 
         // 2. Polyphone override on 银行行长 preserves both overridden reading and word_final boundaries
         let direct_yh_tokens = parse_pinyin_sequence("银行行长", true);
-        let direct_yh_word_finals: Vec<bool> = direct_yh_tokens.iter().map(|t| t.word_final).collect();
+        let direct_yh_word_finals: Vec<bool> =
+            direct_yh_tokens.iter().map(|t| t.word_final).collect();
         assert!(
             direct_yh_word_finals.iter().any(|&wf| wf),
             "银行行长 should carry word_final boundary markers"
@@ -1560,20 +1670,21 @@ mod tests {
             "isPolyphone": false,
             "overridden": false
         }"#;
-        let legacy_item: UtteranceResolvedItem =
-            serde_json::from_str(legacy_json).expect("deserialize legacy UtteranceResolvedItem without wordFinal");
+        let legacy_item: UtteranceResolvedItem = serde_json::from_str(legacy_json)
+            .expect("deserialize legacy UtteranceResolvedItem without wordFinal");
         assert!(!legacy_item.word_final);
 
         // Round-trip serialization preserves wordFinal: true
         let mut roundtrip_item = legacy_item;
         roundtrip_item.word_final = true;
-        let serialized = serde_json::to_string(&roundtrip_item).expect("serialize UtteranceResolvedItem");
+        let serialized =
+            serde_json::to_string(&roundtrip_item).expect("serialize UtteranceResolvedItem");
         assert!(
             serialized.contains("\"wordFinal\":true"),
             "Serialized UtteranceResolvedItem must contain camelCase wordFinal: {serialized}"
         );
-        let deserialized: UtteranceResolvedItem =
-            serde_json::from_str(&serialized).expect("deserialize UtteranceResolvedItem with wordFinal");
+        let deserialized: UtteranceResolvedItem = serde_json::from_str(&serialized)
+            .expect("deserialize UtteranceResolvedItem with wordFinal");
         assert!(deserialized.word_final);
     }
 }

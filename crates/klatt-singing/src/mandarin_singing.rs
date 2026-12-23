@@ -139,8 +139,28 @@ struct StemVowelKeys {
 fn is_non_erhua_hanzi_stem(ch: char) -> bool {
     matches!(
         ch,
-        '女' | '男' | '孤' | '婴' | '幼' | '胎' | '少' | '健' | '宠' | '小' | '儿' | '育' | '托'
-            | '妻' | '孙' | '孩' | '徒' | '乞' | '爱' | '亲' | '养' | '干' | '义'
+        '女' | '男'
+            | '孤'
+            | '婴'
+            | '幼'
+            | '胎'
+            | '少'
+            | '健'
+            | '宠'
+            | '小'
+            | '儿'
+            | '育'
+            | '托'
+            | '妻'
+            | '孙'
+            | '孩'
+            | '徒'
+            | '乞'
+            | '爱'
+            | '亲'
+            | '养'
+            | '干'
+            | '义'
     )
 }
 
@@ -230,10 +250,9 @@ fn is_valid_pinyin_annotation_char(c: char) -> bool {
 fn parse_annotated_hanzi_pinyin(s: &str) -> Option<(&str, &str)> {
     let (open_idx, close_ch) = if let Some(idx) = s.find('(') {
         (idx, ')')
-    } else if let Some(idx) = s.find('[') {
-        (idx, ']')
     } else {
-        return None;
+        let idx = s.find('[')?;
+        (idx, ']')
     };
     if open_idx == 0 || !s.ends_with(close_ch) {
         return None;
@@ -324,9 +343,7 @@ pub fn decompose_mandarin_singing_syllable(lyric_or_pinyin: &str) -> MandarinSin
 
     let parsed = parse_pinyin_sequence(&py_input, false);
     let syl = parsed.iter().find(|t| t.kind == PinyinTokenKind::Syllable);
-    let initial = syl
-        .and_then(|t| t.initial.clone())
-        .unwrap_or_default();
+    let initial = syl.and_then(|t| t.initial.clone()).unwrap_or_default();
     let final_str = syl
         .and_then(|t| t.final_str.clone())
         .unwrap_or_else(|| "a".to_string());
@@ -414,8 +431,8 @@ fn apply_singing_lyric_polyphone_extensions(
         let next = if i + 1 < n { Some(chars[i + 1]) } else { None };
         match chars[i] {
             '了' => {
-                let is_liao = next.map_or(false, |nx| "解却结断然无望尘".contains(nx))
-                    || prev.map_or(false, |pv| "明未不终一知".contains(pv))
+                let is_liao = next.is_some_and(|nx| "解却结断然无望尘".contains(nx))
+                    || prev.is_some_and(|pv| "明未不终一知".contains(pv))
                     || (i + 2 < n && chars[i + 1] == '不' && chars[i + 2] == '起');
                 pinyins[i] = if is_liao {
                     "liao3".to_string()
@@ -424,10 +441,10 @@ fn apply_singing_lyric_polyphone_extensions(
                 };
             }
             '着' => {
-                let is_zhao = next.map_or(false, |nx| "急火迷凉忙魔道".contains(nx))
-                    || prev.map_or(false, |pv| "睡点找摸碰燃".contains(pv));
-                let is_zhuo = prev.map_or(false, |pv| "执沉附穿衣身显".contains(pv))
-                    || next.map_or(false, |nx| "装陆落重手眼红袍色实".contains(nx));
+                let is_zhao = next.is_some_and(|nx| "急火迷凉忙魔道".contains(nx))
+                    || prev.is_some_and(|pv| "睡点找摸碰燃".contains(pv));
+                let is_zhuo = prev.is_some_and(|pv| "执沉附穿衣身显".contains(pv))
+                    || next.is_some_and(|nx| "装陆落重手眼红袍色实".contains(nx));
                 if is_zhao {
                     pinyins[i] = "zhao2".to_string();
                 } else if is_zhuo {
@@ -437,15 +454,15 @@ fn apply_singing_lyric_polyphone_extensions(
                 }
             }
             '觉' => {
-                if prev.map_or(false, |pv| "睡午大一懒补".contains(pv)) {
+                if prev.is_some_and(|pv| "睡午大一懒补".contains(pv)) {
                     pinyins[i] = "jiao4".to_string();
                 } else {
                     pinyins[i] = "jue2".to_string();
                 }
             }
             '藏' => {
-                let is_zang = prev.map_or(false, |pv| "西宝地矿油佛".contains(pv))
-                    || next.map_or(false, |nx| "族语经歌民胞".contains(nx));
+                let is_zang = prev.is_some_and(|pv| "西宝地矿油佛".contains(pv))
+                    || next.is_some_and(|nx| "族语经歌民胞".contains(nx));
                 pinyins[i] = if is_zang {
                     "zang4".to_string()
                 } else {
@@ -453,15 +470,15 @@ fn apply_singing_lyric_polyphone_extensions(
                 };
             }
             '露' => {
-                if next.map_or(false, |nx| "面脸馅头脚怯齿".contains(nx)) {
+                if next.is_some_and(|nx| "面脸馅头脚怯齿".contains(nx)) {
                     pinyins[i] = "lou4".to_string();
                 } else {
                     pinyins[i] = "lu4".to_string();
                 }
             }
             '传' => {
-                if prev.map_or(false, |pv| "自列外小正别水".contains(pv))
-                    || next.map_or(false, |nx| "记略".contains(nx))
+                if prev.is_some_and(|pv| "自列外小正别水".contains(pv))
+                    || next.is_some_and(|nx| "记略".contains(nx))
                 {
                     pinyins[i] = "zhuan4".to_string();
                 } else {
@@ -469,8 +486,8 @@ fn apply_singing_lyric_polyphone_extensions(
                 }
             }
             '弹' => {
-                if prev.map_or(false, |pv| "子炸炮导枪核手".contains(pv))
-                    || next.map_or(false, |nx| "药头丸珠壳".contains(nx))
+                if prev.is_some_and(|pv| "子炸炮导枪核手".contains(pv))
+                    || next.is_some_and(|nx| "药头丸珠壳".contains(nx))
                 {
                     pinyins[i] = "dan4".to_string();
                 } else {
@@ -478,8 +495,8 @@ fn apply_singing_lyric_polyphone_extensions(
                 }
             }
             '散' => {
-                if prev.map_or(false, |pv| "松懒闲零披".contains(pv))
-                    || next.map_or(false, |nx| "文漫居装".contains(nx))
+                if prev.is_some_and(|pv| "松懒闲零披".contains(pv))
+                    || next.is_some_and(|nx| "文漫居装".contains(nx))
                 {
                     pinyins[i] = "san3".to_string();
                 } else {
@@ -494,8 +511,8 @@ fn apply_singing_lyric_polyphone_extensions(
                 }
             }
             '应' => {
-                if prev.map_or(false, |pv| "答回呼适反报相照感".contains(pv))
-                    || next.map_or(false, |nx| "对和付用变急酬声".contains(nx))
+                if prev.is_some_and(|pv| "答回呼适反报相照感".contains(pv))
+                    || next.is_some_and(|nx| "对和付用变急酬声".contains(nx))
                 {
                     pinyins[i] = "ying4".to_string();
                 } else {
@@ -503,8 +520,8 @@ fn apply_singing_lyric_polyphone_extensions(
                 }
             }
             '当' => {
-                if prev.map_or(false, |pv| "恰妥上正典每".contains(pv))
-                    || next.map_or(false, |nx| "作铺真成".contains(nx))
+                if prev.is_some_and(|pv| "恰妥上正典每".contains(pv))
+                    || next.is_some_and(|nx| "作铺真成".contains(nx))
                 {
                     pinyins[i] = "dang4".to_string();
                 } else {
@@ -512,8 +529,8 @@ fn apply_singing_lyric_polyphone_extensions(
                 }
             }
             '没' => {
-                if prev.map_or(false, |pv| "淹沉出埋吞隐湮泯".contains(pv))
-                    || next.map_or(false, |nx| "落收".contains(nx))
+                if prev.is_some_and(|pv| "淹沉出埋吞隐湮泯".contains(pv))
+                    || next.is_some_and(|nx| "落收".contains(nx))
                 {
                     pinyins[i] = "mo4".to_string();
                 } else {
@@ -521,15 +538,16 @@ fn apply_singing_lyric_polyphone_extensions(
                 }
             }
             '曾' => {
-                if next.map_or(false, |nx| "祖孙".contains(nx)) {
+                if next.is_some_and(|nx| "祖孙".contains(nx)) {
                     pinyins[i] = "zeng1".to_string();
                 } else {
                     pinyins[i] = "ceng2".to_string();
                 }
             }
             '只' => {
-                let prev_num = prev.map_or(false, |pv| "一两三四五六七八九十几半单孤双每".contains(pv));
-                let next_obj = next.map_or(false, |nx| "鸟手眼船蝶燕鹤鸥猫狗鹿".contains(nx));
+                let prev_num =
+                    prev.is_some_and(|pv| "一两三四五六七八九十几半单孤双每".contains(pv));
+                let next_obj = next.is_some_and(|nx| "鸟手眼船蝶燕鹤鸥猫狗鹿".contains(nx));
                 if prev_num || next_obj {
                     pinyins[i] = "zhi1".to_string();
                 } else {
@@ -537,7 +555,7 @@ fn apply_singing_lyric_polyphone_extensions(
                 }
             }
             '看' => {
-                if next.map_or(false, |nx| "守护管家门押".contains(nx)) {
+                if next.is_some_and(|nx| "守护管家门押".contains(nx)) {
                     pinyins[i] = "kan1".to_string();
                 } else {
                     pinyins[i] = "kan4".to_string();
@@ -545,7 +563,7 @@ fn apply_singing_lyric_polyphone_extensions(
             }
             '落' => {
                 if (prev == Some('三') && next == Some('四'))
-                    || (prev.map_or(false, |pv| "丢遗".contains(pv)) && next == Some('下'))
+                    || (prev.is_some_and(|pv| "丢遗".contains(pv)) && next == Some('下'))
                 {
                     pinyins[i] = "la4".to_string();
                 } else {
@@ -571,12 +589,12 @@ fn compute_singing_surface_tones(chars: &[char], pinyins: &[String]) -> Vec<i32>
         if chars[i] == '不' && tones[i] == 4 && next_tone == 4 {
             tones[i] = 2;
         } else if chars[i] == '一' && tones[i] == 1 {
-            let prev_is_ordinal = i > 0
-                && "第初十百千万零一二三四五六七八九".contains(chars[i - 1]);
+            let prev_is_ordinal =
+                i > 0 && "第初十百千万零一二三四五六七八九".contains(chars[i - 1]);
             if !prev_is_ordinal {
                 if next_tone == 4 {
                     tones[i] = 2;
-                } else if matches!(next_tone, 1 | 2 | 3) {
+                } else if matches!(next_tone, 1..=3) {
                     tones[i] = 4;
                 }
             }
@@ -742,7 +760,12 @@ where
         let lower = raw.to_ascii_lowercase();
 
         if is_rest_token(&lower) {
-            flush_clause(&mut clause_slots, &mut results, &note_erhua_flags, &note_display_texts);
+            flush_clause(
+                &mut clause_slots,
+                &mut results,
+                &note_erhua_flags,
+                &note_display_texts,
+            );
             let is_br = is_breath_token(&lower);
             results[i] = Some(ResolvedMandarinSingingNote {
                 index: i,
@@ -853,7 +876,12 @@ where
         }
 
         // Pure Pinyin or Latin note token
-        flush_clause(&mut clause_slots, &mut results, &note_erhua_flags, &note_display_texts);
+        flush_clause(
+            &mut clause_slots,
+            &mut results,
+            &note_erhua_flags,
+            &note_display_texts,
+        );
         let decomp = decompose_mandarin_singing_syllable(if raw.is_empty() { "a1" } else { raw });
         let disp = if !decomp.marked.is_empty() {
             decomp.marked.clone()
@@ -888,7 +916,12 @@ where
         });
     }
 
-    flush_clause(&mut clause_slots, &mut results, &note_erhua_flags, &note_display_texts);
+    flush_clause(
+        &mut clause_slots,
+        &mut results,
+        &note_erhua_flags,
+        &note_display_texts,
+    );
 
     let fallback = decompose_mandarin_singing_syllable("a1");
     results

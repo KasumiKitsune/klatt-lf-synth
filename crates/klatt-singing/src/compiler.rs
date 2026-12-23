@@ -4,6 +4,7 @@
 
 use std::f64::consts::PI;
 
+use klatt_dsp::extract_voice_print;
 use klatt_english::{
     english_consonant_spec, english_vowel_def, english_vowel_formant_for_gender,
     EnglishConsonantKind,
@@ -19,7 +20,6 @@ use klatt_mandarin::{
     blend_formants, consonant_spec_female, get_vowel_phone_ipa_for_syllable, select_initial_code,
     vowel_formant_by_gender, ConsonantMannerType,
 };
-use klatt_dsp::extract_voice_print;
 use klatt_types::{
     resolve_voice_profile, ConsonantDescriptor, GroundTruthEvent, GroundTruthPhone, PhoneticsVoice,
     SingingGroundTruth, SingingNoteGroundTruth, StopClosureInterval, SynthesisKnot, SynthesisPlan,
@@ -31,24 +31,24 @@ use crate::acoustics::{
     compute_singing_glottal_params, tune_singing_formants, SingingExpressionParams,
     SingingExpressionState, SingingFormantQuad, SingingRegister, TuneSingingFormantsOptions,
 };
+use crate::automation::{
+    compute_humanize_deltas_with_tempo, eval_automation_lane, TempoMapResolver,
+};
 use crate::english_lyrics::{
     apply_english_cross_beat_liaison, build_english_onset_cluster_plan, detect_singing_language,
     english_singing_extra_vowel, get_english_consonant_locus, is_english_closed_consonant_spec,
     is_melisma_lyric_token, resolve_english_note_lyrics, EnglishNoteKind,
     EnglishSingingConsonantItem, EnglishSingingSyllableSpec,
 };
-use crate::korean_lyrics::{resolve_korean_note_lyrics, KoreanNoteKind};
 use crate::ipa_lyrics::{
-    build_ipa_onset_cluster_plan, is_cross_language_ipa_note_lyric,
-    parse_single_ipa_singing_lyric, resolve_inline_ipa_with_continuations, resolve_ipa_note_lyrics,
-    IpaNoteKind, IpaSingingConsonantItem, IpaSingingSyllableSpec, ResolvedIpaSingingNoteItem,
-};
-use crate::automation::{
-    compute_humanize_deltas_with_tempo, eval_automation_lane, TempoMapResolver,
+    build_ipa_onset_cluster_plan, is_cross_language_ipa_note_lyric, parse_single_ipa_singing_lyric,
+    resolve_inline_ipa_with_continuations, resolve_ipa_note_lyrics, IpaNoteKind,
+    IpaSingingConsonantItem, IpaSingingSyllableSpec, ResolvedIpaSingingNoteItem,
 };
 use crate::japanese_lyrics::{
     resolve_japanese_singing_phrase, resolve_score_note_languages, JapaneseSingingNoteKind,
 };
+use crate::korean_lyrics::{resolve_korean_note_lyrics, KoreanNoteKind};
 use crate::mandarin_singing::{compute_erhua_singing_split, resolve_mandarin_singing_lyrics};
 use crate::pitch_model::{
     build_singing_pitch_contour_ext, CompiledPitchContour, OnsetPitchCategory, PitchContourExtras,
@@ -157,7 +157,12 @@ struct SubSyllableSpec {
 }
 
 impl SubSyllableSpec {
-    fn empty(lang: SingingLanguage, kind: SubNoteKind, display: impl Into<String>, phon: impl Into<String>) -> Self {
+    fn empty(
+        lang: SingingLanguage,
+        kind: SubNoteKind,
+        display: impl Into<String>,
+        phon: impl Into<String>,
+    ) -> Self {
         Self {
             lang,
             kind,
@@ -330,12 +335,15 @@ fn parse_japanese_lyric_note(raw_lyric: &str) -> SubSyllableSpec {
         .map(|(idx, _)| idx);
 
     if second_cv_idx.is_none() {
-        let has_trailing_nasal = moras.iter().skip(1).any(|m| m.unit_type == JapaneseUnitType::N);
+        let has_trailing_nasal = moras
+            .iter()
+            .skip(1)
+            .any(|m| m.unit_type == JapaneseUnitType::N);
         let has_trailing_sokuon = first.glottal_cut
             || explicit_trailing_sokuon
             || (moras.len() > 1 && moras.last().unwrap().glottal_cut);
         let has_long_vowel = first.long || trimmed.contains('ー');
-        let kana_no_cut = first.kana.trim_end_matches(|c| c == 'っ' || c == 'ッ');
+        let kana_no_cut = first.kana.trim_end_matches(['っ', 'ッ']);
         let is_ei_diphthong = first.vowel == "e"
             && first.long
             && !trimmed.contains('ー')
@@ -362,17 +370,13 @@ fn parse_japanese_lyric_note(raw_lyric: &str) -> SubSyllableSpec {
             trimmed.to_string()
         };
 
-        let mut s = SubSyllableSpec::empty(
-            SingingLanguage::Ja,
-            SubNoteKind::Lyric,
-            disp,
-            phonetic_text,
-        );
+        let mut s =
+            SubSyllableSpec::empty(SingingLanguage::Ja, SubNoteKind::Lyric, disp, phonetic_text);
         s.ja_unit_type = Some(JapaneseUnitType::Cv);
         s.ja_cons = Some(first.cons.clone());
         s.ja_vowel = Some(first.vowel.clone());
         s.ja_vowel_key = Some(v_key);
-        s.ja_palatal_medial = spec.map_or(false, |sp| sp.palatal_glide);
+        s.ja_palatal_medial = spec.is_some_and(|sp| sp.palatal_glide);
         s.ja_geminate = first.geminate;
         s.ja_long_vowel = has_long_vowel;
         s.ja_trailing_nasal = has_trailing_nasal;
@@ -390,7 +394,10 @@ fn parse_japanese_lyric_note(raw_lyric: &str) -> SubSyllableSpec {
 
     // Heterogeneous V1 + V2 vowel sequence (e.g. だい, かい, おい, うい, アイ, ハイ)
     if second_cv_idx == 1 && second_cv.cons == "zero" && !second_cv.geminate {
-        let has_trailing_nasal = moras.iter().skip(2).any(|m| m.unit_type == JapaneseUnitType::N);
+        let has_trailing_nasal = moras
+            .iter()
+            .skip(2)
+            .any(|m| m.unit_type == JapaneseUnitType::N);
         let has_trailing_sokuon = second_cv.glottal_cut
             || explicit_trailing_sokuon
             || (moras.len() > 2 && moras.last().unwrap().glottal_cut);
@@ -419,7 +426,7 @@ fn parse_japanese_lyric_note(raw_lyric: &str) -> SubSyllableSpec {
         s.ja_cons = Some(first.cons.clone());
         s.ja_vowel = Some(first.vowel.clone());
         s.ja_vowel_key = Some(v_key);
-        s.ja_palatal_medial = spec.map_or(false, |sp| sp.palatal_glide);
+        s.ja_palatal_medial = spec.is_some_and(|sp| sp.palatal_glide);
         s.ja_geminate = first.geminate;
         s.ja_long_vowel = false;
         s.ja_trailing_nasal = has_trailing_nasal;
@@ -471,7 +478,7 @@ fn parse_japanese_lyric_note(raw_lyric: &str) -> SubSyllableSpec {
     s.ja_cons = Some(first.cons.clone());
     s.ja_vowel = Some(first.vowel.clone());
     s.ja_vowel_key = Some(v_key);
-    s.ja_palatal_medial = spec.map_or(false, |sp| sp.palatal_glide);
+    s.ja_palatal_medial = spec.is_some_and(|sp| sp.palatal_glide);
     s.ja_geminate = first.geminate;
     s.ja_long_vowel = second_cv.long;
     s.ja_trailing_nasal = has_trailing_nasal;
@@ -480,7 +487,7 @@ fn parse_japanese_lyric_note(raw_lyric: &str) -> SubSyllableSpec {
         cons: second_cv.cons.clone(),
         vowel: second_cv.vowel.clone(),
         vowel_key: m2_vowel_key,
-        palatal_medial: m2_spec.map_or(false, |sp| sp.palatal_glide),
+        palatal_medial: m2_spec.is_some_and(|sp| sp.palatal_glide),
         geminate: second_cv.geminate,
         syl_token: second_cv.clone(),
         mora1_trailing_nasal,
@@ -502,11 +509,7 @@ fn compute_short_note_agility_scale(note_dur_sec: f64) -> f64 {
 }
 
 #[inline]
-fn compute_fast_voiceless_clarity_gain(
-    style: SingingStyle,
-    bpm: f64,
-    note_dur_sec: f64,
-) -> f64 {
+fn compute_fast_voiceless_clarity_gain(style: SingingStyle, bpm: f64, note_dur_sec: f64) -> f64 {
     let mut boost_db = 0.0_f64;
     if matches!(
         style,
@@ -770,8 +773,7 @@ fn estimate_raw_pre_utterance_sec(
                 };
             }
             let len = plan.segments.len();
-            let is_single_tap =
-                len == 1 && plan.segments[0].spec.kind == EnglishConsonantKind::Tap;
+            let is_single_tap = len == 1 && plan.segments[0].spec.kind == EnglishConsonantKind::Tap;
             let has_affricate = plan.segments.iter().any(|s| {
                 matches!(
                     s.spec.kind,
@@ -814,9 +816,14 @@ fn estimate_raw_pre_utterance_sec(
                 .unwrap();
             match sp.manner {
                 ConsonantMannerType::StopUnasp => {
-                    let base_sec = sp.closure_sec.unwrap_or(0.044) * 0.90 + sp.vot_sec.unwrap_or(0.017);
+                    let base_sec =
+                        sp.closure_sec.unwrap_or(0.044) * 0.90 + sp.vot_sec.unwrap_or(0.017);
                     PreUtteranceEstimate {
-                        raw_pre_sec: apply_safe_pre_utterance_scale(base_sec, combined_scale, 0.019),
+                        raw_pre_sec: apply_safe_pre_utterance_scale(
+                            base_sec,
+                            combined_scale,
+                            0.019,
+                        ),
                         category: OnsetPitchCategory::Voiceless,
                         starts_voiceless: true,
                     }
@@ -826,7 +833,11 @@ fn estimate_raw_pre_utterance_sec(
                         + sp.burst_sec.unwrap_or(0.008)
                         + sp.asp_sec.unwrap_or(0.044) * 0.88;
                     PreUtteranceEstimate {
-                        raw_pre_sec: apply_safe_pre_utterance_scale(base_sec, combined_scale, 0.020),
+                        raw_pre_sec: apply_safe_pre_utterance_scale(
+                            base_sec,
+                            combined_scale,
+                            0.020,
+                        ),
                         category: OnsetPitchCategory::Voiceless,
                         starts_voiceless: true,
                     }
@@ -836,7 +847,11 @@ fn estimate_raw_pre_utterance_sec(
                         + sp.burst_sec.unwrap_or(0.006)
                         + sp.fric_sec.unwrap_or(0.028) * 0.92;
                     PreUtteranceEstimate {
-                        raw_pre_sec: apply_safe_pre_utterance_scale(base_sec, combined_scale, 0.021),
+                        raw_pre_sec: apply_safe_pre_utterance_scale(
+                            base_sec,
+                            combined_scale,
+                            0.021,
+                        ),
                         category: OnsetPitchCategory::Voiceless,
                         starts_voiceless: true,
                     }
@@ -847,7 +862,11 @@ fn estimate_raw_pre_utterance_sec(
                         + sp.fric_sec.unwrap_or(0.028) * 0.88
                         + sp.asp_sec.unwrap_or(0.042) * 0.86;
                     PreUtteranceEstimate {
-                        raw_pre_sec: apply_safe_pre_utterance_scale(base_sec, combined_scale, 0.022),
+                        raw_pre_sec: apply_safe_pre_utterance_scale(
+                            base_sec,
+                            combined_scale,
+                            0.022,
+                        ),
                         category: OnsetPitchCategory::Voiceless,
                         starts_voiceless: true,
                     }
@@ -855,7 +874,11 @@ fn estimate_raw_pre_utterance_sec(
                 ConsonantMannerType::Fricative => {
                     let base_sec = sp.fric_sec.unwrap_or(0.092) * 0.88;
                     PreUtteranceEstimate {
-                        raw_pre_sec: apply_safe_pre_utterance_scale(base_sec, combined_scale, 0.019),
+                        raw_pre_sec: apply_safe_pre_utterance_scale(
+                            base_sec,
+                            combined_scale,
+                            0.019,
+                        ),
                         category: OnsetPitchCategory::Voiceless,
                         starts_voiceless: true,
                     }
@@ -863,7 +886,11 @@ fn estimate_raw_pre_utterance_sec(
                 ConsonantMannerType::GlottalFric => {
                     let base_sec = sp.fric_sec.unwrap_or(0.068) * 0.88;
                     PreUtteranceEstimate {
-                        raw_pre_sec: apply_safe_pre_utterance_scale(base_sec, combined_scale, 0.019),
+                        raw_pre_sec: apply_safe_pre_utterance_scale(
+                            base_sec,
+                            combined_scale,
+                            0.019,
+                        ),
                         category: OnsetPitchCategory::Voiceless,
                         starts_voiceless: true,
                     }
@@ -873,7 +900,11 @@ fn estimate_raw_pre_utterance_sec(
                 | ConsonantMannerType::Approximant => {
                     let base_sec = sp.hold_sec.unwrap_or(0.062) * 0.88;
                     PreUtteranceEstimate {
-                        raw_pre_sec: apply_safe_pre_utterance_scale(base_sec, combined_scale, 0.019),
+                        raw_pre_sec: apply_safe_pre_utterance_scale(
+                            base_sec,
+                            combined_scale,
+                            0.019,
+                        ),
                         category: OnsetPitchCategory::Voiced,
                         starts_voiceless: false,
                     }
@@ -881,7 +912,11 @@ fn estimate_raw_pre_utterance_sec(
                 ConsonantMannerType::Glide => {
                     let base_sec = sp.hold_sec.unwrap_or(0.038) * 0.85;
                     PreUtteranceEstimate {
-                        raw_pre_sec: apply_safe_pre_utterance_scale(base_sec, combined_scale, 0.018),
+                        raw_pre_sec: apply_safe_pre_utterance_scale(
+                            base_sec,
+                            combined_scale,
+                            0.018,
+                        ),
                         category: OnsetPitchCategory::Zero,
                         starts_voiceless: false,
                     }
@@ -934,7 +969,11 @@ fn estimate_raw_pre_utterance_sec(
                         sp.vot_sec.unwrap_or(0.024) * 0.90
                     };
                     PreUtteranceEstimate {
-                        raw_pre_sec: apply_safe_pre_utterance_scale(cl + vot, combined_scale, 0.019),
+                        raw_pre_sec: apply_safe_pre_utterance_scale(
+                            cl + vot,
+                            combined_scale,
+                            0.019,
+                        ),
                         category: OnsetPitchCategory::Voiceless,
                         starts_voiceless: true,
                     }
@@ -943,7 +982,11 @@ fn estimate_raw_pre_utterance_sec(
                     let base_sec =
                         sp.closure_sec.unwrap_or(0.036) * 0.86 + sp.vot_sec.unwrap_or(0.007);
                     PreUtteranceEstimate {
-                        raw_pre_sec: apply_safe_pre_utterance_scale(base_sec, combined_scale, 0.018),
+                        raw_pre_sec: apply_safe_pre_utterance_scale(
+                            base_sec,
+                            combined_scale,
+                            0.018,
+                        ),
                         category: OnsetPitchCategory::Voiced,
                         starts_voiceless: false,
                     }
@@ -958,7 +1001,11 @@ fn estimate_raw_pre_utterance_sec(
                     };
                     let base_sec = cl + sp.fric_sec.unwrap_or(0.048) * 0.88 + 0.005;
                     PreUtteranceEstimate {
-                        raw_pre_sec: apply_safe_pre_utterance_scale(base_sec, combined_scale, 0.021),
+                        raw_pre_sec: apply_safe_pre_utterance_scale(
+                            base_sec,
+                            combined_scale,
+                            0.021,
+                        ),
                         category: OnsetPitchCategory::Voiceless,
                         starts_voiceless: true,
                     }
@@ -973,7 +1020,11 @@ fn estimate_raw_pre_utterance_sec(
                     };
                     let base_sec = cl + sp.fric_sec.unwrap_or(0.050) * 0.88;
                     PreUtteranceEstimate {
-                        raw_pre_sec: apply_safe_pre_utterance_scale(base_sec, combined_scale, 0.021),
+                        raw_pre_sec: apply_safe_pre_utterance_scale(
+                            base_sec,
+                            combined_scale,
+                            0.021,
+                        ),
                         category: OnsetPitchCategory::Voiced,
                         starts_voiceless: false,
                     }
@@ -989,7 +1040,11 @@ fn estimate_raw_pre_utterance_sec(
                     };
                     let base_sec = sp.fric_sec.unwrap_or(0.074) * mul;
                     PreUtteranceEstimate {
-                        raw_pre_sec: apply_safe_pre_utterance_scale(base_sec, combined_scale, 0.019),
+                        raw_pre_sec: apply_safe_pre_utterance_scale(
+                            base_sec,
+                            combined_scale,
+                            0.019,
+                        ),
                         category: OnsetPitchCategory::Voiceless,
                         starts_voiceless: true,
                     }
@@ -997,7 +1052,11 @@ fn estimate_raw_pre_utterance_sec(
                 JapaneseConsonantType::Nasal => {
                     let base_sec = sp.hold_sec.unwrap_or(0.054) * 0.88;
                     PreUtteranceEstimate {
-                        raw_pre_sec: apply_safe_pre_utterance_scale(base_sec, combined_scale, 0.019),
+                        raw_pre_sec: apply_safe_pre_utterance_scale(
+                            base_sec,
+                            combined_scale,
+                            0.019,
+                        ),
                         category: OnsetPitchCategory::Voiced,
                         starts_voiceless: false,
                     }
@@ -1010,7 +1069,11 @@ fn estimate_raw_pre_utterance_sec(
                 JapaneseConsonantType::Glide => {
                     let base_sec = sp.hold_sec.unwrap_or(0.038) * 0.86;
                     PreUtteranceEstimate {
-                        raw_pre_sec: apply_safe_pre_utterance_scale(base_sec, combined_scale, 0.018),
+                        raw_pre_sec: apply_safe_pre_utterance_scale(
+                            base_sec,
+                            combined_scale,
+                            0.018,
+                        ),
                         category: OnsetPitchCategory::Zero,
                         starts_voiceless: false,
                     }
@@ -1337,45 +1400,51 @@ impl<'a> SingingPlanBuilder<'a> {
         growl: Option<f64>,
     ) -> SingingExpressionState {
         // Sample continuous P2 `VocalAutomation` lanes at `(beat, t_sec)`
-        let (eff_dyn, eff_breathiness, eff_tension, eff_growl, extra_tension_rd, extra_tension_tilt) =
-            if let Some(auto) = self.automation {
-                let beat = self.beat_at_sec(t_k);
-                let d = auto
-                    .dynamics
-                    .as_ref()
-                    .and_then(|l| eval_automation_lane(l, beat, t_k))
-                    .map(|v| clamp(v, 0.08, 1.05))
-                    .unwrap_or(dyn_val);
-                let br = auto
-                    .breathiness
-                    .as_ref()
-                    .and_then(|l| eval_automation_lane(l, beat, t_k))
-                    .map(|ab| clamp(breathiness.unwrap_or(0.0) + ab, 0.0, 1.0))
-                    .or(breathiness);
-                let auto_t = auto
-                    .tension
-                    .as_ref()
-                    .and_then(|l| eval_automation_lane(l, beat, t_k))
-                    .map(|v| clamp(v, -1.0, 1.0));
-                let tn = auto_t
-                    .map(|at| clamp(tension.unwrap_or(0.0) + at, -1.0, 1.0))
-                    .or(tension);
-                // Allow automated tension full expressive Rd span [-0.55, +0.75] & tilt coupling
-                let (et_rd, et_tilt) = match auto_t {
-                    Some(at) if at >= 0.0 => (-0.19 * at, -1.25 * at),
-                    Some(at) => (-0.39 * at, -1.45 * at),
-                    None => (0.0, 0.0),
-                };
-                let gr = auto
-                    .growl
-                    .as_ref()
-                    .and_then(|l| eval_automation_lane(l, beat, t_k))
-                    .map(|ag| clamp(growl.unwrap_or(0.0) + ag, 0.0, 1.0))
-                    .or(growl);
-                (d, br, tn, gr, et_rd, et_tilt)
-            } else {
-                (dyn_val, breathiness, tension, growl, 0.0, 0.0)
+        let (
+            eff_dyn,
+            eff_breathiness,
+            eff_tension,
+            eff_growl,
+            extra_tension_rd,
+            extra_tension_tilt,
+        ) = if let Some(auto) = self.automation {
+            let beat = self.beat_at_sec(t_k);
+            let d = auto
+                .dynamics
+                .as_ref()
+                .and_then(|l| eval_automation_lane(l, beat, t_k))
+                .map(|v| clamp(v, 0.08, 1.05))
+                .unwrap_or(dyn_val);
+            let br = auto
+                .breathiness
+                .as_ref()
+                .and_then(|l| eval_automation_lane(l, beat, t_k))
+                .map(|ab| clamp(breathiness.unwrap_or(0.0) + ab, 0.0, 1.0))
+                .or(breathiness);
+            let auto_t = auto
+                .tension
+                .as_ref()
+                .and_then(|l| eval_automation_lane(l, beat, t_k))
+                .map(|v| clamp(v, -1.0, 1.0));
+            let tn = auto_t
+                .map(|at| clamp(tension.unwrap_or(0.0) + at, -1.0, 1.0))
+                .or(tension);
+            // Allow automated tension full expressive Rd span [-0.55, +0.75] & tilt coupling
+            let (et_rd, et_tilt) = match auto_t {
+                Some(at) if at >= 0.0 => (-0.19 * at, -1.25 * at),
+                Some(at) => (-0.39 * at, -1.45 * at),
+                None => (0.0, 0.0),
             };
+            let gr = auto
+                .growl
+                .as_ref()
+                .and_then(|l| eval_automation_lane(l, beat, t_k))
+                .map(|ag| clamp(growl.unwrap_or(0.0) + ag, 0.0, 1.0))
+                .or(growl);
+            (d, br, tn, gr, et_rd, et_tilt)
+        } else {
+            (dyn_val, breathiness, tension, growl, 0.0, 0.0)
+        };
 
         // ~45° phase lag behind FM (~22 ms at 5.6 Hz) for organic AM & spectral-tilt vibrato
         let vib_lag = self
@@ -1405,13 +1474,7 @@ impl<'a> SingingPlanBuilder<'a> {
 
     #[inline]
     fn singing_bw(&self, f0_hz: f64, track_f1: bool) -> [f64; 4] {
-        compute_singing_bandwidths_for_style(
-            self.bw_base,
-            f0_hz,
-            self.gender,
-            self.style,
-            track_f1,
-        )
+        compute_singing_bandwidths_for_style(self.bw_base, f0_hz, self.gender, self.style, track_f1)
     }
 
     fn push_knot(&mut self, raw_t: f64, mut props: KnotProps) {
@@ -1554,7 +1617,10 @@ impl<'a> SingingPlanBuilder<'a> {
         }
     }
 
-    fn emit_japanese_consonant_span(&mut self, params: JaConsonantSpanParams) -> JaConsonantSpanResult {
+    fn emit_japanese_consonant_span(
+        &mut self,
+        params: JaConsonantSpanParams,
+    ) -> JaConsonantSpanResult {
         let pre_dur = (params.t_end - params.t_start).max(0.004);
         let p_cons = self.pitch_contour.sample_at(params.t_start + pre_dur * 0.5);
         let p_end_at = self.pitch_contour.sample_at(params.t_end);
@@ -1651,8 +1717,7 @@ impl<'a> SingingPlanBuilder<'a> {
             } else {
                 0.70
             };
-            let ah_peak =
-                0.52_f64.min(sp.ah_level.unwrap_or(0.24) * ah_mul * params.fast_gain);
+            let ah_peak = 0.52_f64.min(sp.ah_level.unwrap_or(0.24) * ah_mul * params.fast_gain);
             self.push_knot(
                 t_rel + (params.t_end - t_rel) * 0.42,
                 KnotProps {
@@ -1696,7 +1761,8 @@ impl<'a> SingingPlanBuilder<'a> {
             let bw = sp.bw.unwrap_or([340.0, 560.0]);
             if !is_aff {
                 let burst_dur = clamp(
-                    sp.burst_sec.unwrap_or(if is_velar_k { 0.008 } else { 0.0065 }),
+                    sp.burst_sec
+                        .unwrap_or(if is_velar_k { 0.008 } else { 0.0065 }),
                     0.005,
                     0.005_f64.max((params.t_end - t_rel) * 0.65),
                 );
@@ -1710,7 +1776,12 @@ impl<'a> SingingPlanBuilder<'a> {
                     };
                 self.consonants.push(ConsonantDescriptor {
                     start: t_rel,
-                    end: t_rel + if is_ku { burst_dur.max(0.0085) } else { burst_dur },
+                    end: t_rel
+                        + if is_ku {
+                            burst_dur.max(0.0085)
+                        } else {
+                            burst_dur
+                        },
                     kind: Some("burst".to_string()),
                     bp_low: Some((if is_ku { 1220.0 } else { bp[0] }) * self.cons_freq_scale),
                     bp_high: Some((if is_ku { 4650.0 } else { bp[1] }) * self.cons_freq_scale),
@@ -1807,7 +1878,8 @@ impl<'a> SingingPlanBuilder<'a> {
                     ..Default::default()
                 });
             }
-            self.landmarks.extend_from_slice(&[params.t_start, t_rel, params.t_end]);
+            self.landmarks
+                .extend_from_slice(&[params.t_start, t_rel, params.t_end]);
             self.add_phone(
                 t_rel,
                 params.t_end,
@@ -1823,7 +1895,8 @@ impl<'a> SingingPlanBuilder<'a> {
             self.prev_end_av = 0.0;
         } else if sp.kind == JapaneseConsonantType::AffricateVoiced {
             let is_alveolar_dz = params.cons == "dz";
-            let is_strong_affricate = !self.prev_ended_voiced || self.prev_ended_with_nasal || is_gem;
+            let is_strong_affricate =
+                !self.prev_ended_voiced || self.prev_ended_with_nasal || is_gem;
             let min_fric_dur = 0.015_f64.min(pre_dur * 0.72);
             let target_cl_frac = if is_gem && !params.prev_was_gem {
                 0.50
@@ -1962,15 +2035,20 @@ impl<'a> SingingPlanBuilder<'a> {
             let bw1_hz = (if is_alveolar_dz { 920.0 } else { 840.0 }) * self.cons_freq_scale;
             let bw2_hz = (if is_alveolar_dz { 1280.0 } else { 1220.0 }) * self.cons_freq_scale;
             let jet_low_hz = (if is_alveolar_dz { 5050.0 } else { 3950.0 }) * self.cons_freq_scale;
-            let soft_lp_val = (if is_alveolar_dz { 10500.0 } else { 9600.0 }) * self.cons_freq_scale;
+            let soft_lp_val =
+                (if is_alveolar_dz { 10500.0 } else { 9600.0 }) * self.cons_freq_scale;
 
             if is_strong_affricate {
                 self.consonants.push(ConsonantDescriptor {
                     start: t_rel,
                     end: t_rel + 0.004_f64.min((params.t_end - t_rel) * 0.32),
                     kind: Some("burst".to_string()),
-                    bp_low: Some((if is_alveolar_dz { 3200.0 } else { 2600.0 }) * self.cons_freq_scale),
-                    bp_high: Some((if is_alveolar_dz { 7600.0 } else { 6800.0 }) * self.cons_freq_scale),
+                    bp_low: Some(
+                        (if is_alveolar_dz { 3200.0 } else { 2600.0 }) * self.cons_freq_scale,
+                    ),
+                    bp_high: Some(
+                        (if is_alveolar_dz { 7600.0 } else { 6800.0 }) * self.cons_freq_scale,
+                    ),
                     peak1: Some(peak1_hz * 0.90),
                     peak2: Some(peak2_hz * 0.92),
                     bw1: Some(520.0 * self.cons_freq_scale),
@@ -2025,7 +2103,8 @@ impl<'a> SingingPlanBuilder<'a> {
                 ..Default::default()
             });
 
-            self.landmarks.extend_from_slice(&[params.t_start, t_rel, params.t_end]);
+            self.landmarks
+                .extend_from_slice(&[params.t_start, t_rel, params.t_end]);
             self.add_phone(params.t_start, params.t_end, phone_lbl, "voiced_affricate");
             loc_form_out = Some(tuned_loc);
             self.prev_formants = tuned_loc;
@@ -2136,7 +2215,8 @@ impl<'a> SingingPlanBuilder<'a> {
                 release_ms: Some(16.0),
                 ..Default::default()
             });
-            self.landmarks.extend_from_slice(&[params.t_start, params.t_end]);
+            self.landmarks
+                .extend_from_slice(&[params.t_start, params.t_end]);
             self.add_phone(params.t_start, params.t_end, phone_lbl, "fricative");
             self.prev_formants = blend_formants(loc, params.target_vowel_form, 0.68);
             self.prev_ended_voiced = false;
@@ -2212,7 +2292,8 @@ impl<'a> SingingPlanBuilder<'a> {
                 attack_ms: Some(0.85),
                 ..Default::default()
             });
-            self.landmarks.extend_from_slice(&[params.t_start, t_mid, params.t_end]);
+            self.landmarks
+                .extend_from_slice(&[params.t_start, t_mid, params.t_end]);
             self.add_phone(params.t_start, params.t_end, phone_lbl, "tap");
             loc_form_out = Some(tuned_loc);
             self.prev_formants = blend_formants(tuned_loc, params.target_vowel_form, 0.58);
@@ -2413,8 +2494,12 @@ impl<'a> SingingPlanBuilder<'a> {
             (cd, sq)
         };
 
-        let t_nasal_end = (cfg.t_span_start + 0.026).max(cfg.t_span_end - sokuon_tail_dur).min(cfg.t_span_end);
-        let t_vowel_end = (cfg.t_span_start + 0.020).max(t_nasal_end - coda_dur).min(t_nasal_end);
+        let t_nasal_end = (cfg.t_span_start + 0.026)
+            .max(cfg.t_span_end - sokuon_tail_dur)
+            .min(cfg.t_span_end);
+        let t_vowel_end = (cfg.t_span_start + 0.020)
+            .max(t_nasal_end - coda_dur)
+            .min(t_nasal_end);
         let coda_dur = (t_nasal_end - t_vowel_end).max(0.0);
         let vowel_dur = (t_vowel_end - cfg.t_span_start).max(1e-4);
 
@@ -2451,16 +2536,19 @@ impl<'a> SingingPlanBuilder<'a> {
         let off_form_base = if cfg.has_zh_offglide {
             cfg.zh_offglide_key.map(|k| self.get_raw_speech_formants(k))
         } else if has_ja_offglide {
-            cfg.ja_offglide_vowel.map(|k| self.get_raw_speech_formants(k))
+            cfg.ja_offglide_vowel
+                .map(|k| self.get_raw_speech_formants(k))
         } else {
             None
         };
         let coda_form_base = if cfg.has_zh_nasal_coda {
-            Some(self.get_raw_speech_formants(if cfg.zh_coda_kind == Some("ng") {
-                "ng_coda"
-            } else {
-                "n_coda"
-            }))
+            Some(
+                self.get_raw_speech_formants(if cfg.zh_coda_kind == Some("ng") {
+                    "ng_coda"
+                } else {
+                    "n_coda"
+                }),
+            )
         } else {
             ja_nasal_allo
                 .as_ref()
@@ -2505,11 +2593,12 @@ impl<'a> SingingPlanBuilder<'a> {
             0.0
         };
 
-        let v_step_sec = if reonset_in_span > 0.002 || reonset_out_span > 0.002 || release_span > 0.004 {
-            0.005
-        } else {
-            0.010
-        };
+        let v_step_sec =
+            if reonset_in_span > 0.002 || reonset_out_span > 0.002 || release_span > 0.004 {
+                0.005
+            } else {
+                0.010
+            };
         let v_steps = ((vowel_dur / v_step_sec).ceil() as usize).max(4);
 
         let coda_target_nas_z = if let Some(ref allo) = ja_nasal_allo {
@@ -2595,7 +2684,11 @@ impl<'a> SingingPlanBuilder<'a> {
                 vib_signal: vib_lag_f,
             });
 
-            let carry_window = if reonset_in_span > 0.002 { 0.022 } else { 0.036 };
+            let carry_window = if reonset_in_span > 0.002 {
+                0.022
+            } else {
+                0.036
+            };
             if let Some(loc_f) = cfg.onset_loc_form {
                 if dt_from_beat < cfg.onset_tr_sec && cfg.onset_loc_weight > 0.01 {
                     let w_loc =
@@ -2852,7 +2945,11 @@ impl<'a> SingingPlanBuilder<'a> {
                     self.push_knot(
                         t_c,
                         KnotProps {
-                            breathy_ah: if av_c > 0.01 { g_at.breathy_ah * 0.65 } else { 0.0 },
+                            breathy_ah: if av_c > 0.01 {
+                                g_at.breathy_ah * 0.65
+                            } else {
+                                0.0
+                            },
                             tilt_db: Some(g_at.tilt_db),
                             w_nas: w_nas_c,
                             nas_zero_hz: Some(coda_target_nas_z),
@@ -3361,12 +3458,7 @@ pub fn compile_singing(
                 ),
                 IpaNoteKind::Melisma => {
                     if active_lyric_spec.is_some() {
-                        SubSyllableSpec::empty(
-                            SingingLanguage::Ipa,
-                            SubNoteKind::Melisma,
-                            "-",
-                            "-",
-                        )
+                        SubSyllableSpec::empty(SingingLanguage::Ipa, SubNoteKind::Melisma, "-", "-")
                     } else {
                         let fallback_ipa = parse_single_ipa_singing_lyric("a", voice, vt_scale);
                         let mut s = SubSyllableSpec::empty(
@@ -3432,7 +3524,9 @@ pub fn compile_singing(
                     s
                 }
             }
-        } else if midi.is_none() || (note_lang != SingingLanguage::Ipa && (raw_lower == "r" || raw_lower == "rest")) {
+        } else if midi.is_none()
+            || (note_lang != SingingLanguage::Ipa && (raw_lower == "r" || raw_lower == "rest"))
+        {
             SubSyllableSpec::empty(
                 note_lang,
                 SubNoteKind::Rest,
@@ -3452,7 +3546,11 @@ pub fn compile_singing(
                 KoreanNoteKind::Rest => SubSyllableSpec::empty(
                     SingingLanguage::Ko,
                     SubNoteKind::Rest,
-                    if raw_note.breath.unwrap_or(false) { "breath" } else { "" },
+                    if raw_note.breath.unwrap_or(false) {
+                        "breath"
+                    } else {
+                        ""
+                    },
                     "",
                 ),
                 KoreanNoteKind::Melisma => {
@@ -3506,7 +3604,9 @@ pub fn compile_singing(
                             lyric: Some("ah".to_string()),
                             ..SingingNote::default()
                         };
-                        let fb_en = &resolve_english_note_lyrics(&[fb_note], &[Some(midi.unwrap_or(60.0))])[0];
+                        let fb_en =
+                            &resolve_english_note_lyrics(&[fb_note], &[Some(midi.unwrap_or(60.0))])
+                                [0];
                         let mut s = SubSyllableSpec::empty(
                             SingingLanguage::En,
                             SubNoteKind::Lyric,
@@ -3570,9 +3670,12 @@ pub fn compile_singing(
                         },
                         "",
                     ),
-                    JapaneseSingingNoteKind::GeminateBeat => {
-                        SubSyllableSpec::empty(SingingLanguage::Ja, SubNoteKind::GeminateBeat, "っ", "Q")
-                    }
+                    JapaneseSingingNoteKind::GeminateBeat => SubSyllableSpec::empty(
+                        SingingLanguage::Ja,
+                        SubNoteKind::GeminateBeat,
+                        "っ",
+                        "Q",
+                    ),
                     JapaneseSingingNoteKind::Melisma => {
                         if let Some(ref active) = active_lyric_spec {
                             SubSyllableSpec::empty(active.lang, SubNoteKind::Melisma, "-", "-")
@@ -3582,7 +3685,11 @@ pub fn compile_singing(
                     }
                     JapaneseSingingNoteKind::Lyric => {
                         let norm = if jr.normalized_lyric.is_empty() {
-                            if raw_lyric.is_empty() { "あ" } else { raw_lyric }
+                            if raw_lyric.is_empty() {
+                                "あ"
+                            } else {
+                                raw_lyric
+                            }
                         } else {
                             jr.normalized_lyric.as_str()
                         };
@@ -3594,7 +3701,11 @@ pub fn compile_singing(
                     }
                 }
             } else {
-                parse_japanese_lyric_note(if raw_lyric.is_empty() { "あ" } else { raw_lyric })
+                parse_japanese_lyric_note(if raw_lyric.is_empty() {
+                    "あ"
+                } else {
+                    raw_lyric
+                })
             };
             if s.kind == SubNoteKind::Lyric {
                 active_lyric_spec = Some(s.clone());
@@ -3607,7 +3718,7 @@ pub fn compile_singing(
             s
         };
 
-        let has_explicit_dynamics = raw_note.dynamics.map_or(false, |d| d.is_finite());
+        let has_explicit_dynamics = raw_note.dynamics.is_some_and(|d| d.is_finite());
         let has_explicit_legato = raw_note.legato.is_some();
         let has_explicit_sigh = raw_note.sigh.is_some();
         let _ = dur_sec;
@@ -3619,7 +3730,7 @@ pub fn compile_singing(
             && sub_spec
                 .en_syl
                 .as_ref()
-                .map_or(false, |es| es.stress == 0 && !es.word_initial)
+                .is_some_and(|es| es.stress == 0 && !es.word_initial)
         {
             default_dyn = 0.67;
         } else if lang == SingingLanguage::Zh
@@ -3796,7 +3907,7 @@ pub fn compile_singing(
     for i in 0..items.len() {
         let nxt_is_melisma = items
             .get(i + 1)
-            .map_or(false, |nxt| nxt.spec.kind == SubNoteKind::Melisma);
+            .is_some_and(|nxt| nxt.spec.kind == SubNoteKind::Melisma);
         if nxt_is_melisma && items[i].sustained_spec.is_some() {
             items[i].defers_tail_to_melisma = true;
         }
@@ -3815,24 +3926,27 @@ pub fn compile_singing(
             let p_trail_q = prev
                 .sustained_spec
                 .as_ref()
-                .map_or(false, |ss| ss.lang == SingingLanguage::Ja && ss.ja_trailing_sokuon)
+                .is_some_and(|ss| ss.lang == SingingLanguage::Ja && ss.ja_trailing_sokuon)
                 && !prev.defers_tail_to_melisma;
             let p_gem_beat = prev.spec.kind == SubNoteKind::GeminateBeat || p_trail_q;
             let p_dur = prev.nominal_end - prev.beat_time;
             let p_ja_nas = prev
                 .sustained_spec
                 .as_ref()
-                .map_or(false, |ss| ss.ja_trailing_nasal);
+                .is_some_and(|ss| ss.ja_trailing_nasal);
             let p_en_coda = !prev.defers_tail_to_melisma
-                && prev.sustained_spec.as_ref().map_or(false, |ss| {
+                && prev.sustained_spec.as_ref().is_some_and(|ss| {
                     (ss.lang == SingingLanguage::En
-                        && ss.en_syl.as_ref().map_or(false, |es| !es.coda.is_empty()))
+                        && ss.en_syl.as_ref().is_some_and(|es| !es.coda.is_empty()))
                         || (matches!(ss.lang, SingingLanguage::Ipa | SingingLanguage::Ko)
-                            && ss.ipa_syl.as_ref().map_or(false, |is| !is.coda.is_empty()))
+                            && ss.ipa_syl.as_ref().is_some_and(|is| !is.coda.is_empty()))
                 });
             (
                 true,
-                matches!(prev.spec.kind, SubNoteKind::Rest | SubNoteKind::GeminateBeat),
+                matches!(
+                    prev.spec.kind,
+                    SubNoteKind::Rest | SubNoteKind::GeminateBeat
+                ),
                 p_trail_q,
                 p_gem_beat,
                 p_dur,
@@ -3862,7 +3976,11 @@ pub fn compile_singing(
 
         let mut computed_pre_sec = 0.0_f64;
         if pre_est.raw_pre_sec > 0.001 {
-            let cur_vel_scale = clamp(1.0 / clamp(items[i].consonant_velocity, 0.5, 3.2), 0.35, 1.65);
+            let cur_vel_scale = clamp(
+                1.0 / clamp(items[i].consonant_velocity, 0.5, 3.2),
+                0.35,
+                1.65,
+            );
             let cur_short_u = clamp((cur_nom_dur - 0.090) / (0.22 - 0.090), 0.0, 1.0);
             let cur_short_cap = if cur_nom_dur < 0.22 {
                 0.021_f64.max(
@@ -3917,7 +4035,8 @@ pub fn compile_singing(
             let cur_detached = !items[i].legato && items[i].midi.is_some();
             let prev = &mut items[i - 1];
             if computed_pre_sec > 0.0 {
-                prev.effective_end = (prev.beat_time + prev_min_dur).max(cur_beat - computed_pre_sec);
+                prev.effective_end =
+                    (prev.beat_time + prev_min_dur).max(cur_beat - computed_pre_sec);
             }
             // True acoustic detachment gap when `legato: false` on a pitched note following a pitched note
             if cur_detached && prev.midi.is_some() {
@@ -3963,20 +4082,18 @@ pub fn compile_singing(
         } else {
             64.0
         }) + 8.0 * clamp(profile.f0_scale, 0.75, 1.30).log2();
-        let anchor_midi = 0.42
-            * clamp(
+        let anchor_midi =
+            0.42 * clamp(
                 median_midi,
                 voice_center_midi - 6.0,
                 voice_center_midi + 6.0,
-            )
-            + 0.58 * voice_center_midi;
+            ) + 0.58 * voice_center_midi;
 
         let mut phrases: Vec<Vec<usize>> = Vec::new();
         let mut cur_phrase: Vec<usize> = Vec::new();
         for (i, it) in items.iter().enumerate() {
             let dur = it.nominal_end - it.beat_time;
-            let is_phrase_break =
-                it.spec.kind == SubNoteKind::Rest && (it.breath || dur >= 0.12);
+            let is_phrase_break = it.spec.kind == SubNoteKind::Rest && (it.breath || dur >= 0.12);
             if is_phrase_break {
                 if !cur_phrase.is_empty() {
                     phrases.push(std::mem::take(&mut cur_phrase));
@@ -4036,9 +4153,8 @@ pub fn compile_singing(
                     let u_time = clamp((t_mid - phrase_start) / phrase_dur, 0.0, 1.0);
                     let u_idx = (m as f64) / ((p_idxs.len() - 1).max(1) as f64);
                     let u = 0.65 * u_time + 0.35 * u_idx;
-                    let is_high_climax_start = m == 0
-                        && it_midi >= phrase_max_midi - 0.5
-                        && it_midi >= anchor_midi + 5.0;
+                    let is_high_climax_start =
+                        m == 0 && it_midi >= phrase_max_midi - 0.5 && it_midi >= anchor_midi + 5.0;
                     let start_dip = if is_high_climax_start { -0.014 } else { -0.032 };
                     let is_high_climax_tail =
                         it_midi >= phrase_max_midi - 1.0 && it_midi >= anchor_midi + 4.0;
@@ -4064,7 +4180,7 @@ pub fn compile_singing(
                         .spec
                         .en_syl
                         .as_ref()
-                        .map_or(false, |es| es.stress == 0 && !es.word_initial)
+                        .is_some_and(|es| es.stress == 0 && !es.word_initial)
                 {
                     prosody_delta = -0.035;
                 } else if lang == SingingLanguage::Zh
@@ -4091,7 +4207,7 @@ pub fn compile_singing(
             for i in 0..items.len() {
                 let followed_by_rest_or_end = items
                     .get(i + 1)
-                    .map_or(true, |nxt| nxt.spec.kind == SubNoteKind::Rest);
+                    .is_none_or(|nxt| nxt.spec.kind == SubNoteKind::Rest);
                 let cur = &items[i];
                 if cur.has_explicit_sigh
                     || cur.midi.is_none()
@@ -4104,20 +4220,19 @@ pub fn compile_singing(
                 let has_trailing_sokuon = cur
                     .sustained_spec
                     .as_ref()
-                    .map_or(false, |ss| ss.lang == SingingLanguage::Ja && ss.ja_trailing_sokuon);
-                let has_en_obs_coda = cur.sustained_spec.as_ref().map_or(false, |ss| {
+                    .is_some_and(|ss| ss.lang == SingingLanguage::Ja && ss.ja_trailing_sokuon);
+                let has_en_obs_coda = cur.sustained_spec.as_ref().is_some_and(|ss| {
                     (ss.lang == SingingLanguage::En
-                        && ss.en_syl.as_ref().map_or(false, |es| {
+                        && ss.en_syl.as_ref().is_some_and(|es| {
                             es.coda.iter().any(|c| {
-                                !english_consonant_spec(&c.spec_key)
-                                    .map_or(false, |sp| sp.sonorant)
+                                !english_consonant_spec(&c.spec_key).is_some_and(|sp| sp.sonorant)
                             })
                         }))
                         || (matches!(ss.lang, SingingLanguage::Ipa | SingingLanguage::Ko)
                             && ss
                                 .ipa_syl
                                 .as_ref()
-                                .map_or(false, |is| is.coda.iter().any(|c| !c.sonorant)))
+                                .is_some_and(|is| is.coda.iter().any(|c| !c.sonorant)))
                 });
                 if !has_trailing_sokuon && !has_en_obs_coda {
                     items[i].auto_phrase_sigh = true;
@@ -4249,9 +4364,15 @@ pub fn compile_singing(
                     if note_span < 0.06 {
                         return None;
                     }
-                    let req = dur_ms.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(115.0) * 0.001;
+                    let req = dur_ms
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                        .unwrap_or(115.0)
+                        * 0.001;
                     let w_dur = clamp(req, 0.04, note_span * 0.55);
-                    Some(((it.effective_end - w_dur).max(it.beat_time + 0.02), it.effective_end))
+                    Some((
+                        (it.effective_end - w_dur).max(it.beat_time + 0.02),
+                        it.effective_end,
+                    ))
                 }
                 _ => None,
             })
@@ -4262,22 +4383,20 @@ pub fn compile_singing(
             None
         };
 
-        let prev_has_trailing_sokuon = prev_it.map_or(false, |p| {
+        let prev_has_trailing_sokuon = prev_it.is_some_and(|p| {
             p.sustained_spec
                 .as_ref()
-                .map_or(false, |ss| ss.lang == SingingLanguage::Ja && ss.ja_trailing_sokuon)
+                .is_some_and(|ss| ss.lang == SingingLanguage::Ja && ss.ja_trailing_sokuon)
                 && !p.defers_tail_to_melisma
         });
-        let prev_was_gem_beat = prev_it.map_or(false, |p| {
-            p.spec.kind == SubNoteKind::GeminateBeat || prev_has_trailing_sokuon
-        });
+        let prev_was_gem_beat = prev_it
+            .is_some_and(|p| p.spec.kind == SubNoteKind::GeminateBeat || prev_has_trailing_sokuon);
         let cur_has_trailing_sokuon = it
             .sustained_spec
             .as_ref()
-            .map_or(false, |ss| ss.lang == SingingLanguage::Ja && ss.ja_trailing_sokuon)
+            .is_some_and(|ss| ss.lang == SingingLanguage::Ja && ss.ja_trailing_sokuon)
             && !it.defers_tail_to_melisma;
-        let next_same_pitch_vowel_reonset =
-            next_it.map_or(false, |n| n.same_pitch_vowel_reonset);
+        let next_same_pitch_vowel_reonset = next_it.is_some_and(|n| n.same_pitch_vowel_reonset);
         let cur_nom_dur = it.nominal_end - it.beat_time;
         let fast_clarity_gain = compute_fast_voiceless_clarity_gain(style, bpm, cur_nom_dur);
 
@@ -4295,7 +4414,7 @@ pub fn compile_singing(
             },
         };
         let next_is_voiced_continuation = !cur_has_trailing_sokuon
-            && next_it.map_or(false, |nxt| {
+            && next_it.is_some_and(|nxt| {
                 nxt.legato
                     && nxt.midi.is_some()
                     && !next_pre_info.starts_voiceless
@@ -4860,7 +4979,12 @@ pub fn compile_singing(
                             b.push_knot(
                                 t_rel - 0.002,
                                 KnotProps {
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(
                                         p_seg_end.f0_hz,
                                         0.0,
@@ -4878,7 +5002,12 @@ pub fn compile_singing(
                                 t_rel + (t_seg1 - t_rel) * 0.45,
                                 KnotProps {
                                     ah: ah_peak,
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(
                                         p_seg_end.f0_hz,
                                         0.0,
@@ -5053,15 +5182,30 @@ pub fn compile_singing(
                             b.push_knot(
                                 t_seg0 + 0.002,
                                 KnotProps {
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
-                                    ..KnotProps::simple(p_seg_mid.f0_hz, 0.0, base_rd + 0.12, raw_loc)
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
+                                    ..KnotProps::simple(
+                                        p_seg_mid.f0_hz,
+                                        0.0,
+                                        base_rd + 0.12,
+                                        raw_loc,
+                                    )
                                 },
                             );
                             b.push_knot(
                                 t_rel + (t_seg1 - t_rel) * 0.55,
                                 KnotProps {
                                     ah: ah_lvl * 0.70,
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(
                                         p_seg_end.f0_hz,
                                         0.0,
@@ -5164,7 +5308,12 @@ pub fn compile_singing(
                                 t_seg0 + 0.004,
                                 KnotProps {
                                     ah: ah_lvl * 0.72,
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(
                                         p_seg_mid.f0_hz,
                                         if is_voiced {
@@ -5252,7 +5401,12 @@ pub fn compile_singing(
                             b.push_knot(
                                 t_seg0 + 0.004,
                                 KnotProps {
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(
                                         p_seg_mid.f0_hz,
                                         0.0,
@@ -5265,7 +5419,12 @@ pub fn compile_singing(
                                 t_seg0 + seg_dur * 0.52,
                                 KnotProps {
                                     ah: 0.06,
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(
                                         p_seg_end.f0_hz,
                                         0.0,
@@ -5372,7 +5531,12 @@ pub fn compile_singing(
                                 KnotProps {
                                     voiced_stop: 0.35 * (1.0 - mod_v),
                                     bw: Some(b.singing_bw(p_tr.f0_hz, false)),
-                                    ..KnotProps::simple(p_tr.f0_hz, av_tr, base_rd + 0.06, closed_loc)
+                                    ..KnotProps::simple(
+                                        p_tr.f0_hz,
+                                        av_tr,
+                                        base_rd + 0.06,
+                                        closed_loc,
+                                    )
                                 },
                             );
                         }
@@ -5417,14 +5581,24 @@ pub fn compile_singing(
                                     bw_base[2],
                                     bw_base[3],
                                 ]),
-                                ..KnotProps::simple(p_seg_end.f0_hz, 0.12, base_rd + 0.10, closed_loc)
+                                ..KnotProps::simple(
+                                    p_seg_end.f0_hz,
+                                    0.12,
+                                    base_rd + 0.10,
+                                    closed_loc,
+                                )
                             },
                         );
                         b.push_knot(
                             t_seg1 - 0.0015,
                             KnotProps {
                                 bw: Some(b.singing_bw(p_seg_end.f0_hz, false)),
-                                ..KnotProps::simple(p_seg_end.f0_hz, 0.54, base_rd + 0.02, closed_loc)
+                                ..KnotProps::simple(
+                                    p_seg_end.f0_hz,
+                                    0.54,
+                                    base_rd + 0.02,
+                                    closed_loc,
+                                )
                             },
                         );
                         b.consonants.push(ConsonantDescriptor {
@@ -5523,7 +5697,12 @@ pub fn compile_singing(
                                 nas_zero_hz: Some(nz),
                                 w_lat,
                                 bw: Some(b.singing_bw(p_seg_mid.f0_hz, false)),
-                                ..KnotProps::simple(p_seg_mid.f0_hz, son_av, g_state.rd + 0.04, closed_loc)
+                                ..KnotProps::simple(
+                                    p_seg_mid.f0_hz,
+                                    son_av,
+                                    g_state.rd + 0.04,
+                                    closed_loc,
+                                )
                             },
                         );
                         b.push_knot(
@@ -5560,9 +5739,7 @@ pub fn compile_singing(
                     }
                 }
             } else if !b.prev_ended_voiced {
-                if t_beat >= 0.007
-                    && b.knots.last().map_or(true, |last| t_beat - last.t >= 0.006)
-                {
+                if t_beat >= 0.007 && b.knots.last().is_none_or(|last| t_beat - last.t >= 0.006) {
                     b.push_knot(
                         t_beat - 0.005,
                         KnotProps {
@@ -5572,7 +5749,12 @@ pub fn compile_singing(
                                 bw_base[2],
                                 bw_base[3],
                             ]),
-                            ..KnotProps::simple(p_beat.f0_hz, 0.0, base_rd + 0.14, tuned_onset_vowel)
+                            ..KnotProps::simple(
+                                p_beat.f0_hz,
+                                0.0,
+                                base_rd + 0.14,
+                                tuned_onset_vowel,
+                            )
                         },
                     );
                 }
@@ -5602,7 +5784,7 @@ pub fn compile_singing(
             }
 
             let is_phrase_end_or_rest =
-                next_it.map_or(true, |nxt| nxt.spec.kind == SubNoteKind::Rest);
+                next_it.is_none_or(|nxt| nxt.spec.kind == SubNoteKind::Rest);
             let mut son_coda_dur = 0.0_f64;
             let mut obs_coda_dur = 0.0_f64;
             if !sonorant_codas.is_empty() && obstruent_codas.is_empty() {
@@ -5683,10 +5865,10 @@ pub fn compile_singing(
             };
 
             let has_any_coda = !effective_codas.is_empty();
-            let first_coda_voiceless_or_checked = has_any_coda
-                && (!effective_codas[0].spec.voiced || effective_codas[0].unreleased);
-            let vowel_needs_taper_end = first_coda_voiceless_or_checked
-                || (!has_any_coda && !next_is_voiced_continuation);
+            let first_coda_voiceless_or_checked =
+                has_any_coda && (!effective_codas[0].spec.voiced || effective_codas[0].unreleased);
+            let vowel_needs_taper_end =
+                first_coda_voiceless_or_checked || (!has_any_coda && !next_is_voiced_continuation);
             let vowel_release_span = if vowel_needs_taper_end {
                 if !has_any_coda && is_phrase_end_or_rest {
                     if it.auto_phrase_sigh {
@@ -5729,14 +5911,14 @@ pub fn compile_singing(
             let intrinsic_nas_zero = ipa_syl.primary_vowel_target.nas_zero_hz * inv_vt * pf1;
             let first_coda_is_nasal = sonorant_codas
                 .first()
-                .map_or(false, |sc| sc.seg.category == IpaSegmentCategory::Nasal);
+                .is_some_and(|sc| sc.seg.category == IpaSegmentCategory::Nasal);
             let coda_nas_z = match sonorant_codas.first().map(|sc| sc.seg.base.as_str()) {
                 Some("m") => nas_zero_m,
                 Some("ŋ" | "ɴ") => nas_zero_ng,
                 _ => nas_zero_n,
             };
             let ends_with_glottal_check =
-                obstruent_codas.first().map_or(false, |oc| oc.seg.base == "ʔ");
+                obstruent_codas.first().is_some_and(|oc| oc.seg.base == "ʔ");
 
             for k in 0..=v_steps {
                 let u = (k as f64) / (v_steps as f64);
@@ -5805,8 +5987,8 @@ pub fn compile_singing(
                 };
                 if let Some(loc_f) = onset_locus_form {
                     if dt_from_beat < onset_trans_sec && onset_locus_weight > 0.01 {
-                        let w_loc = onset_locus_weight
-                            * (1.0 - dt_from_beat / onset_trans_sec).powf(1.55);
+                        let w_loc =
+                            onset_locus_weight * (1.0 - dt_from_beat / onset_trans_sec).powf(1.55);
                         tuned_form = blend_formants(tuned_form, loc_f, w_loc);
                     }
                 } else if b.prev_ended_voiced && dt_from_beat < carry_window {
@@ -5828,7 +6010,9 @@ pub fn compile_singing(
                 } else {
                     ipa_syl.primary_vowel_target.ah_min * 0.25
                 };
-                let mut bah_k = g_at.breathy_ah.max(ipa_syl.primary_vowel_target.ah_min * 0.85);
+                let mut bah_k = g_at
+                    .breathy_ah
+                    .max(ipa_syl.primary_vowel_target.ah_min * 0.85);
                 if dt_from_beat < ah_carry_span && onset_ah_carry > 0.02 {
                     bah_k = bah_k.max(onset_ah_carry * 0.72 * (1.0 - dt_from_beat / ah_carry_span));
                 }
@@ -6041,8 +6225,16 @@ pub fn compile_singing(
                         );
 
                         let mut av_c = g_at.av * 0.74;
-                        let mut w_nas_c = if is_nas { 0.84_f64.max(s_spec.w_nas) } else { 0.0 };
-                        let mut w_lat_c = if is_lat { 0.76_f64.max(s_spec.w_lat) } else { 0.0 };
+                        let mut w_nas_c = if is_nas {
+                            0.84_f64.max(s_spec.w_nas)
+                        } else {
+                            0.0
+                        };
+                        let mut w_lat_c = if is_lat {
+                            0.76_f64.max(s_spec.w_lat)
+                        } else {
+                            0.0
+                        };
 
                         if needs_mute_tail {
                             if c == s_steps {
@@ -6058,7 +6250,11 @@ pub fn compile_singing(
                         b.push_knot(
                             t_c,
                             KnotProps {
-                                breathy_ah: if av_c > 0.01 { g_at.breathy_ah * 0.65 } else { 0.0 },
+                                breathy_ah: if av_c > 0.01 {
+                                    g_at.breathy_ah * 0.65
+                                } else {
+                                    0.0
+                                },
                                 tilt_db: Some(g_at.tilt_db),
                                 w_nas: w_nas_c,
                                 nas_zero_hz: Some(nz),
@@ -6584,7 +6780,11 @@ pub fn compile_singing(
                                     0.082
                                 } else {
                                     sp.fric_amp.unwrap_or(0.085)
-                                        * if next_in_cluster.is_some() { 0.95 } else { 0.85 }
+                                        * if next_in_cluster.is_some() {
+                                            0.95
+                                        } else {
+                                            0.85
+                                        }
                                 }),
                                 attack_ms: Some(1.4),
                                 crest_frac: Some(0.24),
@@ -6741,7 +6941,12 @@ pub fn compile_singing(
                                 KnotProps {
                                     voiced_stop: 0.86,
                                     bw: Some(b.singing_bw(p_seg_mid.f0_hz, false)),
-                                    ..KnotProps::simple(p_seg_mid.f0_hz, v_av, base_rd + 0.08, closed_loc)
+                                    ..KnotProps::simple(
+                                        p_seg_mid.f0_hz,
+                                        v_av,
+                                        base_rd + 0.08,
+                                        closed_loc,
+                                    )
                                 },
                             );
                             b.push_knot(
@@ -6774,7 +6979,12 @@ pub fn compile_singing(
                             b.push_knot(
                                 t_seg0 + 0.002,
                                 KnotProps {
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(p_seg_mid.f0_hz, 0.0, sp.onset_rd, raw_loc)
                                 },
                             );
@@ -6782,7 +6992,12 @@ pub fn compile_singing(
                                 t_rel + (t_seg1 - t_rel) * 0.55,
                                 KnotProps {
                                     ah: ah_lvl * 0.65,
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(
                                         p_seg_end.f0_hz,
                                         0.0,
@@ -6869,7 +7084,7 @@ pub fn compile_singing(
                         }
                     } else if sp.kind == EnglishConsonantKind::Fricative {
                         let is_voiced = sp.voiced;
-                        let next_is_stop = next_in_cluster.map_or(false, |nic| {
+                        let next_is_stop = next_in_cluster.is_some_and(|nic| {
                             matches!(
                                 nic.spec.kind,
                                 EnglishConsonantKind::StopUnasp
@@ -6945,7 +7160,12 @@ pub fn compile_singing(
                             b.push_knot(
                                 t_seg0 + 0.004,
                                 KnotProps {
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(
                                         p_seg_mid.f0_hz,
                                         0.0,
@@ -6958,7 +7178,12 @@ pub fn compile_singing(
                                 t_seg0 + seg_dur * 0.52,
                                 KnotProps {
                                     ah: ah_rel * 0.65,
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(
                                         p_seg_end.f0_hz,
                                         0.0,
@@ -7167,14 +7392,24 @@ pub fn compile_singing(
                                     bw_base[2],
                                     bw_base[3],
                                 ]),
-                                ..KnotProps::simple(p_seg_end.f0_hz, 0.10, base_rd + 0.10, closed_loc)
+                                ..KnotProps::simple(
+                                    p_seg_end.f0_hz,
+                                    0.10,
+                                    base_rd + 0.10,
+                                    closed_loc,
+                                )
                             },
                         );
                         b.push_knot(
                             t_seg1 - 0.0015,
                             KnotProps {
                                 bw: Some(b.singing_bw(p_seg_end.f0_hz, false)),
-                                ..KnotProps::simple(p_seg_end.f0_hz, 0.52, base_rd + 0.02, closed_loc)
+                                ..KnotProps::simple(
+                                    p_seg_end.f0_hz,
+                                    0.52,
+                                    base_rd + 0.02,
+                                    closed_loc,
+                                )
                             },
                         );
                         let bp = sp.bp.unwrap_or([1850.0, 5600.0]);
@@ -7295,7 +7530,12 @@ pub fn compile_singing(
                                     0.0
                                 },
                                 bw: Some(b.singing_bw(p_seg_mid.f0_hz, false)),
-                                ..KnotProps::simple(p_seg_mid.f0_hz, son_av, g_state.rd + 0.04, closed_loc)
+                                ..KnotProps::simple(
+                                    p_seg_mid.f0_hz,
+                                    son_av,
+                                    g_state.rd + 0.04,
+                                    closed_loc,
+                                )
                             },
                         );
                         b.push_knot(
@@ -7329,9 +7569,7 @@ pub fn compile_singing(
                     }
                 }
             } else if !b.prev_ended_voiced {
-                if t_beat >= 0.007
-                    && b.knots.last().map_or(true, |last| t_beat - last.t >= 0.006)
-                {
+                if t_beat >= 0.007 && b.knots.last().is_none_or(|last| t_beat - last.t >= 0.006) {
                     b.push_knot(
                         t_beat - 0.005,
                         KnotProps {
@@ -7341,7 +7579,12 @@ pub fn compile_singing(
                                 bw_base[2],
                                 bw_base[3],
                             ]),
-                            ..KnotProps::simple(p_beat.f0_hz, 0.0, base_rd + 0.14, tuned_onset_vowel)
+                            ..KnotProps::simple(
+                                p_beat.f0_hz,
+                                0.0,
+                                base_rd + 0.14,
+                                tuned_onset_vowel,
+                            )
                         },
                     );
                 }
@@ -7363,7 +7606,8 @@ pub fn compile_singing(
             let mut sonorant_codas: Vec<&EnglishSingingConsonantItem> = Vec::new();
             let mut obstruent_codas: Vec<&EnglishSingingConsonantItem> = Vec::new();
             for c_item in effective_codas {
-                let c_spec = english_consonant_spec(&c_item.spec_key).unwrap_or(&fallback_en_t_unasp);
+                let c_spec =
+                    english_consonant_spec(&c_item.spec_key).unwrap_or(&fallback_en_t_unasp);
                 if c_spec.sonorant && obstruent_codas.is_empty() {
                     sonorant_codas.push(c_item);
                 } else {
@@ -7371,17 +7615,17 @@ pub fn compile_singing(
                 }
             }
 
-            let next_has_consonant_onset = next_it.map_or(false, |nxt| {
+            let next_has_consonant_onset = next_it.is_some_and(|nxt| {
                 nxt.spec.kind == SubNoteKind::Lyric
                     && nxt.spec.lang == SingingLanguage::En
                     && nxt
                         .spec
                         .en_syl
                         .as_ref()
-                        .map_or(false, |es| !es.onset.is_empty())
+                        .is_some_and(|es| !es.onset.is_empty())
             });
             let is_phrase_end_or_rest =
-                next_it.map_or(true, |nxt| nxt.spec.kind == SubNoteKind::Rest);
+                next_it.is_none_or(|nxt| nxt.spec.kind == SubNoteKind::Rest);
 
             let mut son_coda_dur = 0.0_f64;
             let mut obs_coda_dur = 0.0_f64;
@@ -7463,10 +7707,8 @@ pub fn compile_singing(
             };
 
             let t_offglide_start = t_vowel_end - offglide_dur;
-            let nuc_form_base = b.get_raw_speech_formants_for_lang(
-                SingingLanguage::En,
-                &en_syl.primary_vowel_key,
-            );
+            let nuc_form_base =
+                b.get_raw_speech_formants_for_lang(SingingLanguage::En, &en_syl.primary_vowel_key);
             let off_form_base = if has_diphthong_offglide || has_rhotic_tail {
                 en_syl
                     .offglide_vowel_key
@@ -7572,9 +7814,9 @@ pub fn compile_singing(
                 0.010
             };
             let v_steps = ((vowel_dur / v_step_sec).ceil() as usize).max(4);
-            let first_coda_is_nasal = sonorant_codas.first().map_or(false, |sc| {
+            let first_coda_is_nasal = sonorant_codas.first().is_some_and(|sc| {
                 english_consonant_spec(&sc.spec_key)
-                    .map_or(false, |sp| sp.kind == EnglishConsonantKind::Nasal)
+                    .is_some_and(|sp| sp.kind == EnglishConsonantKind::Nasal)
             });
             let coda_nas_z = match sonorant_codas.first().map(|sc| sc.sym.as_str()) {
                 Some("M") => nas_zero_m,
@@ -7644,8 +7886,8 @@ pub fn compile_singing(
                 };
                 if let Some(loc_f) = onset_locus_form {
                     if dt_from_beat < onset_trans_sec && onset_locus_weight > 0.01 {
-                        let w_loc = onset_locus_weight
-                            * (1.0 - dt_from_beat / onset_trans_sec).powf(1.55);
+                        let w_loc =
+                            onset_locus_weight * (1.0 - dt_from_beat / onset_trans_sec).powf(1.55);
                         tuned_form = blend_formants(tuned_form, loc_f, w_loc);
                     }
                 } else if b.prev_ended_voiced && dt_from_beat < carry_window {
@@ -7800,8 +8042,7 @@ pub fn compile_singing(
             if !sonorant_codas.is_empty() && son_coda_dur > 0.005 {
                 let each_son_dur = son_coda_dur / (sonorant_codas.len() as f64);
                 for (s_idx, s_item) in sonorant_codas.iter().enumerate() {
-                    let s_spec =
-                        english_consonant_spec(&s_item.spec_key).unwrap_or(&fallback_en_n);
+                    let s_spec = english_consonant_spec(&s_item.spec_key).unwrap_or(&fallback_en_n);
                     let is_last_coda_overall =
                         s_idx + 1 == sonorant_codas.len() && obstruent_codas.is_empty();
                     let next_coda_is_voiceless = s_idx + 1 == sonorant_codas.len()
@@ -7920,7 +8161,11 @@ pub fn compile_singing(
                         b.push_knot(
                             t_c,
                             KnotProps {
-                                breathy_ah: if av_c > 0.01 { g_at.breathy_ah * 0.65 } else { 0.0 },
+                                breathy_ah: if av_c > 0.01 {
+                                    g_at.breathy_ah * 0.65
+                                } else {
+                                    0.0
+                                },
                                 tilt_db: Some(g_at.tilt_db),
                                 w_nas: w_nas_c,
                                 nas_zero_hz: Some(nz),
@@ -7952,8 +8197,8 @@ pub fn compile_singing(
             if !obstruent_codas.is_empty() && obs_coda_dur > 0.005 {
                 let each_obs_dur = obs_coda_dur / (obstruent_codas.len() as f64);
                 for (o_idx, o_item) in obstruent_codas.iter().enumerate() {
-                    let o_spec = english_consonant_spec(&o_item.spec_key)
-                        .unwrap_or(&fallback_en_t_unasp);
+                    let o_spec =
+                        english_consonant_spec(&o_item.spec_key).unwrap_or(&fallback_en_t_unasp);
                     let is_last_obs = o_idx + 1 == obstruent_codas.len();
                     let t_o0 = coda_cursor;
                     let t_o1 = if is_last_obs {
@@ -8025,7 +8270,12 @@ pub fn compile_singing(
                             b.push_knot(
                                 t_o0 + 0.002,
                                 KnotProps {
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(
                                         p_mid.f0_hz,
                                         0.0,
@@ -8037,7 +8287,12 @@ pub fn compile_singing(
                             b.push_knot(
                                 t_o1 - 0.002,
                                 KnotProps {
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(p_mid.f0_hz, 0.0, 1.30, obs_loc)
                                 },
                             );
@@ -8077,7 +8332,12 @@ pub fn compile_singing(
                             b.push_knot(
                                 t_o1,
                                 KnotProps {
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(p_mid.f0_hz, 0.0, 1.36, obs_loc)
                                 },
                             );
@@ -8085,7 +8345,12 @@ pub fn compile_singing(
                             b.push_knot(
                                 t_o0 + 0.002,
                                 KnotProps {
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(p_mid.f0_hz, 0.0, 1.30, obs_loc)
                                 },
                             );
@@ -8093,14 +8358,24 @@ pub fn compile_singing(
                                 t_rel + (t_o1 - t_rel) * 0.35,
                                 KnotProps {
                                     ah: 0.14,
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(p_mid.f0_hz, 0.0, 1.38, obs_loc)
                                 },
                             );
                             b.push_knot(
                                 t_o1,
                                 KnotProps {
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(p_mid.f0_hz, 0.0, 1.38, obs_loc)
                                 },
                             );
@@ -8218,14 +8493,24 @@ pub fn compile_singing(
                                 t_o0 + 0.003,
                                 KnotProps {
                                     ah: 0.06,
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(p_mid.f0_hz, 0.0, 1.28, obs_loc)
                                 },
                             );
                             b.push_knot(
                                 t_o1,
                                 KnotProps {
-                                    bw: Some([open_glot_bw1, open_glot_bw2, bw_base[2], bw_base[3]]),
+                                    bw: Some([
+                                        open_glot_bw1,
+                                        open_glot_bw2,
+                                        bw_base[2],
+                                        bw_base[3],
+                                    ]),
                                     ..KnotProps::simple(p_mid.f0_hz, 0.0, 1.34, obs_loc)
                                 },
                             );
@@ -8293,7 +8578,7 @@ pub fn compile_singing(
                 && !sonorant_codas.is_empty()
                 && obstruent_codas.is_empty()
                 && english_consonant_spec(&sonorant_codas.last().unwrap().spec_key)
-                    .map_or(false, |sp| sp.kind == EnglishConsonantKind::Nasal);
+                    .is_some_and(|sp| sp.kind == EnglishConsonantKind::Nasal);
 
             notes_gt.push(SingingNoteGroundTruth {
                 index: i,
@@ -8384,8 +8669,11 @@ pub fn compile_singing(
                     } else {
                         (if is_asp { 0.013_f64 } else { 0.008_f64 }).min(pre_dur * 0.46)
                     };
-                    let cl_dur =
-                        clamp(pre_dur * cl_frac, 0.006, 0.006_f64.max(pre_dur - min_post_rel));
+                    let cl_dur = clamp(
+                        pre_dur * cl_frac,
+                        0.006,
+                        0.006_f64.max(pre_dur - min_post_rel),
+                    );
                     let t_rel = t_cons_start + cl_dur;
                     let burst_dur = clamp(
                         sp.burst_sec.unwrap_or(0.007),
@@ -8433,8 +8721,7 @@ pub fn compile_singing(
                     } else {
                         0.14
                     };
-                    let ah_peak =
-                        0.66_f64.min(ah_base * (1.0 + 0.65 * (fast_clarity_gain - 1.0)));
+                    let ah_peak = 0.66_f64.min(ah_base * (1.0 + 0.65 * (fast_clarity_gain - 1.0)));
                     b.push_knot(
                         t_rel + (t_beat - t_rel) * 0.45,
                         KnotProps {
@@ -8478,11 +8765,7 @@ pub fn compile_singing(
                         peak2: Some(spec_peaks[1] * cons_freq_scale),
                         bw1: Some(sp.bw.map_or(340.0, |v| v[0]) * cons_freq_scale),
                         bw2: Some(sp.bw.map_or(560.0, |v| v[1]) * cons_freq_scale),
-                        hp_stages: Some(if is_aff {
-                            2
-                        } else {
-                            sp.hp_stages.unwrap_or(1)
-                        }),
+                        hp_stages: Some(if is_aff { 2 } else { sp.hp_stages.unwrap_or(1) }),
                         soft_lp_hz: sp.soft_lp_hz.map(|s| s * cons_freq_scale),
                         step_mix: Some(sp.step_mix.unwrap_or(0.36)),
                         amp_rel: Some(
@@ -8523,9 +8806,10 @@ pub fn compile_singing(
                             hp_stages: Some(sp.hp_stages.unwrap_or(2)),
                             lp_stages: Some(sp.lp_stages.unwrap_or(1)),
                             soft_lp_hz: sp.soft_lp_hz.map(|s| s * cons_freq_scale),
-                            amp_rel: Some(0.34_f64.min(
-                                sp.fric_amp.unwrap_or(0.15) * 0.86 * fast_clarity_gain,
-                            )),
+                            amp_rel: Some(
+                                0.34_f64
+                                    .min(sp.fric_amp.unwrap_or(0.15) * 0.86 * fast_clarity_gain),
+                            ),
                             attack_ms: Some(0.8),
                             crest_frac: Some(0.22),
                             end_floor: Some(0.08),
@@ -8533,7 +8817,8 @@ pub fn compile_singing(
                         });
                     }
 
-                    b.landmarks.extend_from_slice(&[t_cons_start, t_rel, t_beat]);
+                    b.landmarks
+                        .extend_from_slice(&[t_cons_start, t_rel, t_beat]);
                     b.add_phone(
                         t_rel,
                         t_beat,
@@ -8787,9 +9072,7 @@ pub fn compile_singing(
                 ini_nas_zero = ja_onset_res.ini_nas_zero;
             }
         } else if !b.prev_ended_voiced {
-            if t_beat >= 0.007
-                && b.knots.last().map_or(true, |last| t_beat - last.t >= 0.006)
-            {
+            if t_beat >= 0.007 && b.knots.last().is_none_or(|last| t_beat - last.t >= 0.006) {
                 b.push_knot(
                     t_beat - 0.005,
                     KnotProps {
@@ -8826,7 +9109,9 @@ pub fn compile_singing(
             } else {
                 0.0
             };
-            let t_n_end = (t_beat + 0.024).max(t_rime_end - n_sokuon_dur).min(t_rime_end);
+            let t_n_end = (t_beat + 0.024)
+                .max(t_rime_end - n_sokuon_dur)
+                .min(t_rime_end);
             let n_dur = (t_n_end - t_beat).max(1e-4);
             let next_ja_syl = next_it
                 .and_then(|nxt| nxt.sustained_spec.as_ref())
@@ -8839,10 +9124,8 @@ pub fn compile_singing(
                 _ => (None, None),
             };
             let nas_allo = resolve_moraic_nasal_allophone(nxt_c, nxt_v);
-            let base_nas_form = b.get_raw_speech_formants_for_lang(
-                SingingLanguage::Ja,
-                nas_allo.vowel_key,
-            );
+            let base_nas_form =
+                b.get_raw_speech_formants_for_lang(SingingLanguage::Ja, nas_allo.vowel_key);
             let nas_z = nas_allo.nas_zero_female * cons_freq_scale;
             let step_count = ((n_dur / 0.012).ceil() as usize).max(4);
 
@@ -8889,7 +9172,11 @@ pub fn compile_singing(
                 b.push_knot(
                     t_k,
                     KnotProps {
-                        breathy_ah: if av_k > 0.01 { g_at.breathy_ah * 0.65 } else { 0.0 },
+                        breathy_ah: if av_k > 0.01 {
+                            g_at.breathy_ah * 0.65
+                        } else {
+                            0.0
+                        },
                         tilt_db: Some(g_at.tilt_db),
                         w_nas: if av_k > 0.03 { nas_allo.w_nas } else { 0.0 },
                         nas_zero_hz: Some(nas_z),
@@ -8955,18 +9242,19 @@ pub fn compile_singing(
             m2_dummy.ja_cons = Some(m2.cons.clone());
             m2_dummy.ja_vowel = Some(m2.vowel.clone());
             m2_dummy.ja_geminate = m2.geminate;
-            let c2_pre_info = estimate_raw_pre_utterance_sec(
-                &m2_dummy,
-                it.consonant_velocity,
-                false,
-                half_dur,
-            );
+            let c2_pre_info =
+                estimate_raw_pre_utterance_sec(&m2_dummy, it.consonant_velocity, false, half_dur);
             let max_c2 = if m2.geminate {
                 0.092_f64.min(half_dur * 0.52)
             } else {
                 0.056_f64.min(half_dur * 0.42)
             };
-            let min_c2 = (if m2.cons == "ɾ" { 0.016_f64 } else { 0.020_f64 }).min(max_c2);
+            let min_c2 = (if m2.cons == "ɾ" {
+                0.016_f64
+            } else {
+                0.020_f64
+            })
+            .min(max_c2);
             let c2_dur = if c2_pre_info.raw_pre_sec > 0.001 {
                 clamp(c2_pre_info.raw_pre_sec * 0.88, min_c2, max_c2)
             } else {
@@ -9095,8 +9383,7 @@ pub fn compile_singing(
                 has_ja_trailing_sokuon: !it.defers_tail_to_melisma && active_sub.ja_trailing_sokuon,
                 next_ja_syl_for_tail: next_ja_syl_after_m2,
                 span_next_is_voiced: next_is_voiced_continuation,
-                is_phrase_end_span: next_it
-                    .map_or(true, |nxt| nxt.spec.kind == SubNoteKind::Rest),
+                is_phrase_end_span: next_it.is_none_or(|nxt| nxt.spec.kind == SubNoteKind::Rest),
                 has_next_score_item: next_it.is_some(),
                 span_same_pitch_vowel_reonset: m2_same_vowel_reonset,
                 span_next_same_pitch_vowel_reonset: next_same_pitch_vowel_reonset,
@@ -9202,8 +9489,7 @@ pub fn compile_singing(
                     && active_sub.ja_trailing_sokuon,
                 next_ja_syl_for_tail,
                 span_next_is_voiced: next_is_voiced_continuation,
-                is_phrase_end_span: next_it
-                    .map_or(true, |nxt| nxt.spec.kind == SubNoteKind::Rest),
+                is_phrase_end_span: next_it.is_none_or(|nxt| nxt.spec.kind == SubNoteKind::Rest),
                 has_next_score_item: next_it.is_some(),
                 span_same_pitch_vowel_reonset: it.same_pitch_vowel_reonset,
                 span_next_same_pitch_vowel_reonset: next_same_pitch_vowel_reonset,
@@ -9246,14 +9532,16 @@ pub fn compile_singing(
 
     b.landmarks
         .sort_by(|a, b_val| a.partial_cmp(b_val).unwrap_or(std::cmp::Ordering::Equal));
-    b.events_gt
-        .sort_by(|a, b_val| a.t.partial_cmp(&b_val.t).unwrap_or(std::cmp::Ordering::Equal));
+    b.events_gt.sort_by(|a, b_val| {
+        a.t.partial_cmp(&b_val.t)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let resolved_plan_vp = match options.and_then(|o| o.voice_print.clone()) {
         Some(vp) => Some(vp),
-        None => options
-            .and_then(|o| o.voice_slice.as_ref())
-            .map(|sl| VoicePrintSetting::Custom(extract_voice_print(&sl.pcm, sl.sample_rate, None))),
+        None => options.and_then(|o| o.voice_slice.as_ref()).map(|sl| {
+            VoicePrintSetting::Custom(extract_voice_print(&sl.pcm, sl.sample_rate, None))
+        }),
     };
 
     let plan = SynthesisPlan {
@@ -9405,7 +9693,7 @@ mod tests {
                             k.t
                         );
                         assert!(
-                            f5 < 7072.0 && f5 < 8000.0,
+                            f5 < 7072.0,
                             "style={style:?} voice={voice:?} t={}: F5 ({f5}) exceeds Nyquist safety ceiling",
                             k.t
                         );
@@ -9584,4 +9872,3 @@ mod tests {
         }
     }
 }
-

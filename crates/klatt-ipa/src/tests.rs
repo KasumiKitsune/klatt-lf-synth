@@ -89,7 +89,8 @@ fn test_selective_nfd_cedilla_and_diacritics() {
     assert_eq!(syls[0].nucleus.base, "a");
 
     let t_ipa = parse_ipa_sequence("/á à â a̋ ȁ/", None);
-    let s_ipa: Vec<&ParsedIpaSyllableToken> = t_ipa.iter().filter_map(|t| t.as_syllable()).collect();
+    let s_ipa: Vec<&ParsedIpaSyllableToken> =
+        t_ipa.iter().filter_map(|t| t.as_syllable()).collect();
     assert_eq!(s_ipa.len(), 5);
     assert_eq!(s_ipa[0].tone.targets, vec![4.0, 4.0]);
     assert_eq!(s_ipa[1].tone.targets, vec![2.0, 2.0]);
@@ -124,10 +125,7 @@ fn test_cantonese_nine_tones_and_entering_tones() {
     assert_eq!(s0.coda[0].base, "ŋ");
     assert_eq!(s0.tone.targets, vec![3.0, 5.0]);
 
-    let nine = compile_ipa_utterance(
-        "/si˥˥ si˧˥ si˧˧ si˨˩ si˩˧ si˨˨ sɪk˥ sɛk˧ sɪk˨/",
-        None,
-    );
+    let nine = compile_ipa_utterance("/si˥˥ si˧˥ si˧˧ si˨˩ si˩˧ si˨˨ sɪk˥ sɛk˧ sɪk˨/", None);
     assert_eq!(nine.meta.syllable_count, 9);
     assert!(nine.meta.has_lexical_tone);
 
@@ -172,10 +170,26 @@ fn test_shanghai_wu_slack_voice_and_mandarin_apical_vowels() {
     let s2 = wu.tokens[2].as_syllable().unwrap();
     assert_eq!(s2.onset[0].base, "ɦ");
 
-    let p_plain = parse_ipa_sequence("/pa/", None)[0].as_syllable().unwrap().onset[0].clone();
-    let p_asp = parse_ipa_sequence("/pʰa/", None)[0].as_syllable().unwrap().onset[0].clone();
-    let b_voiced = parse_ipa_sequence("/ba/", None)[0].as_syllable().unwrap().onset[0].clone();
-    let b_slack = parse_ipa_sequence("/bʱa/", None)[0].as_syllable().unwrap().onset[0].clone();
+    let p_plain = parse_ipa_sequence("/pa/", None)[0]
+        .as_syllable()
+        .unwrap()
+        .onset[0]
+        .clone();
+    let p_asp = parse_ipa_sequence("/pʰa/", None)[0]
+        .as_syllable()
+        .unwrap()
+        .onset[0]
+        .clone();
+    let b_voiced = parse_ipa_sequence("/ba/", None)[0]
+        .as_syllable()
+        .unwrap()
+        .onset[0]
+        .clone();
+    let b_slack = parse_ipa_sequence("/bʱa/", None)[0]
+        .as_syllable()
+        .unwrap()
+        .onset[0]
+        .clone();
 
     let sp_plain = resolve_ipa_consonant_spec(&p_plain, VoiceGender::Female);
     let sp_asp = resolve_ipa_consonant_spec(&p_asp, VoiceGender::Female);
@@ -192,9 +206,12 @@ fn test_shanghai_wu_slack_voice_and_mandarin_apical_vowels() {
 
     let ap = parse_ipa_sequence("/tsɿ˥˥ tʂʅ˥˩ tɕi˥˥/", None);
     assert_eq!(ap.len(), 3);
-    let v_dent = resolve_ipa_vowel_target(&ap[0].as_syllable().unwrap().nucleus, VoiceGender::Female);
-    let v_retro = resolve_ipa_vowel_target(&ap[1].as_syllable().unwrap().nucleus, VoiceGender::Female);
-    let v_pal = resolve_ipa_vowel_target(&ap[2].as_syllable().unwrap().nucleus, VoiceGender::Female);
+    let v_dent =
+        resolve_ipa_vowel_target(&ap[0].as_syllable().unwrap().nucleus, VoiceGender::Female);
+    let v_retro =
+        resolve_ipa_vowel_target(&ap[1].as_syllable().unwrap().nucleus, VoiceGender::Female);
+    let v_pal =
+        resolve_ipa_vowel_target(&ap[2].as_syllable().unwrap().nucleus, VoiceGender::Female);
     assert!(v_pal.formants[1] > v_retro.formants[1]);
     assert!(v_dent.formants[2] > v_retro.formants[2] + 500.0);
 }
@@ -254,10 +271,16 @@ fn test_typescript_golden_numerical_parity() {
             diffs.push(format!("{id}: seed {} vs {exp_seed}", res.plan.seed));
         }
         if res.plan.knots.len() != exp_knots {
-            diffs.push(format!("{id}: knots {} vs {exp_knots}", res.plan.knots.len()));
+            diffs.push(format!(
+                "{id}: knots {} vs {exp_knots}",
+                res.plan.knots.len()
+            ));
         }
         if res.plan.consonants.len() != exp_cons {
-            diffs.push(format!("{id}: cons {} vs {exp_cons}", res.plan.consonants.len()));
+            diffs.push(format!(
+                "{id}: cons {} vs {exp_cons}",
+                res.plan.consonants.len()
+            ));
         }
         let mid = &res.plan.knots[res.plan.knots.len() / 2];
         let got = [
@@ -269,7 +292,11 @@ fn test_typescript_golden_numerical_parity() {
             mid.f2.unwrap(),
             mid.f3.unwrap(),
         ];
-        if got.iter().zip(exp_mid.iter()).any(|(g, e)| (g - e).abs() >= 1e-9) {
+        if got
+            .iter()
+            .zip(exp_mid.iter())
+            .any(|(g, e)| (g - e).abs() >= 1e-9)
+        {
             diffs.push(format!("{id}: mid={got:?} vs {exp_mid:?}"));
         }
     }
@@ -343,20 +370,37 @@ fn test_p0_ejectives_clicks_implosives_epiglottals_and_affricates() {
             "ejective {} must not split into bogus extra onset segment",
             ej_ipa
         );
-        assert!(syl.onset[0].modifiers.ejective, "ejective flag on {}", ej_ipa);
+        assert!(
+            syl.onset[0].modifiers.ejective,
+            "ejective flag on {}",
+            ej_ipa
+        );
         let sp = resolve_ipa_consonant_spec(&syl.onset[0], VoiceGender::Female);
         assert!(sp.ejective);
         assert_eq!(sp.transient_mode.as_deref(), Some("ejective"));
         assert_eq!(sp.ah_level, 0.0, "ejective must have silent glottalic lag");
         assert!(sp.vot_sec >= 0.030);
         // Should have silent lag closure after release
-        assert!(res.plan.stop_closures.len() >= 2, "ejective lag closure on {}", ej_ipa);
+        assert!(
+            res.plan.stop_closures.len() >= 2,
+            "ejective lag closure on {}",
+            ej_ipa
+        );
     }
 
     // 2. All 5 clicks + click accompaniments + X-SAMPA conversion
     assert_eq!(xsampa_to_ipa(r"O\a |\a !\a =\a |\|\a"), "ʘa ǀa ǃa ǂa ǁa");
     for click_ipa in [
-        "/ʘa/", "/ǀa/", "/ǃa/", "/ǂa/", "/ǁa/", "/k͡ǃa/", "/ɡ͡ǃa/", "/ŋ͡ǃa/", "/q͡ǃa/", "/ɡǃa/",
+        "/ʘa/",
+        "/ǀa/",
+        "/ǃa/",
+        "/ǂa/",
+        "/ǁa/",
+        "/k͡ǃa/",
+        "/ɡ͡ǃa/",
+        "/ŋ͡ǃa/",
+        "/q͡ǃa/",
+        "/ɡǃa/",
         "/ŋǃa/",
     ] {
         let res = compile_ipa_utterance(click_ipa, None);
@@ -364,7 +408,12 @@ fn test_p0_ejectives_clicks_implosives_epiglottals_and_affricates() {
         let syl = res.tokens[0].as_syllable().unwrap();
         assert_eq!(syl.onset.len(), 1, "click {} onset fused", click_ipa);
         let sp = resolve_ipa_consonant_spec(&syl.onset[0], VoiceGender::Female);
-        assert_eq!(sp.transient_mode.as_deref(), Some("click"), "click mode on {}", click_ipa);
+        assert_eq!(
+            sp.transient_mode.as_deref(),
+            Some("click"),
+            "click mode on {}",
+            click_ipa
+        );
         assert!(sp.peak3.is_some(), "click 3rd peak on {}", click_ipa);
         assert!(
             res.plan
@@ -375,7 +424,11 @@ fn test_p0_ejectives_clicks_implosives_epiglottals_and_affricates() {
             click_ipa
         );
     }
-    let nas_click = parse_ipa_sequence("/ŋ͡ǃa/", None)[0].as_syllable().unwrap().onset[0].clone();
+    let nas_click = parse_ipa_sequence("/ŋ͡ǃa/", None)[0]
+        .as_syllable()
+        .unwrap()
+        .onset[0]
+        .clone();
     let nas_click_sp = resolve_ipa_consonant_spec(&nas_click, VoiceGender::Female);
     assert!(nas_click_sp.voiced);
     assert!(nas_click_sp.w_nas >= 0.80);
@@ -396,9 +449,31 @@ fn test_p0_ejectives_clicks_implosives_epiglottals_and_affricates() {
 
     // 4. Epiglottals, labial-velars, missing pulmonics, and all 12 new affricates
     for exotic in [
-        "/ʡa/", "/ʜa/", "/ʢa/", "/k͡pa/", "/ɡ͡ba/", "/ŋ͡ma/", "/ɱa/", "/ⱱa/", "/ɺa/", "/ɭa/",
-        "/ʟa/", "/ʍa/", "/ɧa/", "/pfa/", "/bva/", "/ɖ͡ʐa/", "/t͡ɬa/", "/d͡ɮa/", "/c͡ça/", "/ɟ͡ʝa/",
-        "/k͡xa/", "/ɡ͡ɣa/", "/t͡θa/", "/d͡ða/", "/q͡χa/",
+        "/ʡa/",
+        "/ʜa/",
+        "/ʢa/",
+        "/k͡pa/",
+        "/ɡ͡ba/",
+        "/ŋ͡ma/",
+        "/ɱa/",
+        "/ⱱa/",
+        "/ɺa/",
+        "/ɭa/",
+        "/ʟa/",
+        "/ʍa/",
+        "/ɧa/",
+        "/pfa/",
+        "/bva/",
+        "/ɖ͡ʐa/",
+        "/t͡ɬa/",
+        "/d͡ɮa/",
+        "/c͡ça/",
+        "/ɟ͡ʝa/",
+        "/k͡xa/",
+        "/ɡ͡ɣa/",
+        "/t͡θa/",
+        "/d͡ða/",
+        "/q͡χa/",
     ] {
         let res = compile_ipa_utterance(exotic, None);
         assert_eq!(res.meta.syllable_count, 1, "exotic {}", exotic);
@@ -428,11 +503,17 @@ fn test_p1_acoustics_nasals_laterals_diacritics_trills_geminates_and_prosody() {
 
     // 2. Rhotic ɝ vs ɚ separation
     let er_open = resolve_ipa_vowel_target(
-        &parse_ipa_sequence("/ɝ/", None)[0].as_syllable().unwrap().nucleus,
+        &parse_ipa_sequence("/ɝ/", None)[0]
+            .as_syllable()
+            .unwrap()
+            .nucleus,
         VoiceGender::Female,
     );
     let er_mid = resolve_ipa_vowel_target(
-        &parse_ipa_sequence("/ɚ/", None)[0].as_syllable().unwrap().nucleus,
+        &parse_ipa_sequence("/ɚ/", None)[0]
+            .as_syllable()
+            .unwrap()
+            .nucleus,
         VoiceGender::Female,
     );
     assert!(
@@ -444,7 +525,10 @@ fn test_p1_acoustics_nasals_laterals_diacritics_trills_geminates_and_prosody() {
 
     // 3. Nasalized vowel uses direct pole-zero + FN2
     let nas_v = resolve_ipa_vowel_target(
-        &parse_ipa_sequence("/bɔ̃/", None)[0].as_syllable().unwrap().nucleus,
+        &parse_ipa_sequence("/bɔ̃/", None)[0]
+            .as_syllable()
+            .unwrap()
+            .nucleus,
         VoiceGender::Female,
     );
     assert!(nas_v.nas_zero_direct);
@@ -453,15 +537,24 @@ fn test_p1_acoustics_nasals_laterals_diacritics_trills_geminates_and_prosody() {
 
     // 4. Place-specific lateral antiformant zeros (ɫ < l < ʎ)
     let lat_dark = resolve_ipa_consonant_spec(
-        &parse_ipa_sequence("/ɫa/", None)[0].as_syllable().unwrap().onset[0],
+        &parse_ipa_sequence("/ɫa/", None)[0]
+            .as_syllable()
+            .unwrap()
+            .onset[0],
         VoiceGender::Female,
     );
     let lat_clear = resolve_ipa_consonant_spec(
-        &parse_ipa_sequence("/la/", None)[0].as_syllable().unwrap().onset[0],
+        &parse_ipa_sequence("/la/", None)[0]
+            .as_syllable()
+            .unwrap()
+            .onset[0],
         VoiceGender::Female,
     );
     let lat_pal = resolve_ipa_consonant_spec(
-        &parse_ipa_sequence("/ʎa/", None)[0].as_syllable().unwrap().onset[0],
+        &parse_ipa_sequence("/ʎa/", None)[0]
+            .as_syllable()
+            .unwrap()
+            .onset[0],
         VoiceGender::Female,
     );
     assert!(lat_dark.lat_zero_hz.unwrap() < lat_clear.lat_zero_hz.unwrap());
@@ -469,29 +562,52 @@ fn test_p1_acoustics_nasals_laterals_diacritics_trills_geminates_and_prosody() {
 
     // 5. Vowel & consonant diacritics (raised/lowered/more_rounded/ATR/RTR/voiced_override/nasal+lateral release)
     let a_plain = resolve_ipa_vowel_target(
-        &parse_ipa_sequence("/a/", None)[0].as_syllable().unwrap().nucleus,
+        &parse_ipa_sequence("/a/", None)[0]
+            .as_syllable()
+            .unwrap()
+            .nucleus,
         VoiceGender::Female,
     );
     let a_raised = resolve_ipa_vowel_target(
-        &parse_ipa_sequence("/a\u{031D}/", None)[0].as_syllable().unwrap().nucleus,
+        &parse_ipa_sequence("/a\u{031D}/", None)[0]
+            .as_syllable()
+            .unwrap()
+            .nucleus,
         VoiceGender::Female,
     );
     assert!(a_raised.formants[0] < a_plain.formants[0] - 40.0);
 
     let s_voiced = resolve_ipa_consonant_spec(
-        &parse_ipa_sequence("/s\u{032C}a/", None)[0].as_syllable().unwrap().onset[0],
+        &parse_ipa_sequence("/s\u{032C}a/", None)[0]
+            .as_syllable()
+            .unwrap()
+            .onset[0],
         VoiceGender::Female,
     );
     assert!(s_voiced.voiced && s_voiced.hold_av >= 0.50);
 
-    let d_nas_rel = parse_ipa_sequence("/dⁿa/", None)[0].as_syllable().unwrap().onset[0].clone();
+    let d_nas_rel = parse_ipa_sequence("/dⁿa/", None)[0]
+        .as_syllable()
+        .unwrap()
+        .onset[0]
+        .clone();
     assert!(d_nas_rel.modifiers.nasal_release);
-    let t_lat_rel = parse_ipa_sequence("/tˡa/", None)[0].as_syllable().unwrap().onset[0].clone();
+    let t_lat_rel = parse_ipa_sequence("/tˡa/", None)[0]
+        .as_syllable()
+        .unwrap()
+        .onset[0]
+        .clone();
     assert!(t_lat_rel.modifiers.lateral_release);
 
     // 6. Voiceless trill /r̥a/, geminate trill /rːa/, raised trill /r̝a/
     let vl_trill = compile_ipa_utterance("/r\u{0325}a/", None);
-    let onset_end = vl_trill.ground_truth.phones.iter().find(|p| p.role == "onset").unwrap().xmax;
+    let onset_end = vl_trill
+        .ground_truth
+        .phones
+        .iter()
+        .find(|p| p.role == "onset")
+        .unwrap()
+        .xmax;
     assert!(
         vl_trill
             .plan
@@ -525,7 +641,10 @@ fn test_p1_acoustics_nasals_laterals_diacritics_trills_geminates_and_prosody() {
         .iter()
         .filter(|c| c.kind.as_deref() == Some("burst"))
         .count();
-    assert_eq!(t_bursts, 1, "/ˈfat.to/ should merge coda-t + onset-t into a single burst");
+    assert_eq!(
+        t_bursts, 1,
+        "/ˈfat.to/ should merge coda-t + onset-t into a single burst"
+    );
 
     // 8. SpanProsodyContext propagation (question rise + declination offset)
     let base_res = compile_ipa_utterance("/ba.na.na/", None);
@@ -571,7 +690,10 @@ fn test_p2_audio_critic_fixes_and_sussman_coarticulation() {
         "Nasal consonants must emit direct antiformants"
     );
     let ng_before_i = resolve_ipa_consonant_spec_for_voice(
-        &parse_ipa_sequence("/ŋi/", None)[0].as_syllable().unwrap().onset[0],
+        &parse_ipa_sequence("/ŋi/", None)[0]
+            .as_syllable()
+            .unwrap()
+            .onset[0],
         klatt_types::PhoneticsVoice::Female,
         1.0,
         Some([300.0, 2810.0, 3480.0, 4215.0]),
@@ -585,11 +707,9 @@ fn test_p2_audio_critic_fixes_and_sussman_coarticulation() {
     // 2. Clicks: all 5 (including affricated ǀ and ǁ) emit high-crest click bursts + place separation
     for click_s in ["/k͡ʘa/", "/k͡ǀa/", "/k͡ǃa/", "/k͡ǂa/", "/k͡ǁa/"] {
         let r = compile_ipa_utterance(click_s, None);
-        let click_burst = r
-            .plan
-            .consonants
-            .iter()
-            .find(|c| c.kind.as_deref() == Some("burst") && c.transient_mode.as_deref() == Some("click"));
+        let click_burst = r.plan.consonants.iter().find(|c| {
+            c.kind.as_deref() == Some("burst") && c.transient_mode.as_deref() == Some("click")
+        });
         assert!(click_burst.is_some(), "Click burst missing on {}", click_s);
         assert!(
             click_burst.unwrap().burst_peak_mul.unwrap_or(0.0) >= 4.0,
@@ -601,13 +721,19 @@ fn test_p2_audio_critic_fixes_and_sussman_coarticulation() {
     // 3. Ejectives: dead-silent glottalic lag (-54 dB) + high burst_peak_mul + 3-way p/pʰ/pʼ contrast
     let ej = compile_ipa_utterance("/pʼa/", None);
     assert!(
-        ej.plan.stop_closures.iter().any(|c| c.atten_db == Some(-54.0)),
+        ej.plan
+            .stop_closures
+            .iter()
+            .any(|c| c.atten_db == Some(-54.0)),
         "Ejective must emit dead-silent -54 dB glottalic lag closure"
     );
 
     // 4. Implosives: strong crescendo (>= 12 dB) + positive F0 jump >= 1.2 st
     let imp = resolve_ipa_consonant_spec(
-        &parse_ipa_sequence("/ɓa/", None)[0].as_syllable().unwrap().onset[0],
+        &parse_ipa_sequence("/ɓa/", None)[0]
+            .as_syllable()
+            .unwrap()
+            .onset[0],
         VoiceGender::Female,
     );
     assert!(imp.implosive_crescendo_db.unwrap_or(0.0) >= 12.0);
@@ -616,12 +742,23 @@ fn test_p2_audio_critic_fixes_and_sussman_coarticulation() {
     // 5. Pharyngeals / Epiglottals: high F1 constriction (>= 800 Hz female) + ~48-52 Hz aryepiglottic trill
     for ph in ["ʕ", "ʢ"] {
         let sp = resolve_ipa_consonant_spec(
-            &parse_ipa_sequence(&format!("/{ph}a/"), None)[0].as_syllable().unwrap().onset[0],
+            &parse_ipa_sequence(&format!("/{ph}a/"), None)[0]
+                .as_syllable()
+                .unwrap()
+                .onset[0],
             VoiceGender::Female,
         );
-        assert!(sp.locus[0] >= 800.0, "{ph} must have high F1 constriction, got {}", sp.locus[0]);
+        assert!(
+            sp.locus[0] >= 800.0,
+            "{ph} must have high F1 constriction, got {}",
+            sp.locus[0]
+        );
         if ph == "ʕ" {
-            assert!(sp.locus[1] >= 1400.0, "ʕ F2 must be >= 1400 Hz to avoid [wa], got {}", sp.locus[1]);
+            assert!(
+                sp.locus[1] >= 1400.0,
+                "ʕ F2 must be >= 1400 Hz to avoid [wa], got {}",
+                sp.locus[1]
+            );
         }
         assert!(
             sp.trill_mod_hz.unwrap_or(0.0) >= 45.0,
@@ -631,17 +768,34 @@ fn test_p2_audio_critic_fixes_and_sussman_coarticulation() {
 
     // 6. Lateral fricatives/affricates: deep zero_depth_db (-18.5 dB) + [l] lateral release glide
     let lat_f = compile_ipa_utterance("/ɬa/", None);
-    assert!(lat_f.plan.consonants.iter().any(|c| c.zero_depth_db == Some(-18.5)));
-    assert!(lat_f.plan.knots.iter().any(|k| k.w_lat.unwrap_or(0.0) >= 0.80));
+    assert!(lat_f
+        .plan
+        .consonants
+        .iter()
+        .any(|c| c.zero_depth_db == Some(-18.5)));
+    assert!(lat_f
+        .plan
+        .knots
+        .iter()
+        .any(|k| k.w_lat.unwrap_or(0.0) >= 0.80));
 
     // 7. Labial-velars k͡p/ɡ͡b emit dual bursts; retroflex ʈ has deep F3 dip (< 1900 Hz)
     let kp_res = compile_ipa_utterance("/k͡pa/", None);
     assert!(
-        kp_res.plan.consonants.iter().filter(|c| c.kind.as_deref() == Some("burst")).count() >= 2,
+        kp_res
+            .plan
+            .consonants
+            .iter()
+            .filter(|c| c.kind.as_deref() == Some("burst"))
+            .count()
+            >= 2,
         "k͡p must emit dual velar+labial bursts"
     );
     let retro_t = resolve_ipa_consonant_spec(
-        &parse_ipa_sequence("/ʈa/", None)[0].as_syllable().unwrap().onset[0],
+        &parse_ipa_sequence("/ʈa/", None)[0]
+            .as_syllable()
+            .unwrap()
+            .onset[0],
         VoiceGender::Female,
     );
     assert!(retro_t.locus[2] <= 1900.0, "ʈ F3 dip should be <= 1900 Hz");
@@ -655,13 +809,22 @@ fn test_p2_audio_critic_fixes_and_sussman_coarticulation() {
         .filter(|k| k.t > 0.15 && k.t < vow_res.plan.duration - 0.15)
         .map(|k| k.av.unwrap_or(1.0))
         .fold(1.0_f64, f64::min);
-    assert!(min_mid_av < 0.20, "Space-separated isolated vowels must have hiatus AV dip");
+    assert!(
+        min_mid_av < 0.20,
+        "Space-separated isolated vowels must have hiatus AV dip"
+    );
     let vy = resolve_ipa_vowel_target(
-        &parse_ipa_sequence("/y/", None)[0].as_syllable().unwrap().nucleus,
+        &parse_ipa_sequence("/y/", None)[0]
+            .as_syllable()
+            .unwrap()
+            .nucleus,
         VoiceGender::Female,
     );
     let vw = resolve_ipa_vowel_target(
-        &parse_ipa_sequence("/ɯ/", None)[0].as_syllable().unwrap().nucleus,
+        &parse_ipa_sequence("/ɯ/", None)[0]
+            .as_syllable()
+            .unwrap()
+            .nucleus,
         VoiceGender::Female,
     );
     assert!(vy.formants[1] >= 2250.0);
@@ -670,7 +833,10 @@ fn test_p2_audio_critic_fixes_and_sussman_coarticulation() {
     // 9. P2 Dynamic peak1_end/peak2_end coarticulation + CˤV vowel-spanning pharyngealization spread
     let su = compile_ipa_utterance("/su/", None);
     assert!(
-        su.plan.consonants.iter().any(|c| c.peak1_end.is_some() && c.peak1_end.unwrap() < c.peak1.unwrap()),
+        su.plan
+            .consonants
+            .iter()
+            .any(|c| c.peak1_end.is_some() && c.peak1_end.unwrap() < c.peak1.unwrap()),
         "Fricative /s/ before rounded /u/ must lower peak1_end"
     );
     let plain_ta = compile_ipa_utterance("/ta/", None);
@@ -714,7 +880,12 @@ fn test_reject_unknown_ipa_symbols_in_tokenizer_and_compiler() {
     }
 
     // 3. Stray punctuation/symbols must be rejected
-    for (bad, sym) in [("/ma@/", "@"), ("/ma#/", "#"), ("/ma$/", "$"), ("/ma%/", "%")] {
+    for (bad, sym) in [
+        ("/ma@/", "@"),
+        ("/ma#/", "#"),
+        ("/ma$/", "$"),
+        ("/ma%/", "%"),
+    ] {
         let err = try_parse_ipa_sequence(bad, None)
             .expect_err(&format!("Expected Err for stray symbol in {bad}"));
         assert!(
@@ -791,4 +962,3 @@ fn test_reject_unknown_ipa_symbols_in_tokenizer_and_compiler() {
     // Infallible wrapper stays panic-free
     let _silent = compile_ipa_from_tokens(&bad_tokens, None);
 }
-

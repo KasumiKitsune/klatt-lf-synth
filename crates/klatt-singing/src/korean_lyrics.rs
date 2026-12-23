@@ -2,8 +2,8 @@
 
 use klatt_korean::{
     apply_korean_phonology, compose_hangul, decompose_hangul, decompose_jungseong,
-    korean_vowel_formant_by_gender, normalize_korean_text, Choseong, Jongseong,
-    KoreanGlideKind, RawHangulSyl,
+    korean_vowel_formant_by_gender, normalize_korean_text, Choseong, Jongseong, KoreanGlideKind,
+    RawHangulSyl,
 };
 use klatt_types::{resolve_voice_profile, PhoneticsVoice};
 
@@ -43,10 +43,34 @@ pub fn korean_syllable_to_singing_ipa(
     let pal_siot = jung.palatalizes_siot();
     let onset_str = match cho {
         Choseong::Ieung => "",
-        Choseong::Giyeok => if intervocalic { "ɡ" } else { "k" },
-        Choseong::Digeut => if intervocalic { "d" } else { "t" },
-        Choseong::Bieup => if intervocalic { "b" } else { "p" },
-        Choseong::Jieut => if intervocalic { "dʑ" } else { "tɕ" },
+        Choseong::Giyeok => {
+            if intervocalic {
+                "ɡ"
+            } else {
+                "k"
+            }
+        }
+        Choseong::Digeut => {
+            if intervocalic {
+                "d"
+            } else {
+                "t"
+            }
+        }
+        Choseong::Bieup => {
+            if intervocalic {
+                "b"
+            } else {
+                "p"
+            }
+        }
+        Choseong::Jieut => {
+            if intervocalic {
+                "dʑ"
+            } else {
+                "tɕ"
+            }
+        }
         Choseong::Kieuk => "kʰ",
         Choseong::Tieut => "tʰ",
         Choseong::Pieup => "pʰ",
@@ -55,12 +79,30 @@ pub fn korean_syllable_to_singing_ipa(
         Choseong::SsangDigeut => "t",
         Choseong::SsangBieup => "p",
         Choseong::SsangJieut => "tɕ",
-        Choseong::Siot => if pal_siot { "ɕ" } else { "s" },
-        Choseong::SsangSiot => if pal_siot { "ɕ" } else { "s" },
+        Choseong::Siot => {
+            if pal_siot {
+                "ɕ"
+            } else {
+                "s"
+            }
+        }
+        Choseong::SsangSiot => {
+            if pal_siot {
+                "ɕ"
+            } else {
+                "s"
+            }
+        }
         Choseong::Hieut => "h",
         Choseong::Nieun => "n",
         Choseong::Mieum => "m",
-        Choseong::Rieul => if after_rieul_coda { "l" } else { "ɾ" },
+        Choseong::Rieul => {
+            if after_rieul_coda {
+                "l"
+            } else {
+                "ɾ"
+            }
+        }
     };
     ipa.push_str(onset_str);
 
@@ -126,7 +168,12 @@ pub fn resolve_korean_note_lyrics(
         let is_rest = parsed_midis.get(i).copied().flatten().is_none()
             || note.breath.unwrap_or(false)
             || matches!(
-                note.lyric.as_deref().unwrap_or("").trim().to_ascii_lowercase().as_str(),
+                note.lyric
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase()
+                    .as_str(),
                 "br" | "breath" | "r" | "rest"
             );
         if is_rest {

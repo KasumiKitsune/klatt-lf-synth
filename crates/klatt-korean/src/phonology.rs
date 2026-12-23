@@ -68,10 +68,7 @@ pub fn apply_korean_phonology(syls: &mut [RawHangulSyl]) {
                     syls[i].jong = Jongseong::Rieul;
                     syls[i + 1].cho = Choseong::Kieuk;
                 }
-                Jongseong::Digeut
-                | Jongseong::Tieut
-                | Jongseong::Siot
-                | Jongseong::SsangSiot => {
+                Jongseong::Digeut | Jongseong::Tieut | Jongseong::Siot | Jongseong::SsangSiot => {
                     syls[i].jong = Jongseong::None;
                     syls[i + 1].cho = Choseong::Tieut;
                 }
@@ -131,8 +128,10 @@ pub fn apply_korean_phonology(syls: &mut [RawHangulSyl]) {
             // Check if original was ㄷ/ㅌ + ㅎ + ㅣ
             let orig_prev = crate::types::decompose_hangul(syls[i].original);
             let orig_next = crate::types::decompose_hangul(syls[i + 1].original);
-            if let (Some((_, _, Jongseong::Digeut | Jongseong::Tieut)), Some((Choseong::Hieut, Jungseong::I, _))) =
-                (orig_prev, orig_next)
+            if let (
+                Some((_, _, Jongseong::Digeut | Jongseong::Tieut)),
+                Some((Choseong::Hieut, Jungseong::I, _)),
+            ) = (orig_prev, orig_next)
             {
                 syls[i + 1].cho = Choseong::Chieut;
             }

@@ -18,9 +18,7 @@ pub use analyzer::{
     clear_japanese_dict, has_japanese_dict, is_jpreprocess_enabled, load_japanese_dict_bytes,
     load_japanese_dict_dir, pack_japanese_dict_dir,
 };
-pub use compiler::{
-    compile_japanese_utterance, compile_utterance, try_compile_japanese_utterance,
-};
+pub use compiler::{compile_japanese_utterance, compile_utterance, try_compile_japanese_utterance};
 pub use lexicon::{
     check_no_unsupported_kanji, clear_japanese_lexicon, contains_japanese_kanji, count_kana_moras,
     expand_known_connected_phrases, format_japanese_lexicon_result, get_japanese_lexicon,

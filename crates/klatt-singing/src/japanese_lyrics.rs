@@ -185,8 +185,10 @@ pub fn resolve_note_language(note: &SingingNote, host_lang: SingingLanguage) -> 
             SingingLanguage::Zh
         };
     }
-    if matches!(host_lang, SingingLanguage::Ja | SingingLanguage::Zh | SingingLanguage::Ko)
-        && is_likely_english_code_switch_lyric(raw, host_lang)
+    if matches!(
+        host_lang,
+        SingingLanguage::Ja | SingingLanguage::Zh | SingingLanguage::Ko
+    ) && is_likely_english_code_switch_lyric(raw, host_lang)
     {
         return SingingLanguage::En;
     }
@@ -215,7 +217,10 @@ pub fn resolve_score_note_languages(
     }
 
     // Pass 2: promote ambiguous ASCII English words adjacent to an `En` code-switch note
-    if matches!(host_lang, SingingLanguage::Ja | SingingLanguage::Zh | SingingLanguage::Ko) {
+    if matches!(
+        host_lang,
+        SingingLanguage::Ja | SingingLanguage::Zh | SingingLanguage::Ko
+    ) {
         let is_ascii_en_candidate = |idx: usize| -> bool {
             if notes[idx].lang.is_some() {
                 return false;
@@ -500,12 +505,7 @@ fn apply_phrase_particle_and_kanji_resolution(groups: &mut [JaPhraseGroup]) {
     for fi in 0..f_len {
         let (gi, mi, ref k) = flat_kana[fi];
         if k == "は" {
-            if !is_literal_particle_mora(
-                &groups[gi].raw_lyric,
-                mi,
-                groups[gi].moras.len(),
-                'は',
-            ) {
+            if !is_literal_particle_mora(&groups[gi].raw_lyric, mi, groups[gi].moras.len(), 'は') {
                 continue;
             }
             let prev_k = if fi > 0 {
@@ -520,8 +520,8 @@ fn apply_phrase_particle_and_kanji_resolution(groups: &mut [JaPhraseGroup]) {
             };
             let is_compound_after_particle =
                 matches!(prev_k, Some("に" | "で" | "と" | "へ" | "も"));
-            let is_dewa_pattern = prev_k == Some("で")
-                && matches!(next_k, Some("な" | "あ" | "い"));
+            let is_dewa_pattern =
+                prev_k == Some("で") && matches!(next_k, Some("な" | "あ" | "い"));
             let is_lexical_ha_word = matches!(prev_k, Some("は" | "あ" | "わ" | "お" | "や"));
             let is_phrase_final_topic = fi >= 2 && fi + 1 == f_len && !is_lexical_ha_word;
             let is_mid_phrase_topic_after_pronoun_or_kanji = fi >= 1
@@ -565,12 +565,7 @@ fn apply_phrase_particle_and_kanji_resolution(groups: &mut [JaPhraseGroup]) {
                 }
             }
         } else if k == "へ" && fi > 0 {
-            if !is_literal_particle_mora(
-                &groups[gi].raw_lyric,
-                mi,
-                groups[gi].moras.len(),
-                'へ',
-            ) {
+            if !is_literal_particle_mora(&groups[gi].raw_lyric, mi, groups[gi].moras.len(), 'へ') {
                 continue;
             }
             let prev_k = flat_kana[fi - 1].2.as_str();
@@ -585,7 +580,9 @@ fn apply_phrase_particle_and_kanji_resolution(groups: &mut [JaPhraseGroup]) {
             let after_multi_mora_or_kanji =
                 fi >= 2 || (gi > 0 && contains_japanese_kanji(&groups[gi - 1].raw_lyric));
             if !is_lexical_he
-                && (is_phrase_final || followed_by_particle || (after_multi_mora_or_kanji && g_count >= 2))
+                && (is_phrase_final
+                    || followed_by_particle
+                    || (after_multi_mora_or_kanji && g_count >= 2))
             {
                 let m = &mut groups[gi].moras[mi];
                 if m.unit_type == JapaneseUnitType::Cv && m.cons == "h" && m.vowel == "e" {
@@ -687,7 +684,7 @@ pub fn resolve_japanese_singing_phrase(
     let is_ja_idx = |idx: usize| -> bool {
         note_langs
             .and_then(|arr| arr.get(idx).copied())
-            .map_or(true, |l| l == SingingLanguage::Ja)
+            .is_none_or(|l| l == SingingLanguage::Ja)
     };
 
     let mut i = 0usize;
@@ -825,7 +822,10 @@ pub struct JapaneseLyricMoraPreview {
 /// `"大路 一番 栄華"`) ahead of synthesis to see exact singing mora readings, particle resolutions
 /// (`は -> wa`, `へ -> e`), and exact `+` continuation slot counts (`大路` vs `一番`).
 pub fn preview_japanese_singing_moras(phrase: &str) -> Vec<JapaneseLyricMoraPreview> {
-    let tokens: Vec<&str> = phrase.split_whitespace().filter(|s| !s.is_empty()).collect();
+    let tokens: Vec<&str> = phrase
+        .split_whitespace()
+        .filter(|s| !s.is_empty())
+        .collect();
     if tokens.is_empty() {
         return Vec::new();
     }
@@ -886,10 +886,15 @@ mod tests {
     #[test]
     fn test_kanji_ha_not_rewritten_to_wa_while_particles_still_resolve() {
         // 1) `愛しい君と 花も月も`: `花` after particle `と` MUST sing `ha-na`, NEVER `wa-na`!
-        let (notes, midis) = make_ja_notes(&["いとし", "きみ", "と", "花", "+", "も", "月", "+", "も"]);
+        let (notes, midis) =
+            make_ja_notes(&["いとし", "きみ", "と", "花", "+", "も", "月", "+", "も"]);
         let resolved = resolve_japanese_singing_phrase(&notes, &midis, None);
         let hana_head = resolved[3].as_ref().expect("花 head");
-        assert_eq!(hana_head.moras[0].cons, "h", "花 after と must stay 'ha', got {:?}", hana_head.moras[0]);
+        assert_eq!(
+            hana_head.moras[0].cons, "h",
+            "花 after と must stay 'ha', got {:?}",
+            hana_head.moras[0]
+        );
         assert_eq!(hana_head.moras[0].romaji, "ha");
         assert_eq!(hana_head.normalized_lyric, "は");
 
@@ -897,14 +902,22 @@ mod tests {
         let (notes2, midis2) = make_ja_notes(&["赤", "+", "き", "絹", "+", "花", "+", "かざり"]);
         let resolved2 = resolve_japanese_singing_phrase(&notes2, &midis2, None);
         let hana2 = resolved2[5].as_ref().expect("花 after 絹");
-        assert_eq!(hana2.moras[0].cons, "h", "花 after 絹 must stay 'ha', got {:?}", hana2.moras[0]);
+        assert_eq!(
+            hana2.moras[0].cons, "h",
+            "花 after 絹 must stay 'ha', got {:?}",
+            hana2.moras[0]
+        );
         assert_eq!(hana2.moras[0].romaji, "ha");
 
         // Also test single-token `花飾り` (with Kanji `花` at mora 0) directly via preview helper
         let prev_kaza = preview_japanese_singing_moras("赤き 絹 花飾り");
         assert_eq!(prev_kaza.len(), 3);
         if let Some(first_romaji) = prev_kaza[2].moras_romaji.first() {
-            assert_eq!(first_romaji, "ha", "花飾り must start with 'ha', got {:?}", prev_kaza[2]);
+            assert_eq!(
+                first_romaji, "ha",
+                "花飾り must start with 'ha', got {:?}",
+                prev_kaza[2]
+            );
         }
 
         // 3) `愛しい君と 花も月も` directly via preview helper
@@ -922,13 +935,21 @@ mod tests {
         let (notes_wa, midis_wa) = make_ja_notes(&["名", "は", "いち", "ばん"]);
         let res_wa = resolve_japanese_singing_phrase(&notes_wa, &midis_wa, None);
         let wa_tok = res_wa[1].as_ref().expect("は after 名");
-        assert_eq!(wa_tok.moras[0].cons, "w", "particle は in 名は must be 'wa', got {:?}", wa_tok.moras[0]);
+        assert_eq!(
+            wa_tok.moras[0].cons, "w",
+            "particle は in 名は must be 'wa', got {:?}",
+            wa_tok.moras[0]
+        );
         assert_eq!(wa_tok.moras[0].romaji, "wa");
 
         let (notes_he, midis_he) = make_ja_notes(&["おおじ", "へ"]);
         let res_he = resolve_japanese_singing_phrase(&notes_he, &midis_he, None);
         let e_tok = res_he[1].as_ref().expect("へ after おおじ");
-        assert_eq!(e_tok.moras[0].cons, "zero", "particle へ in 大路へ must be 'e', got {:?}", e_tok.moras[0]);
+        assert_eq!(
+            e_tok.moras[0].cons, "zero",
+            "particle へ in 大路へ must be 'e', got {:?}",
+            e_tok.moras[0]
+        );
         assert_eq!(e_tok.moras[0].romaji, "e");
 
         // Also check combined Kanji+particle tokens `名は` and `大路へ`

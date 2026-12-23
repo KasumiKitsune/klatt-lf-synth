@@ -1,4 +1,6 @@
-use klatt_types::{GroundTruth, PhoneticsVoice, SpanProsodyContext, SynthesisPlan, VowelFormantShift};
+use klatt_types::{
+    GroundTruth, PhoneticsVoice, SpanProsodyContext, SynthesisPlan, VowelFormantShift,
+};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 

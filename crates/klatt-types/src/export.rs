@@ -94,21 +94,18 @@ fn compute_wav_header_layout(
     let data_size_usize = num_frames
         .checked_mul(block_align as usize)
         .ok_or_else(|| "WAV PCM data size overflow".to_string())?;
-    let data_size = u32::try_from(data_size_usize)
-        .map_err(|_| format!("WAV data chunk exceeds 4 GiB RIFF limit ({data_size_usize} bytes)"))?;
+    let data_size = u32::try_from(data_size_usize).map_err(|_| {
+        format!("WAV data chunk exceeds 4 GiB RIFF limit ({data_size_usize} bytes)")
+    })?;
     let riff_chunk_size = 36u32
         .checked_add(data_size)
         .ok_or_else(|| format!("WAV RIFF chunk size overflow (data_size={data_size})"))?;
     let total_len = 44usize
         .checked_add(data_size as usize)
         .ok_or_else(|| "WAV output buffer length overflow".to_string())?;
-    let byte_rate = sample_rate
-        .checked_mul(block_align as u32)
-        .ok_or_else(|| {
-            format!(
-                "WAV byteRate overflow for sampleRate={sample_rate}, blockAlign={block_align}"
-            )
-        })?;
+    let byte_rate = sample_rate.checked_mul(block_align as u32).ok_or_else(|| {
+        format!("WAV byteRate overflow for sampleRate={sample_rate}, blockAlign={block_align}")
+    })?;
 
     Ok(WavHeaderLayout {
         block_align,
@@ -162,11 +159,16 @@ pub fn encode_wav(pcm: &[f32], options: WavEncodeOptions) -> Result<Vec<u8>, Str
     let bytes_per_sample: u16 = if bit_depth == 32 { 4 } else { 2 };
     let audio_format: u16 = if bit_depth == 32 { 3 } else { 1 };
     let num_samples = pcm.len();
-    let layout = compute_wav_header_layout(num_samples, num_channels, bytes_per_sample, sample_rate)?;
+    let layout =
+        compute_wav_header_layout(num_samples, num_channels, bytes_per_sample, sample_rate)?;
 
     let mut buf = Vec::new();
-    buf.try_reserve_exact(layout.total_len)
-        .map_err(|e| format!("Failed to allocate WAV buffer ({} bytes): {e}", layout.total_len))?;
+    buf.try_reserve_exact(layout.total_len).map_err(|e| {
+        format!(
+            "Failed to allocate WAV buffer ({} bytes): {e}",
+            layout.total_len
+        )
+    })?;
     buf.extend_from_slice(b"RIFF");
     buf.extend_from_slice(&layout.riff_chunk_size.to_le_bytes());
     buf.extend_from_slice(b"WAVE");
@@ -216,11 +218,16 @@ pub fn try_encode_wav_stereo(
     let bytes_per_sample: u16 = 2;
     let audio_format: u16 = 1;
     let num_frames = left.len().max(right.len());
-    let layout = compute_wav_header_layout(num_frames, num_channels, bytes_per_sample, sample_rate)?;
+    let layout =
+        compute_wav_header_layout(num_frames, num_channels, bytes_per_sample, sample_rate)?;
 
     let mut buf = Vec::new();
-    buf.try_reserve_exact(layout.total_len)
-        .map_err(|e| format!("Failed to allocate WAV buffer ({} bytes): {e}", layout.total_len))?;
+    buf.try_reserve_exact(layout.total_len).map_err(|e| {
+        format!(
+            "Failed to allocate WAV buffer ({} bytes): {e}",
+            layout.total_len
+        )
+    })?;
     buf.extend_from_slice(b"RIFF");
     buf.extend_from_slice(&layout.riff_chunk_size.to_le_bytes());
     buf.extend_from_slice(b"WAVE");
@@ -260,7 +267,10 @@ pub fn encode_wav_stereo(left: &[f32], right: &[f32], sample_rate: u32, dither: 
     let bytes_per_sample: u16 = 2;
     let audio_format: u16 = 1;
     let block_align = num_channels * bytes_per_sample;
-    let num_frames = left.len().max(right.len()).min(max_stereo_16bit_riff_frames());
+    let num_frames = left
+        .len()
+        .max(right.len())
+        .min(max_stereo_16bit_riff_frames());
     let data_size = (num_frames as u32)
         .checked_mul(block_align as u32)
         .expect("capped stereo frame count fits in RIFF data chunk");
@@ -361,7 +371,10 @@ pub fn decode_wav_mono_f32(wav_bytes: &[u8]) -> Result<(Vec<f32>, u32), String> 
     let ch = channels as usize;
     let bytes_per_sample = (bits_per_sample as usize) / 8;
     if bytes_per_sample == 0 {
-        return Err(format!("Unsupported WAV bitsPerSample: {}", bits_per_sample));
+        return Err(format!(
+            "Unsupported WAV bitsPerSample: {}",
+            bits_per_sample
+        ));
     }
     let frame_bytes = ch * bytes_per_sample;
     let num_frames = data.len() / frame_bytes;
@@ -401,7 +414,11 @@ pub fn decode_wav_mono_f32(wav_bytes: &[u8]) -> Result<(Vec<f32>, u32), String> 
                         data[off + 2],
                         data[off + 3],
                     ]);
-                    if v.is_finite() { v } else { 0.0 }
+                    if v.is_finite() {
+                        v
+                    } else {
+                        0.0
+                    }
                 }
                 (3, 64) => {
                     if off + 8 <= data.len() {
@@ -415,7 +432,11 @@ pub fn decode_wav_mono_f32(wav_bytes: &[u8]) -> Result<(Vec<f32>, u32), String> 
                             data[off + 6],
                             data[off + 7],
                         ]);
-                        if v.is_finite() { v as f32 } else { 0.0 }
+                        if v.is_finite() {
+                            v as f32
+                        } else {
+                            0.0
+                        }
                     } else {
                         0.0
                     }
@@ -454,7 +475,11 @@ fn round_time(t: f64) -> f64 {
     if !r.is_finite() {
         return t;
     }
-    if r == 0.0 { 0.0 } else { r }
+    if r == 0.0 {
+        0.0
+    } else {
+        r
+    }
 }
 
 fn ensure_valid_time_bounds(xmin: f64, xmax: f64) -> (f64, f64) {
@@ -500,7 +525,11 @@ fn normalize_intervals(raw: &[RawInterval], xmin: f64, xmax: f64) -> Vec<RawInte
         a.start
             .partial_cmp(&b.start)
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.end.partial_cmp(&b.end).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| {
+                a.end
+                    .partial_cmp(&b.end)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
     });
 
     let mut out: Vec<RawInterval> = Vec::new();
@@ -687,7 +716,11 @@ fn render_textgrid(
     format!("{}\n", lines.join("\n"))
 }
 
-fn render_tsv(units: &[RawInterval], phones: &[GroundTruthPhone], options: &TsvExportOptions) -> String {
+fn render_tsv(
+    units: &[RawInterval],
+    phones: &[GroundTruthPhone],
+    options: &TsvExportOptions,
+) -> String {
     let include_empty = options.include_empty.unwrap_or(false);
     let phones_to_raw = |phones: &[GroundTruthPhone]| -> Vec<RawInterval> {
         phones
@@ -753,7 +786,11 @@ fn render_tsv(units: &[RawInterval], phones: &[GroundTruthPhone], options: &TsvE
         a.start
             .partial_cmp(&b.start)
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.end.partial_cmp(&b.end).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| {
+                a.end
+                    .partial_cmp(&b.end)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
     });
 
     if extracted.is_empty() {
@@ -888,7 +925,10 @@ fn needs_word_space(prev: &str, next: &str) -> bool {
     if last_ch.is_whitespace() || first_ch.is_whitespace() {
         return false;
     }
-    if matches!(first_ch, ',' | '.' | '!' | '?' | ';' | ':' | ')' | ']' | '，' | '。' | '！' | '？') {
+    if matches!(
+        first_ch,
+        ',' | '.' | '!' | '?' | ';' | ':' | ')' | ']' | '，' | '。' | '！' | '？'
+    ) {
         return false;
     }
     if last_ch == '-' || first_ch == '-' {
@@ -924,7 +964,8 @@ fn group_karaoke_lines(gt: &SingingGroundTruth, line_gap_sec: f64) -> Vec<Vec<Ka
         if note.is_rest {
             let rest_dur = (end - start).max(0.0);
             let t_low = note.text.trim().to_ascii_lowercase();
-            let is_breath_rest = matches!(t_low.as_str(), "breath" | "br" | "inhale" | "换气" | "吸气");
+            let is_breath_rest =
+                matches!(t_low.as_str(), "breath" | "br" | "inhale" | "换气" | "吸气");
             if !cur_line.is_empty() && (rest_dur >= gap_threshold || is_breath_rest) {
                 lines.push(std::mem::take(&mut cur_line));
                 last_end = None;
@@ -974,7 +1015,11 @@ fn group_karaoke_lines(gt: &SingingGroundTruth, line_gap_sec: f64) -> Vec<Vec<Ka
 }
 
 fn format_lrc_timestamp(sec: f64) -> String {
-    let clamped = if sec.is_finite() && sec > 0.0 { sec } else { 0.0 };
+    let clamped = if sec.is_finite() && sec > 0.0 {
+        sec
+    } else {
+        0.0
+    };
     let total_cs = (clamped * 100.0).round() as u64;
     let mins = total_cs / 6000;
     let secs = (total_cs % 6000) / 100;
@@ -983,7 +1028,11 @@ fn format_lrc_timestamp(sec: f64) -> String {
 }
 
 fn format_ass_timestamp(sec: f64) -> String {
-    let clamped = if sec.is_finite() && sec > 0.0 { sec } else { 0.0 };
+    let clamped = if sec.is_finite() && sec > 0.0 {
+        sec
+    } else {
+        0.0
+    };
     let total_cs = (clamped * 100.0).round() as u64;
     let hours = total_cs / 360000;
     let mins = (total_cs % 360000) / 6000;
@@ -993,9 +1042,7 @@ fn format_ass_timestamp(sec: f64) -> String {
 }
 
 fn escape_ass_text(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('{', "(")
-        .replace('}', ")")
+    s.replace('\\', "\\\\").replace('{', "(").replace('}', ")")
 }
 
 /// Export `SingingGroundTruth` into standard (`[mm:ss.xx]`) or enhanced karaoke
@@ -1008,10 +1055,20 @@ pub fn singing_ground_truth_to_lrc(
     let cfg = opts.unwrap_or(&default_opts);
     let mut out: Vec<String> = Vec::new();
 
-    if let Some(title) = cfg.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(title) = cfg
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         out.push(format!("[ti:{}]", sanitize_karaoke_text(title)));
     }
-    if let Some(artist) = cfg.artist.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(artist) = cfg
+        .artist
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         out.push(format!("[ar:{}]", sanitize_karaoke_text(artist)));
     }
 
@@ -1122,7 +1179,10 @@ pub fn singing_ground_truth_to_ass(
             } else {
                 ""
             };
-            text.push_str(&format!("{{\\k{dur_cs}}}{prefix}{}", escape_ass_text(&syl.text)));
+            text.push_str(&format!(
+                "{{\\k{dur_cs}}}{prefix}{}",
+                escape_ass_text(&syl.text)
+            ));
             cursor = syl.end;
         }
 
@@ -1169,7 +1229,10 @@ mod tests {
         };
 
         let tg = singing_ground_truth_to_textgrid(&sgt, TextGridExportOptions::default());
-        assert!(tg.contains("text = \"la\""), "TextGrid should fall back to phonetic when text is empty");
+        assert!(
+            tg.contains("text = \"la\""),
+            "TextGrid should fall back to phonetic when text is empty"
+        );
 
         for alias in ["units", "syllables", "notes"] {
             let tsv = singing_ground_truth_to_tsv(
@@ -1212,7 +1275,10 @@ mod tests {
         assert_eq!(&wav[8..12], b"WAVE");
         assert_eq!(u16::from_le_bytes([wav[20], wav[21]]), 1); // PCM
         assert_eq!(u16::from_le_bytes([wav[22], wav[23]]), 2); // 2 channels
-        assert_eq!(u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]), 44100);
+        assert_eq!(
+            u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]),
+            44100
+        );
         assert_eq!(u16::from_le_bytes([wav[32], wav[33]]), 4); // block_align = 2 * 2
         assert_eq!(u16::from_le_bytes([wav[34], wav[35]]), 16); // bit_depth = 16
         assert_eq!(wav.len(), 44 + 4 * 4);
@@ -1335,8 +1401,12 @@ mod tests {
         assert!(ass.contains("[V4+ Styles]"));
         assert!(ass.contains("Style: Default,Arial,60,"));
         assert!(ass.contains("[Events]"));
-        assert!(ass.contains("Dialogue: 0,0:00:00.15,0:00:01.65,Default,,0,0,0,karaoke,{\\k100}好{\\k50}花"));
-        assert!(ass.contains("Dialogue: 0,0:00:02.20,0:00:02.80,Default,,0,0,0,karaoke,{\\k60}star"));
+        assert!(ass.contains(
+            "Dialogue: 0,0:00:00.15,0:00:01.65,Default,,0,0,0,karaoke,{\\k100}好{\\k50}花"
+        ));
+        assert!(
+            ass.contains("Dialogue: 0,0:00:02.20,0:00:02.80,Default,,0,0,0,karaoke,{\\k60}star")
+        );
     }
 
     #[test]
@@ -1351,7 +1421,10 @@ mod tests {
             },
         )
         .expect_err("sample_rate = u32::MAX with 16-bit WAV should overflow byte_rate");
-        assert!(err16.contains("byteRate overflow"), "unexpected error: {err16}");
+        assert!(
+            err16.contains("byteRate overflow"),
+            "unexpected error: {err16}"
+        );
 
         let err16_edge = encode_wav(
             &pcm,
@@ -1405,13 +1478,21 @@ mod tests {
         .expect("mono dithered silence should encode");
         assert_eq!(mono_wav.len(), 44 + silence.len() * 2);
         let mono_samples: Vec<i16> = mono_wav[44..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| i16::from_le_bytes([c[0], c[1]]))
             .collect();
         let pos_count = mono_samples.iter().filter(|&&v| v == 1).count();
         let neg_count = mono_samples.iter().filter(|&&v| v == -1).count();
-        assert!(pos_count > 100, "expected substantial +1 LSB samples, got {pos_count}");
-        assert!(neg_count > 100, "expected substantial -1 LSB samples, got {neg_count}");
+        assert!(
+            pos_count > 100,
+            "expected substantial +1 LSB samples, got {pos_count}"
+        );
+        assert!(
+            neg_count > 100,
+            "expected substantial -1 LSB samples, got {neg_count}"
+        );
         assert!(
             mono_samples.iter().all(|&v| (-1..=1).contains(&v)),
             "dithered silence samples must remain in [-1, 1]"
@@ -1436,13 +1517,21 @@ mod tests {
         assert_eq!(stereo_wav, try_stereo_wav);
         assert_eq!(stereo_wav.len(), 44 + silence.len() * 4);
         let stereo_samples: Vec<i16> = stereo_wav[44..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| i16::from_le_bytes([c[0], c[1]]))
             .collect();
         let stereo_pos = stereo_samples.iter().filter(|&&v| v == 1).count();
         let stereo_neg = stereo_samples.iter().filter(|&&v| v == -1).count();
-        assert!(stereo_pos > 200, "expected substantial stereo +1 LSB samples, got {stereo_pos}");
-        assert!(stereo_neg > 200, "expected substantial stereo -1 LSB samples, got {stereo_neg}");
+        assert!(
+            stereo_pos > 200,
+            "expected substantial stereo +1 LSB samples, got {stereo_pos}"
+        );
+        assert!(
+            stereo_neg > 200,
+            "expected substantial stereo -1 LSB samples, got {stereo_neg}"
+        );
         assert!(
             stereo_samples.iter().all(|&v| (-1..=1).contains(&v)),
             "stereo dithered silence samples must remain in [-1, 1]"
@@ -1461,12 +1550,18 @@ mod tests {
             },
         )
         .expect("full-scale dithered WAV should encode");
-        for (i, chunk) in fs_wav[44..].chunks_exact(2).enumerate() {
+        for (i, chunk) in fs_wav[44..].as_chunks::<2>().0.iter().enumerate() {
             let v = i16::from_le_bytes([chunk[0], chunk[1]]);
             if i % 2 == 0 {
-                assert!(v >= 32766, "positive full-scale sample wrapped or drifted: {v}");
+                assert!(
+                    v >= 32766,
+                    "positive full-scale sample wrapped or drifted: {v}"
+                );
             } else {
-                assert!(v <= -32766, "negative full-scale sample wrapped or drifted: {v}");
+                assert!(
+                    v <= -32766,
+                    "negative full-scale sample wrapped or drifted: {v}"
+                );
             }
         }
     }
@@ -1486,7 +1581,9 @@ mod tests {
         )
         .expect("16-bit mono WAV with non-finite samples should encode");
         let s16: Vec<i16> = wav16[44..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| i16::from_le_bytes([c[0], c[1]]))
             .collect();
         assert_eq!(s16[0], 0, "NaN must map to 0 in 16-bit mono");
@@ -1506,7 +1603,9 @@ mod tests {
         )
         .expect("32-bit float mono WAV with non-finite samples should encode");
         let s32: Vec<f32> = wav32[44..]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
             .collect();
         assert_eq!(s32, vec![0.0, 0.0, 0.0, 0.5, -0.5]);
@@ -1516,7 +1615,9 @@ mod tests {
         let right = [f32::NEG_INFINITY, -0.5, f32::INFINITY];
         let stereo = encode_wav_stereo(&left, &right, 24000, false);
         let stereo_s: Vec<i16> = stereo[44..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| i16::from_le_bytes([c[0], c[1]]))
             .collect();
         assert_eq!(stereo_s, vec![0, 0, 0, -16384, 16384, 0]);
@@ -1714,10 +1815,22 @@ mod tests {
         // [0.6, 0.8] "b" (overlap clamped to cursor = 0.6)
         // [0.8, 1.0] "c" (start snapped to 0.8, end snapped to 1.0)
         assert_eq!(ivs.len(), 4);
-        assert_eq!((ivs[0].start, ivs[0].end, ivs[0].text.as_str()), (0.0, 0.2, ""));
-        assert_eq!((ivs[1].start, ivs[1].end, ivs[1].text.as_str()), (0.2, 0.6, "a"));
-        assert_eq!((ivs[2].start, ivs[2].end, ivs[2].text.as_str()), (0.6, 0.8, "b"));
-        assert_eq!((ivs[3].start, ivs[3].end, ivs[3].text.as_str()), (0.8, 1.0, "c"));
+        assert_eq!(
+            (ivs[0].start, ivs[0].end, ivs[0].text.as_str()),
+            (0.0, 0.2, "")
+        );
+        assert_eq!(
+            (ivs[1].start, ivs[1].end, ivs[1].text.as_str()),
+            (0.2, 0.6, "a")
+        );
+        assert_eq!(
+            (ivs[2].start, ivs[2].end, ivs[2].text.as_str()),
+            (0.6, 0.8, "b")
+        );
+        assert_eq!(
+            (ivs[3].start, ivs[3].end, ivs[3].text.as_str()),
+            (0.8, 1.0, "c")
+        );
 
         // Verify contiguity invariant
         for w in ivs.windows(2) {
@@ -1823,9 +1936,18 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(cropped.contains("xmin = 0.5\nxmax = 2\n"), "got:\n{cropped}");
-        assert!(!cropped.contains("xmax = 2.5"), "must not add xmin to duration:\n{cropped}");
-        assert!(!cropped.contains("text = \"pre\""), "interval before xmin must be excluded");
+        assert!(
+            cropped.contains("xmin = 0.5\nxmax = 2\n"),
+            "got:\n{cropped}"
+        );
+        assert!(
+            !cropped.contains("xmax = 2.5"),
+            "must not add xmin to duration:\n{cropped}"
+        );
+        assert!(
+            !cropped.contains("text = \"pre\""),
+            "interval before xmin must be excluded"
+        );
         assert!(cropped.contains("xmin = 0.5\n            xmax = 1.2\n            text = \"mid\""));
         assert!(cropped.contains("xmin = 1.2\n            xmax = 2\n            text = \"end\""));
         assert!(cropped.contains("xmin = 0.5\n            xmax = 1\n            text = \"p1\""));
@@ -1841,7 +1963,9 @@ mod tests {
             },
         );
         assert!(both_cropped.contains("xmin = 0.5\nxmax = 1.5\n"));
-        assert!(both_cropped.contains("xmin = 1.2\n            xmax = 1.5\n            text = \"end\""));
+        assert!(
+            both_cropped.contains("xmin = 1.2\n            xmax = 1.5\n            text = \"end\"")
+        );
 
         // xmin past duration safely bumps xmax via ensure_valid_time_bounds
         let past_end = ground_truth_to_textgrid(
@@ -1852,7 +1976,10 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(past_end.contains("xmin = 2.5\nxmax = 2.501\n"), "got:\n{past_end}");
+        assert!(
+            past_end.contains("xmin = 2.5\nxmax = 2.501\n"),
+            "got:\n{past_end}"
+        );
     }
 
     #[test]
@@ -1927,11 +2054,20 @@ mod tests {
             },
         );
         assert!(tg_events.contains("size = 3\n"));
-        assert!(tg_events.contains("    item [3]:\n        class = \"TextTier\"\n        name = \"landmarks\""));
-        assert!(tg_events.contains("        points: size = 3\n"), "got:\n{tg_events}");
-        assert!(tg_events.contains("        points [1]:\n            number = 0\n            mark = \"early\""));
-        assert!(tg_events.contains("        points [2]:\n            number = 0.25\n            mark = \"mid\""));
-        assert!(tg_events.contains("        points [3]:\n            number = 0.5\n            mark = \"burst / release\""));
+        assert!(tg_events
+            .contains("    item [3]:\n        class = \"TextTier\"\n        name = \"landmarks\""));
+        assert!(
+            tg_events.contains("        points: size = 3\n"),
+            "got:\n{tg_events}"
+        );
+        assert!(tg_events
+            .contains("        points [1]:\n            number = 0\n            mark = \"early\""));
+        assert!(tg_events.contains(
+            "        points [2]:\n            number = 0.25\n            mark = \"mid\""
+        ));
+        assert!(tg_events.contains(
+            "        points [3]:\n            number = 0.5\n            mark = \"burst / release\""
+        ));
         assert!(!tg_events.contains("nan"));
         assert!(!tg_events.contains("inf"));
     }
