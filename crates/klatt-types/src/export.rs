@@ -846,24 +846,59 @@ pub fn singing_ground_truth_to_tsv(gt: &SingingGroundTruth, options: TsvExportOp
 }
 
 #[derive(Clone)]
-struct KaraokeSyllable {
+struct RawKaraokeSyllable {
     start: f64,
     end: f64,
     text: String,
 }
 
+#[derive(Clone)]
+struct KaraokeSyllable {
+    start_cs: u64,
+    end_cs: u64,
+    text: String,
+}
+
+#[derive(Clone)]
+struct KaraokeLine {
+    start_cs: u64,
+    end_cs: u64,
+    syllables: Vec<KaraokeSyllable>,
+}
+
 fn sanitize_karaoke_text(raw: &str) -> String {
     raw.chars()
-        .map(|c| {
-            if matches!(c, '\r' | '\n' | '\t' | '\0') {
-                ' '
-            } else {
-                c
-            }
-        })
+        .map(|c| if c.is_control() { ' ' } else { c })
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+fn sanitize_ass_font_name(raw: &str) -> String {
+    raw.chars()
+        .map(|c| if c.is_control() || c == ',' { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn sanitize_lrc_metadata(raw: &str) -> String {
+    sanitize_karaoke_text(raw)
+        .replace('[', "(")
+        .replace(']', ")")
+}
+
+fn sanitize_lrc_lyric(raw: &str) -> String {
+    raw.replace('[', "(")
+        .replace(']', ")")
+        .replace('<', "(")
+        .replace('>', ")")
+}
+
+fn sec_to_cs(sec: f64) -> u64 {
+    let clamped = if sec.is_finite() && sec > 0.0 { sec } else { 0.0 };
+    (clamped * 100.0).round() as u64
 }
 
 fn is_cjk_or_kana(ch: char) -> bool {
@@ -897,36 +932,75 @@ fn needs_word_space(prev: &str, next: &str) -> bool {
     !(is_cjk_or_kana(last_ch) && is_cjk_or_kana(first_ch))
 }
 
-fn group_karaoke_lines(gt: &SingingGroundTruth, line_gap_sec: f64) -> Vec<Vec<KaraokeSyllable>> {
+fn quantize_karaoke_line(raw_line: Vec<RawKaraokeSyllable>) -> Option<KaraokeLine> {
+    let first = raw_line.first()?;
+    let line_start_cs = sec_to_cs(first.start);
+    let mut cursor_cs = line_start_cs;
+    let mut max_end_cs = line_start_cs;
+    let mut syllables = Vec::with_capacity(raw_line.len());
+
+    for syl in raw_line {
+        let raw_start_cs = sec_to_cs(syl.start);
+        let raw_end_cs = sec_to_cs(syl.end).max(raw_start_cs);
+        let start_cs = raw_start_cs.max(cursor_cs);
+        let end_cs = raw_end_cs.max(start_cs);
+        cursor_cs = end_cs;
+        if end_cs > max_end_cs {
+            max_end_cs = end_cs;
+        }
+        syllables.push(KaraokeSyllable {
+            start_cs,
+            end_cs,
+            text: syl.text,
+        });
+    }
+
+    Some(KaraokeLine {
+        start_cs: line_start_cs,
+        end_cs: max_end_cs,
+        syllables,
+    })
+}
+
+fn group_karaoke_lines(gt: &SingingGroundTruth, line_gap_sec: f64) -> Vec<KaraokeLine> {
     let gap_threshold = if line_gap_sec.is_finite() && line_gap_sec > 0.0 {
         line_gap_sec
     } else {
         0.45
     };
-    let mut lines: Vec<Vec<KaraokeSyllable>> = Vec::new();
-    let mut cur_line: Vec<KaraokeSyllable> = Vec::new();
+
+    let mut ordered: Vec<(f64, f64, &crate::ground_truth::SingingNoteGroundTruth)> = gt
+        .syllables
+        .iter()
+        .map(|note| {
+            let start = if note.beat_time.is_finite() && note.beat_time >= 0.0 {
+                note.beat_time
+            } else if note.xmin.is_finite() && note.xmin >= 0.0 {
+                note.xmin
+            } else {
+                0.0
+            };
+            let end = if note.xmax.is_finite() && note.xmax > start {
+                note.xmax
+            } else {
+                start + 0.05
+            };
+            (start, end, note)
+        })
+        .collect();
+    ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut raw_lines: Vec<Vec<RawKaraokeSyllable>> = Vec::new();
+    let mut cur_line: Vec<RawKaraokeSyllable> = Vec::new();
     let mut last_end: Option<f64> = None;
 
-    for note in &gt.syllables {
-        let start = if note.beat_time.is_finite() && note.beat_time >= 0.0 {
-            note.beat_time
-        } else if note.xmin.is_finite() && note.xmin >= 0.0 {
-            note.xmin
-        } else {
-            0.0
-        };
-        let end = if note.xmax.is_finite() && note.xmax > start {
-            note.xmax
-        } else {
-            start + 0.05
-        };
-
+    for (start, end, note) in ordered {
         if note.is_rest {
             let rest_dur = (end - start).max(0.0);
             let t_low = note.text.trim().to_ascii_lowercase();
             let is_breath_rest = matches!(t_low.as_str(), "breath" | "br" | "inhale" | "换气" | "吸气");
             if !cur_line.is_empty() && (rest_dur >= gap_threshold || is_breath_rest) {
-                lines.push(std::mem::take(&mut cur_line));
+                raw_lines.push(std::mem::take(&mut cur_line));
                 last_end = None;
             }
             continue;
@@ -934,7 +1008,8 @@ fn group_karaoke_lines(gt: &SingingGroundTruth, line_gap_sec: f64) -> Vec<Vec<Ka
 
         if let Some(prev_e) = last_end {
             if !cur_line.is_empty() && (start - prev_e) >= gap_threshold {
-                lines.push(std::mem::take(&mut cur_line));
+                raw_lines.push(std::mem::take(&mut cur_line));
+                last_end = None;
             }
         }
 
@@ -950,7 +1025,7 @@ fn group_karaoke_lines(gt: &SingingGroundTruth, line_gap_sec: f64) -> Vec<Vec<Ka
                 if end > prev.end {
                     prev.end = end;
                 }
-                last_end = Some(prev.end);
+                last_end = Some(last_end.map_or(prev.end, |le| le.max(prev.end)));
             }
             continue;
         }
@@ -959,32 +1034,32 @@ fn group_karaoke_lines(gt: &SingingGroundTruth, line_gap_sec: f64) -> Vec<Vec<Ka
             continue;
         }
 
-        cur_line.push(KaraokeSyllable {
+        cur_line.push(RawKaraokeSyllable {
             start,
             end,
             text: clean,
         });
-        last_end = Some(end);
+        last_end = Some(last_end.map_or(end, |le| le.max(end)));
     }
 
     if !cur_line.is_empty() {
-        lines.push(cur_line);
+        raw_lines.push(cur_line);
     }
-    lines
+
+    raw_lines
+        .into_iter()
+        .filter_map(quantize_karaoke_line)
+        .collect()
 }
 
-fn format_lrc_timestamp(sec: f64) -> String {
-    let clamped = if sec.is_finite() && sec > 0.0 { sec } else { 0.0 };
-    let total_cs = (clamped * 100.0).round() as u64;
+fn format_lrc_timestamp_cs(total_cs: u64) -> String {
     let mins = total_cs / 6000;
     let secs = (total_cs % 6000) / 100;
     let cs = total_cs % 100;
     format!("{:02}:{:02}.{:02}", mins, secs, cs)
 }
 
-fn format_ass_timestamp(sec: f64) -> String {
-    let clamped = if sec.is_finite() && sec > 0.0 { sec } else { 0.0 };
-    let total_cs = (clamped * 100.0).round() as u64;
+fn format_ass_timestamp_cs(total_cs: u64) -> String {
     let hours = total_cs / 360000;
     let mins = (total_cs % 360000) / 6000;
     let secs = (total_cs % 6000) / 100;
@@ -993,7 +1068,7 @@ fn format_ass_timestamp(sec: f64) -> String {
 }
 
 fn escape_ass_text(s: &str) -> String {
-    s.replace('\\', "\\\\")
+    s.replace('\\', "\\\u{200B}")
         .replace('{', "(")
         .replace('}', ")")
 }
@@ -1008,43 +1083,70 @@ pub fn singing_ground_truth_to_lrc(
     let cfg = opts.unwrap_or(&default_opts);
     let mut out: Vec<String> = Vec::new();
 
-    if let Some(title) = cfg.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        out.push(format!("[ti:{}]", sanitize_karaoke_text(title)));
+    if let Some(title) = cfg
+        .title
+        .as_deref()
+        .map(sanitize_lrc_metadata)
+        .filter(|s| !s.is_empty())
+    {
+        out.push(format!("[ti:{title}]"));
     }
-    if let Some(artist) = cfg.artist.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        out.push(format!("[ar:{}]", sanitize_karaoke_text(artist)));
+    if let Some(artist) = cfg
+        .artist
+        .as_deref()
+        .map(sanitize_lrc_metadata)
+        .filter(|s| !s.is_empty())
+    {
+        out.push(format!("[ar:{artist}]"));
     }
 
     let lines = group_karaoke_lines(gt, cfg.line_gap_sec);
     for line in lines {
-        if line.is_empty() {
+        if line.syllables.is_empty() {
             continue;
         }
-        let line_ts = format_lrc_timestamp(line[0].start);
+        let line_ts = format_lrc_timestamp_cs(line.start_cs);
         if cfg.enhanced_word_tags {
             let mut body = String::new();
-            for (idx, syl) in line.iter().enumerate() {
-                if idx > 0 && needs_word_space(&line[idx - 1].text, &syl.text) {
-                    body.push(' ');
+            let mut prev_text: Option<String> = None;
+            let mut prev_end_cs: Option<u64> = None;
+            for syl in &line.syllables {
+                let lyric = sanitize_lrc_lyric(&syl.text);
+                if let Some(pe) = prev_end_cs {
+                    if syl.start_cs > pe {
+                        body.push('<');
+                        body.push_str(&format_lrc_timestamp_cs(pe));
+                        body.push('>');
+                    }
+                }
+                if let Some(pt) = prev_text.as_deref() {
+                    if needs_word_space(pt, &lyric) {
+                        body.push(' ');
+                    }
                 }
                 body.push('<');
-                body.push_str(&format_lrc_timestamp(syl.start));
+                body.push_str(&format_lrc_timestamp_cs(syl.start_cs));
                 body.push('>');
-                body.push_str(&syl.text);
+                body.push_str(&lyric);
+                prev_text = Some(lyric);
+                prev_end_cs = Some(syl.end_cs);
             }
-            if let Some(last) = line.last() {
-                body.push('<');
-                body.push_str(&format_lrc_timestamp(last.end));
-                body.push('>');
-            }
+            body.push('<');
+            body.push_str(&format_lrc_timestamp_cs(line.end_cs));
+            body.push('>');
             out.push(format!("[{line_ts}] {body}"));
         } else {
             let mut body = String::new();
-            for (idx, syl) in line.iter().enumerate() {
-                if idx > 0 && needs_word_space(&line[idx - 1].text, &syl.text) {
-                    body.push(' ');
+            let mut prev_text: Option<String> = None;
+            for syl in &line.syllables {
+                let lyric = sanitize_lrc_lyric(&syl.text);
+                if let Some(pt) = prev_text.as_deref() {
+                    if needs_word_space(pt, &lyric) {
+                        body.push(' ');
+                    }
                 }
-                body.push_str(&syl.text);
+                body.push_str(&lyric);
+                prev_text = Some(lyric);
             }
             out.push(format!("[{line_ts}]{body}"));
         }
@@ -1068,16 +1170,14 @@ pub fn singing_ground_truth_to_ass(
     let title = cfg
         .title
         .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
         .map(sanitize_karaoke_text)
+        .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "klatt-lf-synth Karaoke".to_string());
     let font_name = cfg
         .font_name
         .as_deref()
-        .map(str::trim)
+        .map(sanitize_ass_font_name)
         .filter(|s| !s.is_empty())
-        .map(sanitize_karaoke_text)
         .unwrap_or_else(|| "Noto Sans CJK SC".to_string());
     let font_size = cfg.font_size.unwrap_or(56).clamp(12, 240);
 
@@ -1102,34 +1202,32 @@ pub fn singing_ground_truth_to_ass(
 
     let lines = group_karaoke_lines(gt, cfg.line_gap_sec);
     for line in lines {
-        if line.is_empty() {
+        if line.syllables.is_empty() {
             continue;
         }
-        let line_start = line[0].start;
-        let line_end = line.last().map_or(line_start + 0.1, |s| s.end);
         let mut text = String::new();
-        let mut cursor = line_start;
+        let mut cursor_cs = line.start_cs;
 
-        for (idx, syl) in line.iter().enumerate() {
-            if syl.start > cursor + 0.015 {
-                let gap_cs = ((syl.start - cursor) * 100.0).round().max(1.0) as u64;
+        for (idx, syl) in line.syllables.iter().enumerate() {
+            if syl.start_cs > cursor_cs {
+                let gap_cs = syl.start_cs - cursor_cs;
                 text.push_str(&format!("{{\\k{gap_cs}}}"));
-                cursor = syl.start;
+                cursor_cs = syl.start_cs;
             }
-            let dur_cs = ((syl.end - cursor).max(0.01) * 100.0).round().max(1.0) as u64;
-            let prefix = if idx > 0 && needs_word_space(&line[idx - 1].text, &syl.text) {
+            let dur_cs = syl.end_cs.saturating_sub(cursor_cs);
+            let prefix = if idx > 0 && needs_word_space(&line.syllables[idx - 1].text, &syl.text) {
                 " "
             } else {
                 ""
             };
             text.push_str(&format!("{{\\k{dur_cs}}}{prefix}{}", escape_ass_text(&syl.text)));
-            cursor = syl.end;
+            cursor_cs = syl.end_cs;
         }
 
         out.push(format!(
             "Dialogue: 0,{},{},Default,,0,0,0,karaoke,{}",
-            format_ass_timestamp(line_start),
-            format_ass_timestamp(line_end),
+            format_ass_timestamp_cs(line.start_cs),
+            format_ass_timestamp_cs(line.end_cs),
             text
         ));
     }
@@ -2135,5 +2233,326 @@ mod tests {
             render_tsv(&units, &[], &TsvExportOptions::default()),
             "0.000000\t0.500000\tu1\n"
         );
+    }
+
+    fn make_karaoke_note(index: usize, start: f64, end: f64, text: &str) -> SingingNoteGroundTruth {
+        SingingNoteGroundTruth {
+            index,
+            xmin: start,
+            beat_time: start,
+            xmax: end,
+            text: text.to_string(),
+            phonetic: text.to_string(),
+            midi: Some(69.0),
+            f0_hz: 440.0,
+            pre_utterance_sec: 0.0,
+            is_melisma: false,
+            is_rest: false,
+        }
+    }
+
+    fn parse_ass_ts_to_cs(ts: &str) -> u64 {
+        let mut parts = ts.split(':');
+        let hours: u64 = parts.next().unwrap().parse().unwrap();
+        let mins: u64 = parts.next().unwrap().parse().unwrap();
+        let sec_part = parts.next().unwrap();
+        let (secs_s, cs_s) = sec_part.split_once('.').unwrap();
+        let secs: u64 = secs_s.parse().unwrap();
+        let cs: u64 = cs_s.parse().unwrap();
+        hours * 360000 + mins * 6000 + secs * 100 + cs
+    }
+
+    fn sum_ass_k_durations(dialogue_text: &str) -> u64 {
+        let mut sum = 0u64;
+        let mut rest = dialogue_text;
+        while let Some(idx) = rest.find("{\\k") {
+            let after = &rest[idx + 3..];
+            let end = after.find('}').expect("closing brace for \\k tag");
+            let dur: u64 = after[..end].parse().expect("numeric \\k duration");
+            sum += dur;
+            rest = &after[end + 1..];
+        }
+        sum
+    }
+
+    fn extract_lrc_angle_timestamps_cs(line: &str) -> Vec<u64> {
+        let mut out = Vec::new();
+        let mut rest = line;
+        while let Some(start) = rest.find('<') {
+            let after = &rest[start + 1..];
+            let end = after.find('>').expect("closing '>' for LRC word tag");
+            let ts = &after[..end];
+            let (m_s, rest_s) = ts.split_once(':').expect("mm:ss.xx");
+            let (s_s, cs_s) = rest_s.split_once('.').expect("ss.xx");
+            let m: u64 = m_s.parse().unwrap();
+            let s: u64 = s_s.parse().unwrap();
+            let cs: u64 = cs_s.parse().unwrap();
+            out.push(m * 6000 + s * 100 + cs);
+            rest = &after[end + 1..];
+        }
+        out
+    }
+
+    #[test]
+    fn test_ass_karaoke_zero_drift_on_sixteenth_notes() {
+        for &(note_dur, expected_end_cs) in &[(0.1153846_f64, 185_u64), (0.114_f64, 182_u64)] {
+            let syllables: Vec<SingingNoteGroundTruth> = (0..16)
+                .map(|i| {
+                    let s = i as f64 * note_dur;
+                    let e = (i + 1) as f64 * note_dur;
+                    make_karaoke_note(i, s, e, "la")
+                })
+                .collect();
+            let sgt = SingingGroundTruth {
+                duration: 16.0 * note_dur,
+                syllables,
+                phones: vec![],
+                events: vec![],
+            };
+            let ass = singing_ground_truth_to_ass(&sgt, None);
+            let dialogues: Vec<&str> = ass
+                .lines()
+                .filter(|l| l.starts_with("Dialogue:"))
+                .collect();
+            assert_eq!(dialogues.len(), 1, "expected 1 Dialogue line, got: {ass}");
+
+            let fields: Vec<&str> = dialogues[0].splitn(10, ',').collect();
+            assert_eq!(fields.len(), 10);
+            let start_cs = parse_ass_ts_to_cs(fields[1]);
+            let end_cs = parse_ass_ts_to_cs(fields[2]);
+            let k_sum = sum_ass_k_durations(fields[9]);
+
+            assert_eq!(start_cs, 0);
+            assert_eq!(end_cs, expected_end_cs);
+            assert_eq!(
+                k_sum,
+                end_cs - start_cs,
+                "sum of \\k durations ({k_sum}) must equal line_end_cs - line_start_cs ({}) for note_dur={note_dur}: {}",
+                end_cs - start_cs,
+                dialogues[0]
+            );
+        }
+    }
+
+    #[test]
+    fn test_ass_sanitizers_escape_control_codes_braces_and_font_commas() {
+        let sgt = SingingGroundTruth {
+            duration: 1.5,
+            syllables: vec![
+                make_karaoke_note(0, 0.0, 0.5, r"a\Nb\nc\hd"),
+                make_karaoke_note(1, 0.5, 1.0, "{tag}"),
+            ],
+            phones: vec![],
+            events: vec![],
+        };
+        let ass = singing_ground_truth_to_ass(
+            &sgt,
+            Some(&AssExportOptions {
+                title: Some("Line1\nLine2".to_string()),
+                font_name: Some("Noto Sans, Arial\r\n, Bold".to_string()),
+                font_size: Some(48),
+                line_gap_sec: 0.45,
+            }),
+        );
+
+        let style_line = ass
+            .lines()
+            .find(|l| l.starts_with("Style: "))
+            .expect("Style line must exist");
+        let style_cols: Vec<&str> = style_line["Style: ".len()..].split(',').collect();
+        assert_eq!(
+            style_cols.len(),
+            23,
+            "ASS Style row must have exactly 23 columns, got {}: {style_line}",
+            style_cols.len()
+        );
+        assert_eq!(style_cols[1], "Noto Sans Arial Bold");
+
+        let dialogue = ass
+            .lines()
+            .find(|l| l.starts_with("Dialogue:"))
+            .expect("Dialogue line must exist");
+        let text_field = dialogue.splitn(10, ',').nth(9).unwrap();
+        assert!(
+            !text_field.contains("\\\\"),
+            "ASS dialogue must not emit doubled backslashes: {text_field}"
+        );
+        assert!(
+            !text_field.contains("\\N")
+                && !text_field.contains("\\n")
+                && !text_field.contains("\\h"),
+            "ASS dialogue must not allow libass \\N/\\n/\\h control sequences: {text_field}"
+        );
+        assert!(
+            !text_field.contains("{tag}") && text_field.contains("(tag)"),
+            "ASS dialogue must sanitize braces in lyrics: {text_field}"
+        );
+
+        // Comma- and control-only font_name must fall back to default font
+        let ass_fallback = singing_ground_truth_to_ass(
+            &sgt,
+            Some(&AssExportOptions {
+                font_name: Some(" , , \r\n\t ".to_string()),
+                ..Default::default()
+            }),
+        );
+        let fallback_style = ass_fallback
+            .lines()
+            .find(|l| l.starts_with("Style: "))
+            .expect("Style line must exist");
+        let fallback_cols: Vec<&str> = fallback_style["Style: ".len()..].split(',').collect();
+        assert_eq!(fallback_cols.len(), 23);
+        assert_eq!(fallback_cols[1], "Noto Sans CJK SC");
+    }
+
+    #[test]
+    fn test_lrc_sanitizers_metadata_and_lyric_brackets() {
+        let sgt = SingingGroundTruth {
+            duration: 1.0,
+            syllables: vec![
+                make_karaoke_note(0, 0.0, 0.5, "<hello>"),
+                make_karaoke_note(1, 0.5, 1.0, "[world]"),
+            ],
+            phones: vec![],
+            events: vec![],
+        };
+
+        let opts_enh = LrcExportOptions {
+            title: Some("Song [Remix] ]End".to_string()),
+            artist: Some("Art]ist [1]".to_string()),
+            enhanced_word_tags: true,
+            line_gap_sec: 0.45,
+        };
+        let lrc_enh = singing_ground_truth_to_lrc(&sgt, Some(&opts_enh));
+        let lines: Vec<&str> = lrc_enh.lines().collect();
+        assert_eq!(lines[0], "[ti:Song (Remix) )End]");
+        assert_eq!(lines[1], "[ar:Art)ist (1)]");
+        // Metadata lines must have exactly one '[' and one ']'
+        for meta in &lines[0..2] {
+            assert_eq!(meta.matches('[').count(), 1, "malformed LRC metadata: {meta}");
+            assert_eq!(meta.matches(']').count(), 1, "malformed LRC metadata: {meta}");
+        }
+        // Enhanced lyric line must have only valid <mm:ss.xx> tags and no stray brackets
+        let lyric_line = lines[2];
+        assert_eq!(
+            lyric_line,
+            "[00:00.00] <00:00.00>(hello) <00:00.50>(world)<00:01.00>"
+        );
+        assert_eq!(extract_lrc_angle_timestamps_cs(lyric_line), vec![0, 50, 100]);
+
+        let opts_std = LrcExportOptions {
+            enhanced_word_tags: false,
+            ..opts_enh
+        };
+        let lrc_std = singing_ground_truth_to_lrc(&sgt, Some(&opts_std));
+        assert!(lrc_std.contains("[00:00.00](hello) (world)"));
+    }
+
+    #[test]
+    fn test_lrc_enhanced_emits_closing_tag_before_intra_line_rest() {
+        // Explicit short rest (0.20s < 0.45s line_gap_sec) plus implicit short gap (0.15s < 0.45s)
+        let mut short_rest = make_karaoke_note(1, 0.50, 0.70, "");
+        short_rest.is_rest = true;
+        short_rest.midi = None;
+        short_rest.f0_hz = 0.0;
+
+        let sgt = SingingGroundTruth {
+            duration: 2.0,
+            syllables: vec![
+                make_karaoke_note(0, 0.00, 0.50, "la"),
+                short_rest,
+                make_karaoke_note(2, 0.70, 1.10, "mi"),
+                make_karaoke_note(3, 1.25, 1.60, "so"),
+            ],
+            phones: vec![],
+            events: vec![],
+        };
+
+        let lrc_enh = singing_ground_truth_to_lrc(
+            &sgt,
+            Some(&LrcExportOptions {
+                enhanced_word_tags: true,
+                line_gap_sec: 0.45,
+                ..Default::default()
+            }),
+        );
+        assert_eq!(
+            lrc_enh.trim(),
+            "[00:00.00] <00:00.00>la<00:00.50> <00:00.70>mi<00:01.10> <00:01.25>so<00:01.60>"
+        );
+
+        // ASS should also reflect the gaps with exact \k sum == line_end_cs - line_start_cs
+        let ass = singing_ground_truth_to_ass(&sgt, None);
+        let dialogue = ass.lines().find(|l| l.starts_with("Dialogue:")).unwrap();
+        let fields: Vec<&str> = dialogue.splitn(10, ',').collect();
+        let start_cs = parse_ass_ts_to_cs(fields[1]);
+        let end_cs = parse_ass_ts_to_cs(fields[2]);
+        assert_eq!(start_cs, 0);
+        assert_eq!(end_cs, 160);
+        assert_eq!(sum_ass_k_durations(fields[9]), end_cs - start_cs);
+    }
+
+    #[test]
+    fn test_karaoke_out_of_order_and_overlapping_notes() {
+        // Notes supplied out of chronological order, including a long note [0.20, 1.80]
+        // that completely encloses a shorter note [0.60, 1.00], plus a partial overlap [1.50, 2.10]
+        let sgt = SingingGroundTruth {
+            duration: 2.5,
+            syllables: vec![
+                make_karaoke_note(0, 1.50, 2.10, "three"),
+                make_karaoke_note(1, 0.60, 1.00, "two"),
+                make_karaoke_note(2, 0.20, 1.80, "one"),
+            ],
+            phones: vec![],
+            events: vec![],
+        };
+
+        // Also test a line where the earliest note has the largest end time (must not truncate Dialogue End)
+        let sgt_nested = SingingGroundTruth {
+            duration: 2.5,
+            syllables: vec![
+                make_karaoke_note(0, 0.50, 0.90, "inner"),
+                make_karaoke_note(1, 0.10, 2.00, "outer"),
+            ],
+            phones: vec![],
+            events: vec![],
+        };
+
+        for (case_name, gt, expected_start_cs, expected_end_cs) in [
+            ("out_of_order_overlap", &sgt, 20_u64, 210_u64),
+            ("nested_non_truncated_end", &sgt_nested, 10_u64, 200_u64),
+        ] {
+            let ass = singing_ground_truth_to_ass(gt, None);
+            let dialogue = ass.lines().find(|l| l.starts_with("Dialogue:")).unwrap();
+            let fields: Vec<&str> = dialogue.splitn(10, ',').collect();
+            let start_cs = parse_ass_ts_to_cs(fields[1]);
+            let end_cs = parse_ass_ts_to_cs(fields[2]);
+            let k_sum = sum_ass_k_durations(fields[9]);
+
+            assert_eq!(start_cs, expected_start_cs, "{case_name}: start_cs");
+            assert_eq!(end_cs, expected_end_cs, "{case_name}: end_cs must not be truncated");
+            assert_eq!(
+                k_sum,
+                end_cs - start_cs,
+                "{case_name}: \\k sum ({k_sum}) must match span ({})",
+                end_cs - start_cs
+            );
+
+            let lrc_enh = singing_ground_truth_to_lrc(
+                gt,
+                Some(&LrcExportOptions {
+                    enhanced_word_tags: true,
+                    ..Default::default()
+                }),
+            );
+            let lrc_line = lrc_enh.lines().next().unwrap();
+            let ts = extract_lrc_angle_timestamps_cs(lrc_line);
+            assert!(
+                ts.windows(2).all(|w| w[0] <= w[1]),
+                "{case_name}: enhanced LRC timestamps must be monotonic, got {ts:?} in {lrc_line}"
+            );
+            assert_eq!(*ts.first().unwrap(), expected_start_cs, "{case_name}: LRC first ts");
+            assert_eq!(*ts.last().unwrap(), expected_end_cs, "{case_name}: LRC last ts");
+        }
     }
 }
