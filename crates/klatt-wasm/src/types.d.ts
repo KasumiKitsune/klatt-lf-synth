@@ -1,5 +1,5 @@
 /**
- * klatt-lf-synth v0.7.3 — Shared TypeScript Declarations for WASM Entry Points
+ * klatt-lf-synth v0.7.4 — Shared TypeScript Declarations for WASM Entry Points
  */
 
 export type VoiceGender = 'female' | 'male';
@@ -12,8 +12,8 @@ export type PhoneticsVoice =
   | 'male_bright'
   | 'male_deep';
 
-export type PhoneticsLanguage = 'zh' | 'ja' | 'en' | 'ipa';
-export type SingingLanguage = 'zh' | 'ja' | 'en' | 'ipa';
+export type PhoneticsLanguage = 'zh' | 'ja' | 'en' | 'ko' | 'ipa';
+export type SingingLanguage = 'zh' | 'ja' | 'en' | 'ko' | 'ipa';
 export type SingingStyle =
   | 'pop'
   | 'ballad'
@@ -40,8 +40,8 @@ export declare const SUPPORTED_VOICES: readonly [
   'male_bright',
   'male_deep',
 ];
-export declare const SUPPORTED_LANGUAGES: readonly ['zh', 'ja', 'en'];
-export declare const ALL_PHONETICS_LANGUAGES: readonly ['zh', 'ja', 'en', 'ipa'];
+export declare const SUPPORTED_LANGUAGES: readonly ['zh', 'ja', 'en', 'ko'];
+export declare const ALL_PHONETICS_LANGUAGES: readonly ['zh', 'ja', 'en', 'ko', 'ipa'];
 export declare const MAX_SPEECH_DURATION_SEC: 600.0;
 export declare const MAX_SING_DURATION_SEC: 600.0;
 export declare const MAX_SYNTH_DURATION_SEC: 25.0;

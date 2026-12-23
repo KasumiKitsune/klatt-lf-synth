@@ -22,6 +22,7 @@ pub enum SingingLanguage {
     Zh,
     Ja,
     En,
+    Ko,
     Ipa,
 }
 
@@ -31,6 +32,7 @@ impl SingingLanguage {
             Self::Zh => "zh",
             Self::Ja => "ja",
             Self::En => "en",
+            Self::Ko => "ko",
             Self::Ipa => "ipa",
         }
     }
@@ -41,10 +43,12 @@ impl SingingLanguage {
             "zh" | "cmn" | "chinese" | "mandarin" => Some(Self::Zh),
             "ja" | "jp" | "jpn" | "japanese" => Some(Self::Ja),
             "en" | "eng" | "english" => Some(Self::En),
+            "ko" | "ko-kr" | "kor" | "korean" | "kr" | "한국어" | "韩语" | "朝鲜语" => Some(Self::Ko),
             "ipa" | "xsampa" | "x-sampa" | "phonetic" => Some(Self::Ipa),
             _ if s.starts_with("zh-") => Some(Self::Zh),
             _ if s.starts_with("ja-") => Some(Self::Ja),
             _ if s.starts_with("en-") => Some(Self::En),
+            _ if s.starts_with("ko-") => Some(Self::Ko),
             _ => None,
         }
     }

@@ -1,0 +1,10 @@
+[package]
+name = "klatt-korean"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Korean phonetics frontend (Hangul Jamo, standard phonology G2P, 3-way laryngeal acoustics, Seoul AP intonation) for klatt-lf-synth"
+
+[dependencies]
+klatt-types.workspace = true
+serde.workspace = true

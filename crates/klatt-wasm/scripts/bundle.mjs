@@ -56,8 +56,8 @@ export const SUPPORTED_VOICES = Object.freeze([
     'male_deep',
 ]);
 
-export const SUPPORTED_LANGUAGES = Object.freeze(['zh', 'ja', 'en']);
-export const ALL_PHONETICS_LANGUAGES = Object.freeze(['zh', 'ja', 'en', 'ipa']);
+export const SUPPORTED_LANGUAGES = Object.freeze(['zh', 'ja', 'en', 'ko']);
+export const ALL_PHONETICS_LANGUAGES = Object.freeze(['zh', 'ja', 'en', 'ko', 'ipa']);
 export const MAX_SPEECH_DURATION_SEC = 600.0;
 export const MAX_SING_DURATION_SEC = 600.0;
 export const MAX_SYNTH_DURATION_SEC = 25.0;
@@ -180,7 +180,7 @@ function readPackageVersion() {
   } catch {
     // Fallback below
   }
-  return '0.7.3';
+  return '0.7.4';
 }
 
 function parseCliArgs(argv) {

@@ -274,6 +274,36 @@ pub const CANTONESE_SINGING_PRESETS: &[SingingPresetItem] = &[
     },
 ];
 
+pub const KOREAN_SINGING_PRESETS: &[SingingPresetItem] = &[
+    SingingPresetItem {
+        id: "ko_arirang",
+        lang: SingingLanguage::Ko,
+        title: "아리랑 (Arirang)",
+        subtitle: "Korean Traditional Folk Song · Gyeonggi Arirang (G Major, 3/4)",
+        category: SingingPresetCategory::Folk,
+        voice: PhoneticsVoice::Female,
+        style: SingingStyle::Classical,
+        bpm: 84.0,
+        key: Some("G Major"),
+        tone_mode: None,
+        highlights: &[
+            "Hangul Jamo decomposition",
+            "Cross-note liaison (넘어 -> 너머)",
+            "Melisma vowel sustain (-) & resonant batchim tail",
+        ],
+        description: "Opening refrain of Gyeonggi Arirang demonstrating Korean pre-onset initials, full-beat sustained vowels, melisma sustain, cross-note liaison, and resonant batchim tails.",
+        lyrics_preview: "아리랑 아리랑 아라리요 / 아리랑 고개로 넘어간다",
+        dsl: "@bpm 84 @lang ko @voice female @style classical\n\
+G4/1.5 아 | A4/0.5 리 | B4/1 랑 |\n\
+G4/1.5 아 | A4/0.5 리 | B4/0.5 랑 D5/0.5 - |\n\
+E5/1.5 아 | D5/0.5 라 | B4/0.5 리 | A4/0.5 요 G4/1.0 - |\n\
+0/0.5 br |\n\
+G4/1.5 아 | A4/0.5 리 | B4/1 랑 |\n\
+D5/1.5 고 | B4/0.5 개 | A4/1 로 |\n\
+G4/1.0 넘 | E4/0.5 어 | D4/1.5 간 | G4/1.5 다",
+    },
+];
+
 pub const SINGING_PRESETS: &[SingingPresetItem] = &[
     MANDARIN_SINGING_PRESETS[0],
     MANDARIN_SINGING_PRESETS[1],
@@ -284,6 +314,7 @@ pub const SINGING_PRESETS: &[SingingPresetItem] = &[
     ENGLISH_SINGING_PRESETS[0],
     ENGLISH_SINGING_PRESETS[1],
     ENGLISH_SINGING_PRESETS[2],
+    KOREAN_SINGING_PRESETS[0],
     CANTONESE_SINGING_PRESETS[0],
 ];
 
@@ -305,6 +336,12 @@ pub const SINGING_PRESET_GROUPS: &[SingingPresetGroup] = &[
         group: "English Folk & Traditional Ballads",
         description: "Multi-syllable \"+\" continuation, Dorian breathy head voice, bass-baritone choir, and inline /IPA/",
         items: ENGLISH_SINGING_PRESETS,
+    },
+    SingingPresetGroup {
+        lang: SingingLanguage::Ko,
+        group: "한국 전통 민요 (Korean Folk)",
+        description: "한글 자모 분해, 음표 간 연음(넘어→너머), 장식음(-) 모음 유지 및 받침 꼬리 공명 시연",
+        items: KOREAN_SINGING_PRESETS,
     },
     SingingPresetGroup {
         lang: SingingLanguage::Ipa,
@@ -337,6 +374,7 @@ pub fn get_singing_presets(lang: Option<&str>) -> &'static [SingingPresetItem] {
         }
         "ja" | "ja-jp" | "jp" | "jpn" | "japanese" => JAPANESE_SINGING_PRESETS,
         "en" | "en-us" | "en-gb" | "eng" | "english" => ENGLISH_SINGING_PRESETS,
+        "ko" | "ko-kr" | "kor" | "korean" | "kr" | "한국어" | "韩语" | "朝鲜语" => KOREAN_SINGING_PRESETS,
         "yue" | "zh-yue" | "zh-hk" | "cantonese" | "ipa" | "xsampa" => CANTONESE_SINGING_PRESETS,
         _ => EMPTY_SINGING_PRESETS,
     }

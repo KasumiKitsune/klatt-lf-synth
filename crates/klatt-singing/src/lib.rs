@@ -17,6 +17,7 @@ pub mod english_lyrics;
 pub mod ensemble;
 pub mod ipa_lyrics;
 pub mod japanese_lyrics;
+pub mod korean_lyrics;
 pub mod mandarin_singing;
 pub mod midi_import;
 pub mod pitch_model;
@@ -58,6 +59,7 @@ pub use ipa_lyrics::{
     IpaNoteKind, IpaOnsetClusterPlan, IpaSingingConsonantItem, IpaSingingSyllableSpec,
     ResolvedIpaSingingNoteItem,
 };
+pub use korean_lyrics::{korean_syllable_to_singing_ipa, resolve_korean_note_lyrics, KoreanNoteKind, ResolvedKoreanNoteItem};
 pub use japanese_lyrics::{
     preview_japanese_singing_moras, resolve_japanese_singing_phrase, resolve_note_language,
     resolve_score_note_languages, JapaneseLyricMoraPreview, JapaneseSingingNoteKind,
@@ -80,7 +82,7 @@ pub use pitch_parser::{
 };
 pub use presets::{
     get_singing_preset_by_id, get_singing_presets, singing_presets, CANTONESE_SINGING_PRESETS,
-    ENGLISH_SINGING_PRESETS, JAPANESE_SINGING_PRESETS, MANDARIN_SINGING_PRESETS, SINGING_PRESETS,
+    ENGLISH_SINGING_PRESETS, JAPANESE_SINGING_PRESETS, KOREAN_SINGING_PRESETS, MANDARIN_SINGING_PRESETS, SINGING_PRESETS,
     SINGING_PRESET_GROUPS,
 };
 pub use types::{

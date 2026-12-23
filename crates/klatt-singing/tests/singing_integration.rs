@@ -583,9 +583,9 @@ fn test_cantonese_latin_french_and_inline_ipa_singing() {
 #[test]
 fn test_all_presets_voices_and_wav_export() {
     let groups = singing_presets();
-    assert_eq!(groups.len(), 4);
+    assert_eq!(groups.len(), 5);
     let total_presets: usize = groups.iter().map(|g| g.items.len()).sum();
-    assert_eq!(total_presets, 10);
+    assert_eq!(total_presets, 11);
 
     // Verify every built-in public-domain preset synthesizes cleanly without clipping
     for g in groups {

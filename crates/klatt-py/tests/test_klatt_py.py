@@ -255,9 +255,9 @@ def test_gate3_ipa_xsampa_and_helper_utilities() -> None:
     default_presets = klatt.presets()
     assert default_presets["lang"] == "zh" and len(default_presets["presets"]) >= 1
     all_presets = klatt.presets("all")
-    assert set(all_presets.keys()) == {"zh", "ja", "en", "ipa"}
+    assert set(all_presets.keys()) == {"zh", "ja", "en", "ko", "ipa"}
     star_presets = klatt.presets("*")
-    assert set(star_presets.keys()) == {"zh", "ja", "en", "ipa"}
+    assert set(star_presets.keys()) == {"zh", "ja", "en", "ko", "ipa"}
     zh_presets = klatt.presets("zh")
     assert zh_presets["lang"] == "zh" and len(zh_presets["presets"]) >= 1
 
@@ -655,8 +655,8 @@ def test_v080_binding_defaults_parity() -> None:
     p_none = klatt.presets(None)
     assert p_default["lang"] == "zh"
     assert p_none["lang"] == "zh"
-    assert set(klatt.presets("all").keys()) == {"zh", "ja", "en", "ipa"}
-    assert set(klatt.presets("*").keys()) == {"zh", "ja", "en", "ipa"}
+    assert set(klatt.presets("all").keys()) == {"zh", "ja", "en", "ko", "ipa"}
+    assert set(klatt.presets("*").keys()) == {"zh", "ja", "en", "ko", "ipa"}
 
     # 4. compile_ipa_utterance rejects empty and non-syllabic IPA with ValueError
     for bad_ipa in ("", "   ", "...", "//"):
@@ -678,10 +678,10 @@ def test_shared_constants_and_helper_functions() -> None:
     assert list(klatt.SUPPORTED_VOICES) == klatt.supported_voices()
 
     assert isinstance(klatt.SUPPORTED_LANGUAGES, tuple)
-    assert klatt.SUPPORTED_LANGUAGES == ("zh", "ja", "en")
+    assert klatt.SUPPORTED_LANGUAGES == ("zh", "ja", "en", "ko")
 
     assert isinstance(klatt.ALL_PHONETICS_LANGUAGES, tuple)
-    assert klatt.ALL_PHONETICS_LANGUAGES == ("zh", "ja", "en", "ipa")
+    assert klatt.ALL_PHONETICS_LANGUAGES == ("zh", "ja", "en", "ko", "ipa")
 
     assert klatt.MAX_SPEECH_DURATION_SEC == 600.0
     assert klatt.MAX_SING_DURATION_SEC == 600.0

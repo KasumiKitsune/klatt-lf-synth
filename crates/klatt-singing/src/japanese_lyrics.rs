@@ -172,6 +172,9 @@ pub fn resolve_note_language(note: &SingingNote, host_lang: SingingLanguage) -> 
     if host_lang != SingingLanguage::Ipa && is_cross_language_ipa_note_lyric(raw, host_lang) {
         return SingingLanguage::Ipa;
     }
+    if raw.chars().any(klatt_korean::is_korean_char) {
+        return SingingLanguage::Ko;
+    }
     if has_kana_char(raw) {
         return SingingLanguage::Ja;
     }
@@ -182,7 +185,7 @@ pub fn resolve_note_language(note: &SingingNote, host_lang: SingingLanguage) -> 
             SingingLanguage::Zh
         };
     }
-    if matches!(host_lang, SingingLanguage::Ja | SingingLanguage::Zh)
+    if matches!(host_lang, SingingLanguage::Ja | SingingLanguage::Zh | SingingLanguage::Ko)
         && is_likely_english_code_switch_lyric(raw, host_lang)
     {
         return SingingLanguage::En;
@@ -212,7 +215,7 @@ pub fn resolve_score_note_languages(
     }
 
     // Pass 2: promote ambiguous ASCII English words adjacent to an `En` code-switch note
-    if matches!(host_lang, SingingLanguage::Ja | SingingLanguage::Zh) {
+    if matches!(host_lang, SingingLanguage::Ja | SingingLanguage::Zh | SingingLanguage::Ko) {
         let is_ascii_en_candidate = |idx: usize| -> bool {
             if notes[idx].lang.is_some() {
                 return false;

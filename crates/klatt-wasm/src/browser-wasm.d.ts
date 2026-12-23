@@ -1,5 +1,5 @@
 /**
- * klatt-lf-synth v0.7.3 — External-WASM Browser WebAudio Playback Runtime & Async Synthesis Declarations (`klatt-lf-synth/browser-wasm`)
+ * klatt-lf-synth v0.7.4 — External-WASM Browser WebAudio Playback Runtime & Async Synthesis Declarations (`klatt-lf-synth/browser-wasm`)
  *
  * Call `await init(...)` or `initSync(...)` before invoking synthesis functions.
  */

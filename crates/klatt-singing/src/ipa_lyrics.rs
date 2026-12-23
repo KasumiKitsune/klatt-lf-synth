@@ -319,7 +319,7 @@ pub fn is_cross_language_ipa_note_lyric(raw_lyric: &str, host_lang: SingingLangu
     match host_lang {
         SingingLanguage::Ipa => true,
         SingingLanguage::En => is_universal_ipa_singing_lyric(s),
-        SingingLanguage::Zh | SingingLanguage::Ja => {
+        SingingLanguage::Zh | SingingLanguage::Ja | SingingLanguage::Ko => {
             is_delimited_ipa_lyric(s) || is_universal_ipa_singing_lyric(s)
         }
     }

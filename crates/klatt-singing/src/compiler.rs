@@ -37,6 +37,7 @@ use crate::english_lyrics::{
     is_melisma_lyric_token, resolve_english_note_lyrics, EnglishNoteKind,
     EnglishSingingConsonantItem, EnglishSingingSyllableSpec,
 };
+use crate::korean_lyrics::{resolve_korean_note_lyrics, KoreanNoteKind};
 use crate::ipa_lyrics::{
     build_ipa_onset_cluster_plan, is_cross_language_ipa_note_lyric,
     parse_single_ipa_singing_lyric, resolve_inline_ipa_with_continuations, resolve_ipa_note_lyrics,
@@ -150,6 +151,7 @@ struct SubSyllableSpec {
     // English
     en_syl: Option<EnglishSingingSyllableSpec>,
     en_liaison_label: Option<String>,
+    ko_liaison_label: Option<String>,
     // IPA
     ipa_syl: Option<IpaSingingSyllableSpec>,
 }
@@ -185,6 +187,7 @@ impl SubSyllableSpec {
             ja_syl_token: None,
             en_syl: None,
             en_liaison_label: None,
+            ko_liaison_label: None,
             ipa_syl: None,
         }
     }
@@ -722,7 +725,7 @@ fn estimate_raw_pre_utterance_sec(
     }
 
     match sub.lang {
-        SingingLanguage::Ipa => {
+        SingingLanguage::Ipa | SingingLanguage::Ko => {
             let plan = build_ipa_onset_cluster_plan(sub.ipa_syl.as_ref(), 1.0);
             if plan.raw_pre_sec <= 0.0 {
                 return PreUtteranceEstimate {
@@ -1174,6 +1177,9 @@ impl<'a> SingingPlanBuilder<'a> {
             SingingLanguage::Ja => japanese_vowel_formant_by_gender(self.gender, key)
                 .or_else(|| japanese_vowel_formant_by_gender(self.gender, "a"))
                 .unwrap_or([820.0, 1420.0, 2860.0, 4050.0]),
+            SingingLanguage::Ko => klatt_korean::korean_vowel_formant_by_gender(self.gender, key)
+                .or_else(|| klatt_korean::korean_vowel_formant_by_gender(self.gender, "a"))
+                .unwrap_or([830.0, 1420.0, 2960.0, 4100.0]),
             SingingLanguage::En | SingingLanguage::Ipa => {
                 english_vowel_formant_for_gender(self.gender, key)
                     .or_else(|| english_singing_extra_vowel(self.gender, key))
@@ -1196,6 +1202,9 @@ impl<'a> SingingPlanBuilder<'a> {
         key: &str,
     ) -> SingingFormantQuad {
         let src = match sub_lang {
+            SingingLanguage::Ko => klatt_korean::korean_vowel_formant_by_gender(self.gender, key)
+                .or_else(|| klatt_korean::korean_vowel_formant_by_gender(self.gender, "a"))
+                .unwrap_or([830.0, 1420.0, 2960.0, 4100.0]),
             SingingLanguage::Zh => vowel_formant_by_gender(self.gender, key)
                 .or_else(|| vowel_formant_by_gender(self.gender, "a_mid"))
                 .unwrap_or([850.0, 1480.0, 2980.0, 4120.0]),
@@ -1227,12 +1236,13 @@ impl<'a> SingingPlanBuilder<'a> {
             let def_key = match self.lang {
                 SingingLanguage::Zh => "a_mid",
                 SingingLanguage::Ja => "a",
+                SingingLanguage::Ko => "a",
                 SingingLanguage::En | SingingLanguage::Ipa => "AA",
             };
             return self.get_raw_speech_formants(def_key);
         };
         match sub.lang {
-            SingingLanguage::Ipa => {
+            SingingLanguage::Ipa | SingingLanguage::Ko => {
                 if let Some(ref ipa_syl) = sub.ipa_syl {
                     return ipa_syl.primary_vowel_target.formants;
                 }
@@ -3133,6 +3143,7 @@ pub fn compile_singing(
     let has_any_zh = lang == SingingLanguage::Zh || note_langs.contains(&SingingLanguage::Zh);
     let has_any_en = lang == SingingLanguage::En || note_langs.contains(&SingingLanguage::En);
     let has_any_ja = lang == SingingLanguage::Ja || note_langs.contains(&SingingLanguage::Ja);
+    let has_any_ko = lang == SingingLanguage::Ko || note_langs.contains(&SingingLanguage::Ko);
 
     let zh_resolved_lyrics = if has_any_zh {
         let inputs: Vec<String> = score
@@ -3264,6 +3275,17 @@ pub fn compile_singing(
             &score.notes,
             &parsed_midis,
             Some(&note_langs),
+        ))
+    } else {
+        None
+    };
+
+    let ko_resolved_notes = if has_any_ko {
+        Some(resolve_korean_note_lyrics(
+            &score.notes,
+            &parsed_midis,
+            voice,
+            vt_scale,
         ))
     } else {
         None
@@ -3424,6 +3446,44 @@ pub fn compile_singing(
         } else if is_melisma_lyric_token(raw_lyric) && active_lyric_spec.is_some() {
             let active_lang = active_lyric_spec.as_ref().unwrap().lang;
             SubSyllableSpec::empty(active_lang, SubNoteKind::Melisma, "-", "-")
+        } else if note_lang == SingingLanguage::Ko && ko_resolved_notes.is_some() {
+            let r = &ko_resolved_notes.as_ref().unwrap()[i];
+            match r.kind {
+                KoreanNoteKind::Rest => SubSyllableSpec::empty(
+                    SingingLanguage::Ko,
+                    SubNoteKind::Rest,
+                    if raw_note.breath.unwrap_or(false) { "breath" } else { "" },
+                    "",
+                ),
+                KoreanNoteKind::Melisma => {
+                    if active_lyric_spec.is_some() {
+                        SubSyllableSpec::empty(SingingLanguage::Ko, SubNoteKind::Melisma, "-", "-")
+                    } else {
+                        let fallback_ipa = parse_single_ipa_singing_lyric("a", voice, vt_scale);
+                        let mut s = SubSyllableSpec::empty(
+                            SingingLanguage::Ko,
+                            SubNoteKind::Lyric,
+                            "아",
+                            fallback_ipa.phonetic_text.clone(),
+                        );
+                        s.ipa_syl = Some(fallback_ipa);
+                        active_lyric_spec = Some(s.clone());
+                        s
+                    }
+                }
+                KoreanNoteKind::Lyric => {
+                    let mut s = SubSyllableSpec::empty(
+                        SingingLanguage::Ko,
+                        SubNoteKind::Lyric,
+                        r.display_text.clone(),
+                        r.phonetic_text.clone(),
+                    );
+                    s.ipa_syl = r.syllable.clone();
+                    s.ko_liaison_label = r.liaison_label.clone();
+                    active_lyric_spec = Some(s.clone());
+                    s
+                }
+            }
         } else if note_lang == SingingLanguage::En && en_resolved_notes.is_some() {
             let r = &en_resolved_notes.as_ref().unwrap()[i];
             match r.kind {
@@ -3767,7 +3827,7 @@ pub fn compile_singing(
                 && prev.sustained_spec.as_ref().map_or(false, |ss| {
                     (ss.lang == SingingLanguage::En
                         && ss.en_syl.as_ref().map_or(false, |es| !es.coda.is_empty()))
-                        || (ss.lang == SingingLanguage::Ipa
+                        || (matches!(ss.lang, SingingLanguage::Ipa | SingingLanguage::Ko)
                             && ss.ipa_syl.as_ref().map_or(false, |is| !is.coda.is_empty()))
                 });
             (
@@ -4053,7 +4113,7 @@ pub fn compile_singing(
                                     .map_or(false, |sp| sp.sonorant)
                             })
                         }))
-                        || (ss.lang == SingingLanguage::Ipa
+                        || (matches!(ss.lang, SingingLanguage::Ipa | SingingLanguage::Ko)
                             && ss
                                 .ipa_syl
                                 .as_ref()
@@ -4424,8 +4484,17 @@ pub fn compile_singing(
             vib_signal: p_beat.vib_signal,
         });
 
-        // Branch C-IPA: Universal Cross-Language IPA Singing Synthesis
-        if active_sub.lang == SingingLanguage::Ipa {
+        // Branch C-IPA & C-KO: Universal IPA & Korean Singing Synthesis
+        if matches!(active_sub.lang, SingingLanguage::Ipa | SingingLanguage::Ko) {
+            if !is_melisma {
+                if let Some(ref lbl) = it.spec.ko_liaison_label {
+                    b.events_gt.push(GroundTruthEvent {
+                        t: t_cons_start,
+                        kind: "liaison".to_string(),
+                        label: lbl.clone(),
+                    });
+                }
+            }
             let ipa_syl = active_sub.ipa_syl.as_ref().unwrap();
             let mut onset_locus_form: Option<SingingFormantQuad> = None;
             let mut onset_locus_weight = 0.0_f64;

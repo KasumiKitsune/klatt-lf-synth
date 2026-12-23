@@ -4,6 +4,7 @@ use klatt_ipa::{
     IpaSandhiMode, ParsedIpaToken, ToneDiacriticMode, ToneNumberMode,
 };
 use klatt_japanese::{CompileJapaneseResult, JapaneseCompileOverrides, ParsedJapaneseToken};
+use klatt_korean::{CompileKoreanResult, KoreanCompileOverrides, ParsedKoreanToken};
 use klatt_mandarin::{
     CompileMandarinResult, MandarinCompileOverrides, ParsedPinyinToken, PinyinTokenKind,
 };
@@ -29,6 +30,8 @@ pub enum PhoneticsLanguage {
     Ja,
     #[serde(rename = "en")]
     En,
+    #[serde(rename = "ko")]
+    Ko,
     #[serde(rename = "ipa")]
     Ipa,
 }
@@ -40,6 +43,7 @@ impl PhoneticsLanguage {
             PhoneticsLanguage::Zh => "zh",
             PhoneticsLanguage::Ja => "ja",
             PhoneticsLanguage::En => "en",
+            PhoneticsLanguage::Ko => "ko",
             PhoneticsLanguage::Ipa => "ipa",
         }
     }
@@ -50,6 +54,7 @@ impl PhoneticsLanguage {
             PhoneticsLanguage::Zh => "普通话",
             PhoneticsLanguage::Ja => "日语",
             PhoneticsLanguage::En => "英语",
+            PhoneticsLanguage::Ko => "韩语",
             PhoneticsLanguage::Ipa => "国际音标",
         }
     }
@@ -60,6 +65,7 @@ impl PhoneticsLanguage {
             PhoneticsLanguage::Zh => "普通话",
             PhoneticsLanguage::Ja => "日语",
             PhoneticsLanguage::En => "英语",
+            PhoneticsLanguage::Ko => "韩语",
             PhoneticsLanguage::Ipa => "IPA",
         }
     }
@@ -81,17 +87,19 @@ impl FromStr for PhoneticsLanguage {
 }
 
 /// Primary natural-language frontends matching `SUPPORTED_LANGUAGES` in `frontends.ts`.
-pub const SUPPORTED_LANGUAGES: [PhoneticsLanguage; 3] = [
+pub const SUPPORTED_LANGUAGES: [PhoneticsLanguage; 4] = [
     PhoneticsLanguage::Zh,
     PhoneticsLanguage::Ja,
     PhoneticsLanguage::En,
+    PhoneticsLanguage::Ko,
 ];
 
 /// All 4 frontend identifiers including universal tonal IPA.
-pub const ALL_PHONETICS_LANGUAGES: [PhoneticsLanguage; 4] = [
+pub const ALL_PHONETICS_LANGUAGES: [PhoneticsLanguage; 5] = [
     PhoneticsLanguage::Zh,
     PhoneticsLanguage::Ja,
     PhoneticsLanguage::En,
+    PhoneticsLanguage::Ko,
     PhoneticsLanguage::Ipa,
 ];
 
@@ -111,6 +119,7 @@ pub enum MultilingualToken {
     Mandarin(ParsedPinyinToken),
     Japanese(ParsedJapaneseToken),
     English(ParsedEnglishToken),
+    Korean(ParsedKoreanToken),
     Ipa(ParsedIpaToken),
 }
 
@@ -120,6 +129,7 @@ impl MultilingualToken {
             MultilingualToken::Mandarin(t) => t.kind == PinyinTokenKind::Syllable,
             MultilingualToken::Japanese(t) => !t.is_pause(),
             MultilingualToken::English(t) => !t.is_pause(),
+            MultilingualToken::Korean(t) => t.is_syllable(),
             MultilingualToken::Ipa(t) => !t.is_pause(),
         }
     }
@@ -150,6 +160,11 @@ impl<'de> Deserialize<'de> for MultilingualToken {
                     return Ok(MultilingualToken::Japanese(tk));
                 }
             }
+            if obj.contains_key("choseong") || obj.contains_key("jungseong") || obj.contains_key("jongseong") || obj.contains_key("apIndex") {
+                if let Ok(tk) = serde_json::from_value::<ParsedKoreanToken>(val.clone()) {
+                    return Ok(MultilingualToken::Korean(tk));
+                }
+            }
             if obj.contains_key("arpabet") || obj.contains_key("word") || obj.contains_key("onset")
             {
                 if let Ok(tk) = serde_json::from_value::<ParsedEnglishToken>(val.clone()) {
@@ -164,6 +179,7 @@ impl<'de> Deserialize<'de> for MultilingualToken {
             .map(MultilingualToken::Mandarin)
             .or_else(|_| serde_json::from_value::<ParsedEnglishToken>(val.clone()).map(MultilingualToken::English))
             .or_else(|_| serde_json::from_value::<ParsedJapaneseToken>(val.clone()).map(MultilingualToken::Japanese))
+            .or_else(|_| serde_json::from_value::<ParsedKoreanToken>(val.clone()).map(MultilingualToken::Korean))
             .or_else(|_| serde_json::from_value::<ParsedIpaToken>(val).map(MultilingualToken::Ipa))
             .map_err(serde::de::Error::custom)
     }
@@ -218,6 +234,24 @@ impl MultilingualCompileOverrides {
             noise_floor_db: self.noise_floor_db,
             seed: self.seed,
             lang: Some("zh".to_string()),
+            prosody_context: self.prosody_context,
+        }
+    }
+
+    pub fn to_korean_overrides(&self) -> KoreanCompileOverrides {
+        KoreanCompileOverrides {
+            lang: Some("ko".to_string()),
+            voice: self.voice,
+            f0_scale: self.f0_scale,
+            f0_span: self.f0_span,
+            rd_bias: self.rd_bias,
+            vt_scale: self.vt_scale,
+            speed: self.speed,
+            vot_bias_ms: self.vot_bias_ms,
+            nasal_bias: self.nasal_bias,
+            vowel_formant_shift: self.vowel_formant_shift.clone(),
+            noise_floor_db: self.noise_floor_db,
+            seed: self.seed,
             prosody_context: self.prosody_context,
         }
     }
@@ -333,6 +367,34 @@ impl From<CompileMandarinResult> for CompileMultilingualResult {
                 devoicing: None,
                 mora_count: None,
                 has_lexical_tone: None,
+                format: None,
+            },
+        }
+    }
+}
+
+impl From<CompileKoreanResult> for CompileMultilingualResult {
+    fn from(r: CompileKoreanResult) -> Self {
+        Self {
+            plan: r.plan,
+            ground_truth: r.ground_truth,
+            tokens: r
+                .tokens
+                .into_iter()
+                .map(MultilingualToken::Korean)
+                .collect(),
+            meta: CompileMultilingualMeta {
+                lang: PhoneticsLanguage::Ko,
+                voice: r.meta.voice,
+                f0_ref: r.meta.f0_ref,
+                vt_scale: r.meta.vt_scale,
+                speed: r.meta.speed,
+                syllable_count: r.meta.syllable_count,
+                mora_count: None,
+                tone_sandhi: None,
+                lexical_neutral_tone: None,
+                devoicing: None,
+                has_lexical_tone: Some(false),
                 format: None,
             },
         }
